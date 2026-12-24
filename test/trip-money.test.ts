@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dueDate, platformFee, tripMoney, type MoneyFacts } from '../lib/trip-money.ts';
+import { dueDate, platformFee, tripMoney, type MoneyFacts } from '../lib/trip-money.js';
 
 const rs = (rupees: number) => Math.round(rupees * 100);
 // The agreed example in section 4 of the spec, before any money came in.

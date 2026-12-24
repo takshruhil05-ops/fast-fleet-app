@@ -19,7 +19,7 @@ const PAGE: File = ['index.html', 'text/html'];
 const PAGES: Record<string, File> = { '/': PAGE, '/trips': PAGE, '/fuel': PAGE, '/expenses': PAGE, '/settings': PAGE };
 const FILES: Record<string, File> = {
   ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
-  '/trips.js': ['trips.js', 'text/javascript']
+  '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript']
 };
 
 type Request = { person: Person; id: number; input: Input };

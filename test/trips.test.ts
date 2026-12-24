@@ -187,3 +187,26 @@ test('a wrong trip or receipt entry is refused with a plain reason, and nothing 
   ] as const) await refused(owner.post('/api/receipts', { ...receipt, ...change }), message);
   assert.equal((await trips(owner))[0].receipts.length, 0);
 });
+
+test('cancelling, or undoing it, leaves nothing behind from the other amount', async t => {
+  const owner = await fleet(t), cancel = { endedAt: ENDED, place: 'Town D', compensation: '1000' };
+  await ok(owner.post('/api/trips', { ...LOAD, tax: 'on', gst: '1600', tds: '320' }));
+  await ok(owner.post('/api/receipts', { tripId: '1', amount: '31780', receivedBy: 'bank', receivedOn: '2026-01-06', rest: 'never', why: 'Short paid' }));
+  await ok(owner.put('/api/receipts/1', { tripId: '1', amount: '0', receivedBy: 'bank', receivedOn: '2026-01-06' }));
+  await ok(owner.post('/api/trips/1/cancel', cancel));
+  let [trip] = await trips(owner);
+  assert.deepEqual([trip.due, trip.result], [1000_00, 1000_00]);
+
+  await ok(owner.post('/api/trips/1/write-off', { why: 'They refused' }));
+  await ok(owner.put('/api/trips/1', { ...LOAD, tax: 'on', gst: '1600', tds: '320', reopen: 'on' }));
+  [trip] = await trips(owner);
+  assert.equal(trip.due, 32160_00);
+});
+
+test('an edit form opened before the trip was unloaded cannot wipe what was entered since', async t => {
+  const owner = await fleet(t);
+  await ok(owner.post('/api/trips', LOAD));
+  await ok(owner.post('/api/unloading', { truckId: '1', endedAt: ENDED, odometer: '45,200' }));
+  await refused(owner.put('/api/trips/1', LOAD), /changed since/);
+  assert.equal((await trips(owner))[0].odometer_km, 45200);
+});

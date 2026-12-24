@@ -98,6 +98,10 @@ screenTest('a trip is cancelled with its compensation and costs', async ({ page,
   await open();
   await form.getByText('−₹168').waitFor();
   await look('trips-cancelled');
+  await form.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'New trip' }).click();
+  await form.getByLabel('Truck').selectOption('Truck 1');
+  await form.getByText('The truck starts from Town D').waitFor();
 });
 
 screenTest('an entry that looks wrong is asked about, and a change asks again', async ({ page, url, look }) => {
@@ -136,6 +140,7 @@ screenTest('a saved trip can be edited, and typing the same values changes nothi
   const form = page.getByRole('dialog'), save = form.getByRole('button', { name: 'Save' });
   const edit = async () => { await page.getByRole('button', { name: /Town A to Town B.*unloaded/ }).click(); await form.getByRole('button', { name: 'Edit trip' }).click(); };
   await page.getByText(/days overdue/).waitFor();
+  await page.getByText('Delivery proof not sent').first().waitFor();
   await edit();
   await look('trips-edit');
   await save.click();
@@ -145,4 +150,9 @@ screenTest('a saved trip can be edited, and typing the same values changes nothi
   await form.getByLabel(/Full freight/).fill('30000');
   await save.click();
   await page.getByRole('heading', { name: 'Money still due ₹30,550' }).waitFor();
+  await edit();
+  await form.getByLabel('Truck').selectOption('Truck 2');
+  await save.click();
+  await page.getByRole('button', { name: /Town A to Town B.*Truck 2, unloaded/ }).click();
+  await form.getByText('driver none').waitFor();
 });

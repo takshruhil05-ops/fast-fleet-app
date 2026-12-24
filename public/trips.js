@@ -1,4 +1,5 @@
 import { api, choiceField, dateTime, el, historyOf, openDetails, openForm, selectField, textField, tickField } from './page.js';
+import { platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
 const rupees = paise => `${paise < 0 ? '−' : ''}₹${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0 })}`;
 const typed = paise => paise ? String(paise / 100) : '';
@@ -27,13 +28,13 @@ const box = (parent, name) => parent.querySelector(`[name=${name}]`);
 export async function tripsPage() {
   const notice = el('p', { className: 'error', role: 'alert' }), done = el('p', { className: 'done', role: 'status' });
   const tripsBox = el('div'), dueBox = el('div'), dueTotal = el('b');
-  let trips = [], trucks = [], drivers = [], sources = [], fees = {}, smallRest = 0;
+  let trips = [], trucks = [], drivers = [];
   const truckName = id => trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
   const driverName = id => id == null ? 'none' : drivers.find(d => d.id === id)?.name ?? 'an unknown driver';
   const runningOn = truckId => trips.find(t => t.truck_id === truckId && t.stage === 'running');
 
   async function refresh() {
-    ({ trips, trucks, drivers, sources, fees, smallRest } = await api('GET', '/api/trips'));
+    ({ trips, trucks, drivers } = await api('GET', '/api/trips'));
     const group = (stage, title, open) => {
       const list = trips.filter(t => t.stage === stage);
       return list.length ? el('details', { className: 'group', open }, el('summary', {}, title, el('span', { className: 'count' }, String(list.length))), ...list.map(tripRow)) : null;
@@ -42,25 +43,28 @@ export async function tripsPage() {
     if (!trips.length) tripsBox.append(el('p', { className: 'pad mute' }, trucks.length ? 'No trips yet.' : 'No trips yet. Add your trucks in Settings first.'));
     const due = trips.filter(t => t.stage !== 'running' && t.due > 0).sort((a, b) => (a.due_on ?? '9').localeCompare(b.due_on ?? '9') || a.ended_at.localeCompare(b.ended_at));
     dueTotal.textContent = rupees(due.reduce((sum, t) => sum + t.due, 0));
-    dueBox.replaceChildren(...due.map(t => row(route(t), [`${truckName(t.truck_id)}, ${t.source}`, dueText(t)], rupees(t.due), () => details(t))));
+    dueBox.replaceChildren(...due.map(t => row(route(t), [`${truckName(t.truck_id)}, ${t.source}`, dueText(t), lateProof(t)], rupees(t.due), () => details(t))));
     if (!due.length) dueBox.append(el('p', { className: 'pad mute' }, 'Nothing is due on unloaded trips.'));
   }
   const row = (name, lines, figure, onclick) => el('button', { className: 'row', onclick },
     el('span', {}, el('b', {}, name), ' ', ...lines.filter(Boolean).flatMap(line => [line instanceof Node ? line : el('small', {}, line), ' '])), el('span', { className: 'figure' }, figure));
   const tripRow = t => row(route(t), [
     `${truckName(t.truck_id)}, ${t.stage === 'running' ? 'since' : t.stage === 'delivered' ? 'unloaded' : 'cancelled'} ${shortDay(t.ended_at ?? t.started_at)}`,
-    t.due > 0 ? `${rupees(t.due)} still due` : t.due < 0 ? `${rupees(-t.due)} received beyond what is due` : 'Fully settled'
+    t.due > 0 ? `${rupees(t.due)} still due` : t.due < 0 ? `${rupees(-t.due)} ${overText(t)}` : 'Fully settled',
+    lateProof(t)
   ], '›', () => details(t));
 
+  const warn = text => el('small', { className: 'warn' }, text);
+  const lateProof = t => t.stage === 'delivered' && !t.proof_sent && daysSince(localTime(t.ended_at).slice(0, 10)) > 2 ? warn('Delivery proof not sent') : null;
+  const overText = t => t.receipts.some(r => r.amount) ? 'received beyond what is due' : 'owed by us';
   function dueText(t) {
-    const warn = text => el('small', { className: 'warn' }, text);
     if (t.due_on) {
       const late = daysSince(t.due_on);
       return late > 0 ? warn(`${count(late, 'day')} overdue`) : `Due ${shortDay(t.due_on)}`;
     }
     if (t.stage === 'cancelled') return 'No due date';
     if (t.proof_sent) return 'No due date: delivery proof not approved yet';
-    return daysSince(localTime(t.ended_at).slice(0, 10)) > 2 ? warn('Delivery proof not sent') : 'No due date: delivery proof not sent yet';
+    return lateProof(t) ? 'No due date' : 'No due date: delivery proof not sent yet';
   }
 
   async function store(method, path, values, message) {
@@ -82,17 +86,17 @@ export async function tripsPage() {
         `Began ${dateTime(t.started_at)}${t.ended_at ? `, ended ${dateTime(t.ended_at)}` : ''}.${t.stops ? ` Stops: ${t.stops}.` : ''}`),
       cancelled ? line('Compensation', t.compensation) : line('Freight', t.freight),
       ...lines('extra'), ...lines('deduction'),
-      t.gst ? line('GST', t.gst) : null, t.tds ? line('TDS, tax held back', -t.tds) : null,
+      !cancelled && t.gst ? line('GST', t.gst) : null, !cancelled && t.tds ? line('TDS, tax held back', -t.tds) : null,
       t.fee && t.fee_kept ? line('Platform fee', -t.fee, 'Kept by the platform') : null,
       ...t.receipts.map(r => editable('Received', -r.amount, `${BY[r.received_by]}, ${shortDay(r.received_on)}`, () => receiveFreight(t, r))),
       t.written_off ? line('Written off', -t.written_off, t.write_off_reason) : null,
-      el('div', { className: 'line total' }, el('span', {}, t.due < 0 ? 'Received beyond what is due' : 'Still due', t.due > 0 && t.ended_at && el('small', {}, dueText(t))), el('span', {}, rupees(Math.abs(t.due)))),
+      el('div', { className: 'line total' }, el('span', {}, t.due < 0 ? overText(t).replace(/^./, c => c.toUpperCase()) : 'Still due', t.due > 0 && t.ended_at && el('small', {}, dueText(t)), lateProof(t)), el('span', {}, rupees(Math.abs(t.due)))),
       t.fee && !t.fee_kept ? line('Platform fee', -t.fee, 'Paid separately, so it does not change what is due') : null,
       ...(cancelled ? [...lines('cost'), el('div', { className: 'line total' }, el('span', {}, 'Result so far', el('small', {}, 'Without fuel, tolls and driver pay')), el('span', {}, rupees(t.result)))] : lines('cost')),
       el('div', { className: 'pad acts' },
         t.stage === 'running' ? button('Unloading complete', () => unloading(t.truck_id), true) : null,
         button('Freight received', () => receiveFreight(t), t.stage !== 'running'),
-        t.due > 0 && t.due <= smallRest ? button('Will never come', () => writeOff(t)) : null,
+        t.due > 0 && t.due <= SMALL_REST ? button('Will never come', () => writeOff(t)) : null,
         button('Add extra or deduction', () => editLine(t)),
         cancelled ? button('Add cost', () => editLine(t, null, 'cost')) : null,
         button('Edit trip', () => editTrip(t)),
@@ -111,11 +115,11 @@ export async function tripsPage() {
   })[key]();
 
   function editTrip(trip) {
-    const cancelled = trip?.stage === 'cancelled', rule = (source, freight) => source ? Math.round(freight * fees[source].perThousand / 1000) + fees[source].fixed : 0;
+    const cancelled = trip?.stage === 'cancelled', rule = (source, freight) => source ? platformFee(source, freight) : 0;
     const truck = selectField('Truck', 'truckId', [['', 'Choose'], ...trucks.map(t => [t.id, !trip && runningOn(t.id) ? `${t.name} (still on ${route(runningOn(t.id))})` : t.name])], trip?.truck_id);
     const driver = selectField('Driver', 'driverId', [['', 'No driver'], ...drivers.map(d => [d.id, d.name])], trip?.driver_id);
     const began = time('Trip began', 'startedAt', localTime(trip?.started_at ?? Date.now()));
-    const source = choiceField('Load from', 'source', sources.map(s => [s, s]), trip?.source);
+    const source = choiceField('Load from', 'source', SOURCES.map(s => [s, s]), trip?.source);
     const freight = money('Full freight, without GST and before the platform fee', 'freight', typed(trip?.freight));
     const fee = money('Platform fee', 'fee', trip ? String(trip.platform_fee / 100) : '');
     const taxed = Boolean(trip?.gst || trip?.tds), tax = el('div', { className: 'fields', hidden: !taxed },
@@ -127,10 +131,15 @@ export async function tripsPage() {
     source.addEventListener('input', fillFee);
     freight.addEventListener('input', fillFee);
     fee.addEventListener('input', () => { own = box(fee, 'fee').value.trim() !== ''; });
-    if (!trip) truck.addEventListener('input', () => {
+    const startsFrom = el('p', { className: 'mute', hidden: true });
+    truck.addEventListener('input', () => {
       const id = Number(box(truck, 'truckId').value);
       box(driver, 'driverId').value = drivers.find(d => d.truck_id === id)?.id ?? '';
-      box(began, 'startedAt').value = localTime(trips.find(t => t.truck_id === id)?.ended_at ?? Date.now());
+      if (trip) return;
+      const last = trips.find(t => t.truck_id === id);
+      box(began, 'startedAt').value = localTime(last?.ended_at ?? Date.now());
+      startsFrom.hidden = !last?.ended_at;
+      if (last?.ended_at) startsFrom.textContent = `The truck starts from ${last.cancel_place ?? last.to_place}, ${dateTime(last.ended_at)}.`;
     });
 
     const ended = trip && trip.stage !== 'running' ? [
@@ -143,7 +152,7 @@ export async function tripsPage() {
     openForm({
       title: trip ? 'Edit trip' : 'New trip',
       fields: [
-        truck, textField('From', 'from', trip?.from_place), textField('To', 'to', trip?.to_place), source, freight, ...ended,
+        truck, startsFrom, textField('From', 'from', trip?.from_place), textField('To', 'to', trip?.to_place), source, freight, ...ended,
         ...(trip?.written_off ? [money('Written off (can be lowered)', 'writtenOff', typed(trip.written_off)), textField('Why it will never come', 'why', trip.write_off_reason ?? '', { maxLength: 300 })] : []),
         more(driver, fee, tickField('The platform keeps its fee out of what it pays', 'feeKept', trip?.fee_kept ?? true), began,
           textField('Other stops on the way', 'stops', trip?.stops ?? '', { maxLength: 300 }),
@@ -172,7 +181,7 @@ export async function tripsPage() {
   function cancelTrip(trip) {
     openForm({
       title: `Cancel ${route(trip)}`,
-      fields: [el('p', { className: 'mute' }, 'The freight and platform fee stop counting. Costs can be added to the trip after this.'), time('Cancelled on', 'endedAt', localTime(Date.now())), ...cancelFields(trip), textField('Why was it cancelled? (optional)', 'reason', '', { maxLength: 300 })],
+      fields: [el('p', { className: 'mute' }, 'The freight, its GST and TDS, the platform fee and any write-off stop counting. Costs can be added to the trip after this.'), time('Cancelled on', 'endedAt', localTime(Date.now())), ...cancelFields(trip), textField('Why was it cancelled? (optional)', 'reason', '', { maxLength: 300 })],
       save: values => store('POST', `/api/trips/${trip.id}/cancel`, values, `Cancelled: ${route(trip)}.`)
     });
   }
@@ -188,7 +197,7 @@ export async function tripsPage() {
     function update() {
       const chosen = trips.find(t => t.id === Number(box(pick, 'tripId').value));
       const before = chosen ? chosen.due + (chosen.id === receipt?.trip_id ? receipt.amount : 0) : 0, left = before - paiseIn(box(amount, 'amount'));
-      const small = Boolean(chosen) && left > 0 && left <= smallRest && !(receipt && paiseIn(box(amount, 'amount')) === receipt.amount && chosen.id === receipt.trip_id);
+      const small = Boolean(chosen) && left > 0 && left <= SMALL_REST && !(receipt && paiseIn(box(amount, 'amount')) === receipt.amount && chosen.id === receipt.trip_id);
       question.textContent = `${rupees(left)} is left. What happens to it?`;
       rest.hidden = !small;
       if (!small) rest.querySelectorAll('input').forEach(i => { i.checked = false; });

@@ -4,10 +4,11 @@ import type { Db, Queryable } from './db.ts';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
 import { transact, type Values } from './records.ts';
-import { dueDate, FEES, platformFee, SMALL_REST, SOURCES, tripMoney, type Source } from './trip-money.ts';
+import { dueDate, platformFee, SMALL_REST, SOURCES, tripMoney, type Source } from './trip-money.js';
 
 const USUAL_FREIGHT = [5000_00, 200000_00] as const;
 const NO_TRIP = 'That trip was not found.', NO_TRUCK = 'That truck was not found.';
+const NO_WRITE_OFF = { written_off: 0, write_off_reason: null };
 
 type TripRow = {
   id: number; truck_id: number; driver_id: number | null; from_place: string; to_place: string; stops: string | null; source: Source;
@@ -50,8 +51,7 @@ async function oneTrip(q: Queryable, id: number) {
 export const tripsPage = async (db: Db) => ({
   trips: await loadTrips(db),
   trucks: (await db.query('SELECT id, name FROM truck ORDER BY id')).rows,
-  drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows,
-  sources: SOURCES, fees: FEES, smallRest: SMALL_REST
+  drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
 
 function readPlace(value: unknown, message: string) {
@@ -108,15 +108,19 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
   const trip = await oneTrip(tx, id), values: Values = readTrip(input), truckId = values.truck_id as number;
   const started_at = readTime(input.startedAt, 'the trip began') ?? trip.started_at;
   if (input.driverId !== undefined) values.driver_id = readId(input.driverId, 'That driver was not found.');
+  // A form opened before the trip was unloaded, cancelled or reopened lacks boxes, and saving it would wipe them.
+  if ((trip.stage !== 'running') !== (input.endedAt !== undefined || Boolean(input.reopen)))
+    throw new Bad('This trip has changed since the form was opened. Reload the page and try again.');
   let ended_at: string | null = null;
   if (trip.stage !== 'running' && input.reopen) {
     Object.assign(values, { odometer_km: null, proof_sent: null, proof_approved: null, cancel_place: null, compensation: 0, cancel_fee: 0 });
+    if (trip.stage === 'cancelled') Object.assign(values, NO_WRITE_OFF); // it was compensation that was written off
   } else if (trip.stage !== 'running') {
     ended_at = readTime(input.endedAt, 'the trip ended') ?? trip.ended_at!;
     if (ended_at < started_at) throw new Bad('The trip cannot end before the trip began.');
     Object.assign(values, trip.stage === 'cancelled' ? readCancelled(input) : { odometer_km: readOdometer(input), ...readProof(input) });
   }
-  if (trip.written_off && input.writtenOff !== undefined) {
+  if (trip.written_off && input.writtenOff !== undefined && values.written_off === undefined) {
     const left = readMoney(input.writtenOff, 'the amount written off') ?? 0;
     if (left > trip.written_off) throw new Bad(`The write-off can only be lowered here. It is ${rupees(trip.written_off)} now.`);
     Object.assign(values, { written_off: left, write_off_reason: left ? readWhy(input) : null });
@@ -161,7 +165,7 @@ export const cancelTrip = (db: Db, person: Person, id: number, input: Input) => 
   if (trip.stage !== 'running') throw new Bad('Only a running trip can be cancelled.');
   const ended_at = readTime(input.endedAt, 'the trip was cancelled') ?? thisMinute();
   if (ended_at < trip.started_at) throw new Bad('A trip cannot be cancelled before the trip began.');
-  return save({ record: 'trip', id, values: { ended_at, ...readCancelled(input) }, reason: readReason(input) });
+  return save({ record: 'trip', id, values: { ended_at, ...readCancelled(input), ...NO_WRITE_OFF }, reason: readReason(input) });
 });
 
 export const writeOff = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {

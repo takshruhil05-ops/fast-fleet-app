@@ -4,7 +4,6 @@ import type { Db } from './db.ts';
 import { text, type Input } from './read.ts';
 import type { Values } from './records.ts';
 
-
 function readName(input: Input, whose: string) {
   const name = text(input.name);
   if (!name || name.length > 60) throw new Bad(`Enter the ${whose}'s name, up to 60 letters.`);
