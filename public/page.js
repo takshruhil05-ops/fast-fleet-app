@@ -128,3 +128,33 @@ export function historyOf(path, record, show) {
   }, { once: true });
   return box;
 }
+
+export const time = (label, name, value) => textField(label, name, value, { type: 'datetime-local', max: localTime(Date.now() + 60_000) });
+export const odometerField = (value, label = 'Odometer in km, if known') => textField(label, 'odometer', value == null ? '' : String(value), { inputMode: 'numeric', maxLength: 9 });
+
+export const unit = fuel => fuel === 'Diesel' ? 'litre' : 'kg';
+/** Fuel is kept in thousandths. */
+export const amountOf = (milli, fuel) => `${(milli / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${fuel === 'Diesel' ? 'litres' : 'kg'}`;
+export const kilometres = km => `${km.toLocaleString('en-IN')} km`;
+
+export const PAID_BY = { business: 'Business', driver: 'Driver', unknown: 'Not known' };
+/** The driver's name, filled in from `usual` until someone chooses another. */
+export function driverField(drivers, driverId, usual) {
+  const field = selectField('Which driver paid?', 'driverId', [['', 'Choose'], ...drivers.map(d => [d.id, d.name])], driverId);
+  let own = driverId != null && driverId !== usual(); // the usual driver changes along with the trip or truck
+  field.addEventListener('input', () => { own = true; });
+  return { field, update: () => { if (!own) box(field, 'driverId').value = usual() ?? ''; } };
+}
+/** The "Paid by" choice, with the driver's name asked only when a driver paid. `usual` finds the driver to fill in. */
+export function paidByFields(drivers, value, driverId, usual) {
+  const by = choiceField('Paid by', 'paidBy', Object.entries(PAID_BY), value), { field: driver, update: fill } = driverField(drivers, driverId, usual);
+  const update = () => { driver.hidden = by.querySelector(':checked')?.value !== 'driver'; fill(); };
+  by.addEventListener('input', update);
+  update();
+  return { fields: [by, driver], update };
+}
+/** Shows the first ten rows, and the rest on request. */
+export function firstFew(rows) {
+  const rest = rows.slice(10), all = el('button', { className: 'row edit', onclick: () => all.replaceWith(...rest) }, `Show all ${rows.length}`);
+  return rest.length ? [...rows.slice(0, 10), all] : rows;
+}

@@ -4,7 +4,7 @@ import type { Db, Queryable } from './db.ts';
 import type { Person } from './people.ts';
 
 /** Table names. They go straight into SQL, so they never come from what a person typed. */
-export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment';
+export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start';
 type Value = string | number | boolean | null;
 export type Values = Record<string, Value>;
 
@@ -16,7 +16,10 @@ const CLASHES: Record<string, string> = {
   trip_truck_exists: 'That truck was not found.',
   trip_driver_exists: 'That driver was not found.',
   expense_truck_exists: 'That truck was not found.',
-  payment_driver_exists: 'That driver was not found.'
+  payment_driver_exists: 'That driver was not found.',
+  refill_truck_exists: 'That truck was not found.',
+  refill_driver_exists: 'That driver was not found.',
+  fuel_start_truck_exists: 'That truck was not found.'
 };
 
 type Change = { record: RecordName; id?: number; values: Values; reason?: string | null };
@@ -35,22 +38,22 @@ export async function transact<T>(db: Db, person: Person, run: (tx: Queryable, s
 export const save = (db: Db, { person, ...change }: Change & { person: Person }) => transact(db, person, (_tx, save) => save(change));
 
 async function write(tx: Queryable, person: Person, { record, id, values, reason = null }: Change) {
-  const columns = Object.keys(values), marks = columns.map((_, i) => `$${i + 1}`);
+  const columns = Object.keys(values), names = columns.map(c => `"${c}"`), marks = columns.map((_, i) => `$${i + 1}`);
   const log = (recordId: number, old: Values | null, now: Values) => tx.query(
     'INSERT INTO change (record, record_id, old_values, new_values, reason, person_id) VALUES ($1, $2, $3, $4, $5, $6)',
     [record, recordId, old, now, reason, person.id]);
 
   if (id === undefined) {
-    const made = (await tx.query<{ id: number }>(`INSERT INTO ${record} (${columns}) VALUES (${marks}) RETURNING id`, Object.values(values))).rows[0]!;
+    const made = (await tx.query<{ id: number }>(`INSERT INTO ${record} (${names}) VALUES (${marks}) RETURNING id`, Object.values(values))).rows[0]!;
     await log(made.id, null, values);
     return { id: made.id };
   }
-  const old = (await tx.query<Values>(`SELECT ${columns} FROM ${record} WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+  const old = (await tx.query<Values>(`SELECT ${names} FROM ${record} WHERE id = $1 FOR UPDATE`, [id])).rows[0];
   if (!old) throw new Bad('That record was not found.');
   const changed = columns.filter(c => old[c] !== values[c]);
   if (changed.length) {
     const pick = (from: Values): Values => Object.fromEntries(changed.map(c => [c, from[c]!]));
-    await tx.query(`UPDATE ${record} SET ${changed.map((c, i) => `${c} = $${i + 2}`)} WHERE id = $1`, [id, ...changed.map(c => values[c])]);
+    await tx.query(`UPDATE ${record} SET ${changed.map((c, i) => `"${c}" = $${i + 2}`)} WHERE id = $1`, [id, ...changed.map(c => values[c])]);
     await log(id, pick(old), pick(values));
   }
   return { id };

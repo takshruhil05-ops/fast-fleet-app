@@ -1,18 +1,19 @@
-import { api, box, choiceField, count, dateTime, dayField as day, el, historyOf, localTime, moneyField as money, moreFields as more, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
+import { amountOf, api, box, choiceField, count, dateTime, dayField as day, el, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, time, today, typed, warn } from './page.js';
 import { platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
 const daysSince = day => Math.round((Date.parse(today()) - Date.parse(day)) / 86_400_000);
 const STAGE = { running: 'Running', delivered: 'Unloaded', cancelled: 'Cancelled' };
 const BY = { bank: 'Bank', driver: 'Driver' };
+const FUEL_STATE = { real: 'settled by a full refill', estimated: 'estimated', odometer: 'none, odometer missing', before: 'none, before the starting fuel' };
 const LINE = { extra: 'Extra', deduction: 'Deduction' };
 
-const time = (label, name, value) => textField(label, name, value, { type: 'datetime-local', max: localTime(Date.now() + 60_000) });
 
 export async function tripsPage() {
   const { notice, done, store } = saver(refresh);
   const tripsBox = el('div'), dueBox = el('div'), dueTotal = el('b');
   let trips = [], trucks = [], drivers = [];
   const truckName = id => trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
+  const fuelOf = id => trucks.find(t => t.id === id)?.fuel;
   const driverName = id => id == null ? 'none' : drivers.find(d => d.id === id)?.name ?? 'an unknown driver';
   const runningOn = truckId => trips.find(t => t.truck_id === truckId && t.stage === 'running');
 
@@ -66,6 +67,7 @@ export async function tripsPage() {
       t.fee && !t.fee_kept ? line('Platform fee', -t.fee, 'Paid separately, so it does not change what is due') : null,
       ...t.expenses.map(e => line(e.what, -e.amount, e.counts_in === 'trip' ? shortDay(e.spent_on) : 'Lowers the truck\'s profit, not this trip\'s')),
       t.costs || cancelled ? el('div', { className: 'line total' }, el('span', {}, 'Trip expenses so far'), el('span', {}, rupees(-t.costs))) : null,
+      fuelLine(t),
       ...(cancelled ? [el('div', { className: 'line total' }, el('span', {}, 'Result so far', el('small', {}, 'Without fuel, tolls and driver pay')), el('span', {}, rupees(t.result)))] : []),
       el('div', { className: 'pad acts' },
         t.stage === 'running' ? button('Unloading complete', () => unloading(t.truck_id), true) : null,
@@ -77,12 +79,25 @@ export async function tripsPage() {
         t.stage === 'running' ? button('Cancel trip', () => cancelTrip(t)) : null),
       el('div', { className: 'pad' }, historyOf(`/api/trips/${t.id}`, t, tripChange)));
   }
+  /** The fuel a trip used and its cost, or why there is no figure. Money paid at the pump is never shown here, because it is not the trip's cost. */
+  function fuelLine(t) {
+    if (t.fuel_milli === null) return el('div', { className: 'line' }, el('span', {}, 'Fuel used', el('small', {},
+      t.fuel_state === 'before' ? 'This trip began before the truck\'s starting fuel.'
+        : t.fuel_state === 'odometer' ? 'The odometer when it ended, or when the trip before it ended, is missing or too low.'
+          : `Enter ${truckName(t.truck_id)}'s starting fuel in the Fuel tab.`)), el('span', {}, 'Not known'));
+    if (t.stage === 'running' && !t.fuel_km) return null; // nothing is known until the next odometer reading
+    return el('div', { className: 'line' }, el('span', {}, t.stage === 'running' ? 'Fuel used so far' : 'Fuel used',
+      el('small', {}, `${amountOf(t.fuel_milli, fuelOf(t.truck_id))} for ${kilometres(t.fuel_km)}`),
+      t.fuel_state === 'estimated' && el('small', {}, 'Estimated until the next full refill')), el('span', {}, rupees(-t.fuel_cost)));
+  }
   const yes = value => value ? 'yes' : 'no', or = value => value ?? 'not set';
-  const tripChange = (key, value) => ({
+  const tripChange = (key, value, then) => ({
     truck_id: () => ['Truck', truckName(value)], driver_id: () => ['Driver', driverName(value)], from_place: () => ['From', value], to_place: () => ['To', value],
     stops: () => ['Other stops', value ?? 'none'], source: () => ['Load from', value], freight: () => ['Freight', rupees(value)], platform_fee: () => ['Platform fee', rupees(value)],
     fee_kept: () => ['Platform keeps its fee', yes(value)], gst: () => ['GST', rupees(value)], tds: () => ['TDS', rupees(value)],
-    started_at: () => ['Began', dateTime(value)], ended_at: () => ['Ended', value ? dateTime(value) : 'still running'], odometer_km: () => ['Odometer', value == null ? 'not set' : `${value} km`],
+    started_at: () => ['Began', dateTime(value)], ended_at: () => ['Ended', value ? dateTime(value) : 'still running'], odometer_km: () => ['Odometer', value == null ? 'not set' : kilometres(value)],
+    fuel_milli: () => ['Fuel used', value == null ? 'not known' : amountOf(value, fuelOf(then.truck_id))], fuel_cost: () => ['Fuel cost', value == null ? 'not known' : rupees(value)],
+    fuel_km: () => ['Distance', value == null ? 'not known' : kilometres(value)], fuel_state: () => ['Fuel figure', FUEL_STATE[value] ?? 'none, starting fuel not entered'],
     due_terms: () => ['Money due by', or(shortDay(value))], proof_sent: () => ['Delivery proof sent', or(shortDay(value))], proof_approved: () => ['Delivery proof approved', or(shortDay(value))],
     written_off: () => ['Written off', rupees(value)], write_off_reason: () => ['Write-off reason', value ?? 'none'],
     cancel_place: () => ['Cancelled at', value ?? 'not cancelled'], compensation: () => ['Compensation', rupees(value)], cancel_fee: () => ['Platform fee after cancelling', rupees(value)]
@@ -119,8 +134,8 @@ export async function tripsPage() {
     const ended = trip && trip.stage !== 'running' ? [
       time(cancelled ? 'Cancelled on' : 'Unloaded on', 'endedAt', localTime(trip.ended_at)),
       ...(cancelled ? cancelFields(trip) : [
-        day('Delivery proof sent on', 'proofSent', trip.proof_sent), day('Delivery proof approved on', 'proofApproved', trip.proof_approved),
-        odometer(trip.odometer_km)]),
+        day('Delivery proof sent on', 'proofSent', trip.proof_sent), day('Delivery proof approved on', 'proofApproved', trip.proof_approved)]),
+      odometerField(trip.odometer_km),
       tickField(cancelled ? 'It was not cancelled: put it back to Running' : 'It is not unloaded yet: put it back to Running', 'reopen', false)
     ] : [];
     openForm({
@@ -136,7 +151,6 @@ export async function tripsPage() {
       save: values => store(trip ? 'PUT' : 'POST', trip ? `/api/trips/${trip.id}` : '/api/trips', values, `${trip ? 'Trip changed' : 'Trip started'}: ${values.from} to ${values.to}.`)
     });
   }
-  const odometer = value => textField('Odometer in km, if known', 'odometer', value == null ? '' : String(value), { inputMode: 'numeric', maxLength: 9 });
   const cancelFields = trip => [textField('Where was the truck?', 'place', trip.cancel_place ?? ''), money('Compensation, if any', 'compensation', typed(trip.compensation)), money('Platform fee, if charged', 'cancelFee', typed(trip.cancel_fee))];
 
   function unloading(truckId) {
@@ -145,7 +159,7 @@ export async function tripsPage() {
       title: 'Unloading complete',
       fields: [
         selectField('Truck', 'truckId', [['', 'Choose'], ...trucks.map(t => [t.id, `${t.name}: ${runningOn(t.id) ? route(runningOn(t.id)) : 'no running trip'}`])], truckId ?? (running.length === 1 ? running[0].truck_id : '')),
-        time('Unloaded on', 'endedAt', localTime(Date.now())), more(odometer())
+        time('Unloaded on', 'endedAt', localTime(Date.now())), odometerField()
       ],
       save: values => store('POST', '/api/unloading', values, `Unloaded: ${route(runningOn(Number(values.truckId)) ?? { from_place: '', to_place: '' })}.`)
     });
@@ -154,7 +168,7 @@ export async function tripsPage() {
   function cancelTrip(trip) {
     openForm({
       title: `Cancel ${route(trip)}`,
-      fields: [el('p', { className: 'mute' }, 'The freight, its GST and TDS, the platform fee and any write-off stop counting. Costs can be added to the trip after this.'), time('Cancelled on', 'endedAt', localTime(Date.now())), ...cancelFields(trip), textField('Why was it cancelled? (optional)', 'reason', '', { maxLength: 300 })],
+      fields: [el('p', { className: 'mute' }, 'The freight, its GST and TDS, the platform fee and any write-off stop counting. Costs can be added to the trip after this.'), time('Cancelled on', 'endedAt', localTime(Date.now())), odometerField(), ...cancelFields(trip), textField('Why was it cancelled? (optional)', 'reason', '', { maxLength: 300 })],
       save: values => store('POST', `/api/trips/${trip.id}/cancel`, values, `Cancelled: ${route(trip)}.`)
     });
   }

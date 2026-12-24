@@ -5,9 +5,9 @@ import { Bad } from './bad.ts';
 import type { Db } from './db.ts';
 
 export type Person = { id: number; username: string; role: string };
-export type Permission = 'settings' | 'trips' | 'expenses';
+export type Permission = 'settings' | 'trips' | 'expenses' | 'fuel';
 // An office login that cannot see profit or driver pay will be another role here.
-const ALLOWED: Record<string, Permission[]> = { owner: ['settings', 'trips', 'expenses'] };
+const ALLOWED: Record<string, Permission[]> = { owner: ['settings', 'trips', 'expenses', 'fuel'] };
 export const can = (person: Person, permission: Permission) => ALLOWED[person.role]?.includes(permission) ?? false;
 
 export const SESSION_DAYS = 30;

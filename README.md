@@ -19,6 +19,8 @@ Everything is in `data/`, which never goes into git (`data/db-photos`, if it is 
 - `lib/trip-money.js` works out the platform fee, still due and due date, with no database or page code. The pages use the same file. `lib/trips.ts` checks and saves trips, receipts, extras and deductions.
 - `lib/expense-rules.js` works out what is left on a bill, the three expense groups and which trip a date belongs to. The pages use the same file.
 - `lib/expenses.ts` saves expenses and the payments made for them. The full bill is the cost; a payment never is. `counts_in` is the group: `trip`, `truck` or `other`. A trip expense takes its truck from the trip; a truck expense has its own, and its trip only notes where the truck was. A diary total is a trip expense with `diary` set.
+- `lib/fuel-rules.ts` works out fuel by mileage, the average price in the tank and the checks on a refill, with no database or page code. Fuel is in thousandths (grams or millilitres), money in paise.
+- `lib/fuel.ts` saves refills and each truck's starting fuel. After any change to a refill, starting fuel or trip, `updateFuel` works out that truck's trips again and saves `fuel_milli`, `fuel_cost`, `fuel_km` and `fuel_state` on them, so the history keeps the old figures. A refill is cash only: it never counts as a trip cost. Quantity 0 means a refill was taken out.
 - The tables named `old_…` hold trial diary lines and a photo from before the owner simplified expenses. Nothing reads them.
 - `lib/read.ts` reads typed amounts, dates and times. Money is in paise; times are saved in UTC and typed in Indian time.
 - `lib/people.ts` says what each kind of login may do. Every web request names the permission it needs.

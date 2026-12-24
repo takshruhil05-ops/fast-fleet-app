@@ -1,0 +1,123 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ledger, refillChecks, type LedgerRefill, type LedgerTrip, type Start } from '../lib/fuel-rules.ts';
+
+const near = (a: number, b: number, within = 0.5) => assert.ok(Math.abs(a - b) <= within, `${a} is not ${b}`);
+const at = (hour: number) => new Date(Date.UTC(2026, 0, 1, hour)).toISOString();
+// 100 kg at ₹90 in a full tank, at 1,000 km, with a rough 8 km per kg.
+const START: Start = { at: at(0), odometer_km: 1000, quantity_milli: 100_000, full: true, price: 90_00, rough_m_per_unit: 8000 };
+const trip = (id: number, from: number, to: number | null, odometer_km: number | null): LedgerTrip => ({ id, started_at: at(from), ended_at: to === null ? null : at(to), odometer_km });
+const refill = (id: number, hour: number, kg: number, rupees: number, odometer_km: number | null, full = false): LedgerRefill => ({ id, at: at(hour), quantity_milli: kg * 1000, amount: rupees * 100, odometer_km, full });
+const TRIPS = [trip(1, 0, 10, 1240), trip(2, 10, 20, 1400)];
+
+test('45 kg left at ₹90 plus 55 kg for ₹5,225 is ₹92.75 per kg', () => {
+  const l = ledger({ ...START, quantity_milli: 45_000, full: false }, [refill(1, 5, 55, 5225, 1000)], []);
+  near(l.tank.quantity, 100_000);
+  near(l.tank.value, 9275_00);
+  near(l.tank.price, 92_75);
+});
+
+test('a full refill shares the gap by distance across the trips since the last full one', () => {
+  const before = ledger(START, [], TRIPS);
+  near(before.trips.get(1)!.quantity, 30_000);
+  near(before.trips.get(2)!.quantity, 20_000);
+  assert.equal(before.trips.get(1)!.state, 'estimated');
+
+  const after = ledger(START, [refill(1, 21, 55, 5225, 1400, true)], TRIPS);
+  near(after.trips.get(1)!.quantity, 33_000);
+  near(after.trips.get(2)!.quantity, 22_000);
+  near(after.trips.get(1)!.cost, 2970_00);
+  near(after.trips.get(2)!.cost, 1980_00);
+  assert.equal(after.trips.get(1)!.state, 'real');
+  near(after.tank.price, 92_75);
+});
+
+test('a partial refill counts in the stretch, and a full one without an odometer does not end it', () => {
+  const l = ledger(START, [refill(1, 5, 20, 1800, 1100), refill(2, 15, 15, 1350, null, true), refill(3, 21, 15, 1350, 1400, true)], TRIPS);
+  assert.deepEqual([...l.mileages], [[3, 8]]); // 400 km on 50 kg
+  near(l.trips.get(1)!.quantity, 30_000);
+});
+
+test('the average covers the last five stretches, by total distance and total fuel', () => {
+  // The first stretch, 100 km on 50 kg, drops out. The rest: 500 km on 40 + 4 × 15 = 100 kg.
+  const kilos = [50, 40, 15, 15, 15, 15], refills = kilos.map((kg, i) => refill(i + 1, i + 1, kg, kg * 90, 1100 + i * 100, true));
+  const l = ledger(START, refills, []);
+  near(l.average, 5, 1e-9);
+  assert.equal(l.learned, 5);
+});
+
+test('starting with a tank that was not full, the first full refill corrects no trip', () => {
+  const start = { ...START, quantity_milli: 60_000, full: false };
+  const l = ledger(start, [refill(1, 11, 70, 6300, 1240, true), refill(2, 21, 16, 1440, 1400, true)], TRIPS);
+  near(l.trips.get(1)!.quantity, 30_000);
+  assert.equal(l.trips.get(1)!.state, 'estimated');
+  near(l.trips.get(2)!.quantity, 16_000);
+  assert.equal(l.trips.get(2)!.state, 'real');
+});
+
+test('without the odometer between two trips, neither gets a figure', () => {
+  const l = ledger(START, [], [trip(1, 0, 10, null), trip(2, 10, 20, 1400), trip(3, 20, 30, 1480)]);
+  assert.deepEqual([1, 2, 3].map(id => l.trips.get(id)!.state), ['odometer', 'odometer', 'estimated']);
+  // An odometer typed on a refill at the same moment is enough.
+  const known = ledger(START, [refill(1, 10, 20, 1800, 1240)], [trip(1, 0, 10, null), trip(2, 10, 20, 1400)]);
+  assert.deepEqual([1, 2].map(id => known.trips.get(id)!.state), ['estimated', 'estimated']);
+  near(known.trips.get(1)!.quantity, 30_000);
+});
+
+test('an odometer that goes backwards never gives negative fuel', () => {
+  const l = ledger(START, [], [trip(1, 0, 10, 900), trip(2, 10, 20, 1160)]);
+  assert.equal(l.trips.get(1)!.state, 'odometer');
+  near(l.tank.quantity, 80_000);
+});
+
+test('a trip from before the starting point, and refills up to it, are not counted', () => {
+  const l = ledger({ ...START, at: at(5) }, [refill(1, 5, 50, 4500, 1000, true)], TRIPS);
+  assert.equal(l.trips.get(1)!.state, 'before');
+  assert.equal(l.bought.quantity, 0);
+});
+
+test('fuel used outside trips is kept apart from them', () => {
+  const l = ledger(START, [refill(1, 15, 10, 900, 1320)], [trip(1, 0, 10, 1240), trip(2, 20, 30, 1400)]);
+  near(l.outside.quantity, 10_000);
+  near(l.trips.get(2)!.quantity, 10_000);
+});
+
+test('fuel balances in quantity and rupees over 20,000 random histories', () => {
+  let seed = 7;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let k = 0; k < 20_000; k++) {
+    let hour = 0, odo = 1000, open: LedgerTrip | null = null;
+    const refills: LedgerRefill[] = [], trips: LedgerTrip[] = [];
+    for (let i = 0; i < 12; i++) {
+      hour += Math.floor(random() * 3);
+      odo += Math.floor(random() * 300);
+      const typed = random() < 0.15 ? null : random() < 0.05 ? odo - 500 : odo;
+      if (random() < 0.5) refills.push(refill(i, hour, 5 + Math.floor(random() * 90), 500 + Math.floor(random() * 9000), typed, random() < 0.6));
+      else if (open) { open.ended_at = at(hour); open.odometer_km = typed; open = null; }
+      else trips.push(open = trip(i, hour, null, null));
+    }
+    const l = ledger({ ...START, full: random() < 0.5 }, refills, trips), used = [...l.trips.values()], counted = refills.filter(r => r.at > START.at);
+    const add = (list: number[]) => list.reduce((a, b) => a + b, 0);
+    near(100_000 + add(counted.map(r => r.quantity_milli)), add(used.map(t => t.quantity)) + l.outside.quantity + l.tank.quantity, 0.01);
+    near(9000_00 + add(counted.map(r => r.amount)), add(used.map(t => t.cost)) + l.outside.cost + l.tank.value, 0.01);
+    near(add(used.map(t => t.km)) + l.outside.km, l.odometer_km - 1000, 1e-6);
+    assert.ok(used.every(t => t.quantity >= 0 && t.cost >= 0), `history ${k}`);
+  }
+});
+
+test('a refill is checked for its price, payment, tank and odometer', () => {
+  const usual = { at: at(5), quantity_milli: 50_000, pump_amount: 4750_00, paid_amount: 4750_00, odometer_km: 1200 };
+  const known = { unit: 'kg', fullTank: 75_000, lastPrice: 95_00, odometers: [{ at: at(1), km: 1000 }, { at: at(9), km: 1400 }] };
+  const keys = (change: object, more: object = {}) => refillChecks({ ...usual, ...change }, { ...known, ...more }).map(c => c.key);
+  assert.deepEqual(keys({}), []);
+  assert.deepEqual(keys({ paid_amount: 4760_00 }), []);
+  assert.deepEqual(keys({ paid_amount: 4760_01 }), ['gapOk']);
+  assert.deepEqual(keys({ pump_amount: 5462_50, paid_amount: 5462_50 }), []); // exactly 15% more
+  assert.deepEqual(keys({ pump_amount: 5463_00, paid_amount: 5463_00 }), ['priceOk']);
+  assert.deepEqual(keys({ pump_amount: 4000_00, paid_amount: 4000_00 }), ['priceOk']);
+  assert.deepEqual(keys({ pump_amount: 4000_00, paid_amount: 4000_00 }, { lastPrice: null }), []);
+  assert.deepEqual(keys({ quantity_milli: 76_000, pump_amount: 7220_00, paid_amount: 7220_00 }), ['tankOk']);
+  assert.deepEqual(keys({ odometer_km: 999 }), ['odometerOk']);
+  assert.deepEqual(keys({ odometer_km: 1401 }), ['odometerOk']);
+  assert.deepEqual(keys({ odometer_km: null }), []);
+});

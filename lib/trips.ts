@@ -3,8 +3,10 @@ import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { sum } from './expense-rules.js';
 import { loadExpenses } from './expenses.ts';
+import { askAboutOdometer, updateFuel } from './fuel.ts';
+import type { FuelState } from './fuel-rules.ts';
 import type { Person } from './people.ts';
-import { needMoney, readDay, readId, readMoney, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
+import { needMoney, readDay, readId, readMoney, readOdometer, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
 import { transact, type Values } from './records.ts';
 import { dueDate, platformFee, SMALL_REST, SOURCES, tripMoney, type Source } from './trip-money.js';
 
@@ -17,6 +19,7 @@ type TripRow = {
   freight: number; platform_fee: number; fee_kept: boolean; gst: number; tds: number; started_at: string; ended_at: string | null;
   odometer_km: number | null; due_terms: string | null; proof_sent: string | null; proof_approved: string | null;
   written_off: number; write_off_reason: string | null; cancel_place: string | null; compensation: number; cancel_fee: number;
+  fuel_milli: number | null; fuel_cost: number | null; fuel_km: number | null; fuel_state: FuelState | null;
 };
 type Receipt = { id: number; trip_id: number; amount: number; received_by: 'bank' | 'driver'; received_on: string };
 type Line = { id: number; trip_id: number; kind: 'extra' | 'deduction'; amount: number; reason: string };
@@ -54,7 +57,7 @@ async function oneTrip(q: Queryable, id: number) {
 
 export const tripsPage = async (db: Db) => ({
   trips: await loadTrips(db),
-  trucks: (await db.query('SELECT id, name FROM truck ORDER BY id')).rows,
+  trucks: (await db.query('SELECT id, name, fuel FROM truck ORDER BY id')).rows,
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
 
@@ -105,7 +108,9 @@ export const addTrip = (db: Db, person: Person, input: Input) => transact(db, pe
   const driver_id = input.driverId === undefined
     ? (await tx.query<{ id: number }>('SELECT id FROM driver WHERE truck_id = $1', [values.truck_id])).rows[0]?.id ?? null
     : readId(input.driverId, 'That driver was not found.');
-  return save({ record: 'trip', values: { ...values, driver_id, started_at } });
+  const saved = await save({ record: 'trip', values: { ...values, driver_id, started_at } });
+  await updateFuel(tx, save, values.truck_id, `${route(values)} was added`);
+  return saved;
 });
 
 export const changeTrip = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
@@ -122,7 +127,7 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
   } else if (trip.stage !== 'running') {
     ended_at = readTime(input.endedAt, 'the trip ended') ?? trip.ended_at!;
     if (ended_at < started_at) throw new Bad('The trip cannot end before the trip began.');
-    Object.assign(values, trip.stage === 'cancelled' ? readCancelled(input) : { odometer_km: readOdometer(input), ...readProof(input) });
+    Object.assign(values, { odometer_km: readOdometer(input) }, trip.stage === 'cancelled' ? readCancelled(input) : readProof(input));
   }
   if (trip.written_off && input.writtenOff !== undefined && values.written_off === undefined) {
     const left = readMoney(input.writtenOff, 'the amount written off') ?? 0;
@@ -131,14 +136,13 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
   }
   await refuseOverlap(tx, truckId, started_at, ended_at, id);
   if (values.freight !== trip.freight) askAboutFreight(input, values.freight as number);
-  return save({ record: 'trip', id, values: { ...values, started_at, ended_at }, reason: readReason(input) });
+  if (ended_at && (values.odometer_km !== trip.odometer_km || ended_at !== trip.ended_at || truckId !== trip.truck_id))
+    await askAboutOdometer(tx, input, truckId, ended_at, values.odometer_km as number | null, id);
+  const saved = await save({ record: 'trip', id, values: { ...values, started_at, ended_at }, reason: readReason(input) });
+  for (const truck of new Set([trip.truck_id, truckId])) await updateFuel(tx, save, truck, `${route(trip)} was changed`);
+  return saved;
 });
 
-function readOdometer(input: Input) {
-  const typed = text(input.odometer).replace(/,/g, '');
-  if (typed && !/^\d{1,7}$/.test(typed)) throw new Bad('Enter the odometer in whole kilometres, or leave it blank.');
-  return typed ? Number(typed) : null;
-}
 function readProof(input: Input) {
   const proof_sent = readDay(input.proofSent, 'the delivery proof was sent'), proof_approved = readDay(input.proofApproved, 'the delivery proof was approved');
   if (proof_sent && proof_approved && proof_approved < proof_sent) throw new Bad('The delivery proof cannot be approved before it was sent.');
@@ -161,7 +165,11 @@ export const unload = (db: Db, person: Person, input: Input) => transact(db, per
   if (!trip) throw new Bad('This truck has no running trip.');
   const ended_at = readTime(input.endedAt, 'of unloading') ?? thisMinute();
   if (ended_at < trip.started_at) throw new Bad('Unloading cannot be before the trip began.');
-  return save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km: readOdometer(input) } });
+  const odometer_km = readOdometer(input);
+  await askAboutOdometer(tx, input, truckId, ended_at, odometer_km, trip.id);
+  const saved = await save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km } });
+  await updateFuel(tx, save, truckId, `${route(trip)} was unloaded`);
+  return saved;
 });
 
 export const cancelTrip = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
@@ -169,7 +177,11 @@ export const cancelTrip = (db: Db, person: Person, id: number, input: Input) => 
   if (trip.stage !== 'running') throw new Bad('Only a running trip can be cancelled.');
   const ended_at = readTime(input.endedAt, 'the trip was cancelled') ?? thisMinute();
   if (ended_at < trip.started_at) throw new Bad('A trip cannot be cancelled before the trip began.');
-  return save({ record: 'trip', id, values: { ended_at, ...readCancelled(input), ...NO_WRITE_OFF }, reason: readReason(input) });
+  const cancelled = readCancelled(input), odometer_km = readOdometer(input);
+  await askAboutOdometer(tx, input, trip.truck_id, ended_at, odometer_km, id);
+  const saved = await save({ record: 'trip', id, values: { ended_at, odometer_km, ...cancelled, ...NO_WRITE_OFF }, reason: readReason(input) });
+  await updateFuel(tx, save, trip.truck_id, `${route(trip)} was cancelled`);
+  return saved;
 });
 
 export const writeOff = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {

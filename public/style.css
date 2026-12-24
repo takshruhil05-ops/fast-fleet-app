@@ -56,3 +56,4 @@ a.button{display:inline-flex;align-items:center;justify-content:center;min-heigh
 @media(max-width:600px){.acts a.button{flex:1 1 45%}}
 .group>summary{min-height:56px;gap:8px}.group>summary .figure{margin-left:auto;color:var(--ink);font-size:17px}.group>summary small{display:block;font-size:14px;font-weight:400;color:var(--mute)}.group>summary>span:first-child{min-width:0;overflow-wrap:anywhere}
 .group .group{margin-left:16px;border-left:3px solid var(--line)}.group .group>summary{background:var(--card);color:var(--ink)}.group .group .line,.group>.line{border-top:0;border-bottom:1px solid var(--line)}.group .group .line{padding-left:36px}
+.fuel-sum,.figure{text-align:right}.fuel-sum small,.figure small{font-weight:400}

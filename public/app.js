@@ -1,5 +1,6 @@
 import { settingsPage } from './settings.js';
 import { expensesPage } from './expenses.js';
+import { fuelPage } from './fuel.js';
 import { el } from './page.js';
 import { tripsPage } from './trips.js';
 
@@ -7,7 +8,7 @@ const soon = (title, text) => el('section', { className: 'card' }, el('h2', {}, 
 const PAGES = {
   '/': ['Home', () => [soon('Profit per truck', 'Profit will show here once trips are entered.'), soon('Needs review', 'Anything you need to check will show here.')]],
   '/trips': ['Trips', tripsPage],
-  '/fuel': ['Fuel', () => [soon('Refills', 'No refills yet.')]],
+  '/fuel': ['Fuel', fuelPage],
   '/expenses': ['Expenses', expensesPage],
   '/settings': ['Settings', settingsPage]
 };

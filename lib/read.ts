@@ -22,6 +22,19 @@ export function needMoney(value: unknown, what: string) {
   return paise;
 }
 
+/** Kilograms or litres, returned in thousandths, or null when left blank. */
+export function readQuantity(value: unknown, what: string) {
+  const typed = text(value).replace(/,/g, '');
+  if (!typed) return null;
+  if (!/^\d{1,4}(\.\d{1,3})?$/.test(typed)) throw new Bad(`Enter ${what} as a number, such as 45 or 45.32.`);
+  return Math.round(Number(typed) * 1000);
+}
+export function readOdometer(input: Input) {
+  const typed = text(input.odometer).replace(/,/g, '');
+  if (typed && !/^\d{1,7}$/.test(typed)) throw new Bad('Enter the odometer in whole kilometres, or leave it blank.');
+  return typed ? Number(typed) : null;
+}
+
 /** The id chosen in a list, or null when nothing was chosen. */
 export function readId(value: unknown, notFound: string) {
   const typed = text(value);

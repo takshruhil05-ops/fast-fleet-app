@@ -7,7 +7,7 @@ import { needMoney, readDay, readId, readMoney, readReason, rupees, text, today,
 import { latestChanges, refuseOldForm, transact } from './records.ts';
 
 const PAID_BY = ['business', 'driver', 'unknown'] as const, GROUPS = ['trip', 'truck', 'other'] as const;
-type PaidBy = typeof PAID_BY[number];
+export type PaidBy = typeof PAID_BY[number];
 const SAME_WITHIN_DAYS = 3;
 const NO_TRIP = 'That trip was not found.', NO_TRUCK = 'That truck was not found.', NO_DRIVER = 'That driver was not found.';
 
@@ -17,7 +17,7 @@ type ExpenseRow = {
   diary: boolean;
 };
 type Payment = { id: number; expense_id: number; amount: number; paid_by: PaidBy; driver_id: number | null; paid_on: string };
-type Trip = { id: number; truck_id: number; driver_id: number | null; from_place: string; to_place: string; started_at: string; ended_at: string | null };
+export type Trip = { id: number; truck_id: number; driver_id: number | null; from_place: string; to_place: string; started_at: string; ended_at: string | null };
 
 /** Expenses with their payments and what is left to pay, newest first. Only one when `id` is given. */
 export async function loadExpenses(q: Queryable, id: number | null = null) {
@@ -37,7 +37,7 @@ async function oneExpense(q: Queryable, id: number) {
   if (!expense) throw new Bad('That expense was not found.');
   return expense;
 }
-const loadTripList = async (q: Queryable) =>
+export const loadTripList = async (q: Queryable) =>
   (await q.query<Trip>('SELECT id, truck_id, driver_id, from_place, to_place, started_at, ended_at FROM trip ORDER BY started_at DESC, id DESC')).rows;
 
 export const expensesPage = async (db: Db) => ({
@@ -46,13 +46,13 @@ export const expensesPage = async (db: Db) => ({
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
 
-function readPaidBy(input: Input) {
+export function readPaidBy(input: Input) {
   const paidBy = PAID_BY.find(p => p === input.paidBy);
   if (!paidBy) throw new Bad('Choose who paid: business, driver, or not known.');
   return paidBy;
 }
 /** The driver who paid: the one chosen, or else the driver of the trip or truck. */
-async function readPayer(q: Queryable, input: Input, paidBy: PaidBy, trip: Trip | undefined, truckId: number | null) {
+export async function readPayer(q: Queryable, input: Input, paidBy: PaidBy, trip: Trip | undefined, truckId: number | null) {
   if (paidBy !== 'driver') return null;
   const driverId = input.driverId === undefined
     ? trip?.driver_id ?? (await q.query<{ id: number }>('SELECT id FROM driver WHERE truck_id = $1', [truckId])).rows[0]?.id

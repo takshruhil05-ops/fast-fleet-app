@@ -1,9 +1,7 @@
 import { dayInIndia, groupExpenses, leftToPay, leftWithout, sum } from './expense-rules.js';
-import { api, box, choiceField, count, dayField, el, historyOf, moneyField, moreFields, openDetails, openForm, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
+import { api, box, choiceField, count, dayField, driverField, el, firstFew, historyOf, moneyField, moreFields, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
 
-const BY = { business: 'Business', driver: 'Driver', unknown: 'Not known' };
 const GROUP = { trip: 'Trip expenses', truck: 'Truck expenses', other: 'Other expenses' };
-const SHOWN = 10;
 
 export async function expensesPage() {
   const { notice, done, store } = saver(refresh);
@@ -37,12 +35,7 @@ export async function expensesPage() {
       fold('truck', GROUP.truck, null, truck.total, truck.parts.sort((a, b) => a.id - b.id).map(p => fold(`truck ${p.id}`, truckName(p.id), count(p.items.length, 'expense'), p.total, p.items.map(expenseLine)))),
       fold('other', GROUP.other, null, other.total, other.items.map(expenseLine)));
   }
-  /** Shows the first few, and the rest on request. */
-  function firstFew(rows) {
-    const rest = rows.slice(SHOWN), all = el('button', { className: 'row edit', onclick: () => all.replaceWith(...rest) }, `Show all ${rows.length}`);
-    return rest.length ? [...rows.slice(0, SHOWN), all] : rows;
-  }
-  const payer = p => p.paid_by === 'driver' ? driverName(p.driver_id) : BY[p.paid_by];
+  const payer = p => p.paid_by === 'driver' ? driverName(p.driver_id) : PAID_BY[p.paid_by];
   const expenseLine = e => {
     const paid = e.payments.filter(p => p.amount), by = [...new Set(paid.map(payer))].join(', ');
     return el('button', { className: 'line', onclick: () => details(e) }, el('span', {}, e.what,
@@ -69,28 +62,13 @@ export async function expensesPage() {
       })[key]())));
   }
 
-  /** The "Paid by" choice, with the driver's name asked only when a driver paid. `usual` finds the driver to fill in. */
-  function paidByFields(value, driverId, usual) {
-    const by = choiceField('Paid by', 'paidBy', Object.entries(BY), value), { field: driver, update: fill } = driverField(driverId, usual);
-    const update = () => { driver.hidden = by.querySelector(':checked')?.value !== 'driver'; fill(); };
-    by.addEventListener('input', update);
-    update();
-    return { fields: [by, driver], update };
-  }
-  /** The driver's name, filled in from `usual` until someone chooses another. */
-  function driverField(driverId, usual) {
-    const field = selectField('Which driver paid?', 'driverId', [['', 'Choose'], ...data.drivers.map(d => [d.id, d.name])], driverId);
-    let own = driverId != null && driverId !== usual(); // the usual driver changes along with the trip or truck
-    field.addEventListener('input', () => { own = true; });
-    return { field, update: () => { if (!own) box(field, 'driverId').value = usual() ?? ''; } };
-  }
   const driverOf = (truckId, tripId) => tripOf(tripId)?.driver_id ?? data.drivers.find(d => d.truck_id === truckId)?.id;
   const endDay = trip => trip?.ended_at ? dayInIndia(trip.ended_at) : today();
   const takeOut = () => el('p', { className: 'mute' }, 'To take it out, change the amount to 0.');
 
   function editDiary(e) {
     const trip = selectField('Trip', 'tripId', [['', 'Choose'], ...tripChoices()], e?.trip_id), chosen = () => tripOf(Number(box(trip, 'tripId').value));
-    const spentOn = dayField('Date', 'spentOn', e?.spent_on ?? today()), driver = driverField(e?.payments[0]?.driver_id, () => driverOf(chosen()?.truck_id, chosen()?.id));
+    const spentOn = dayField('Date', 'spentOn', e?.spent_on ?? today()), driver = driverField(data.drivers, e?.payments[0]?.driver_id, () => driverOf(chosen()?.truck_id, chosen()?.id));
     let ownDay = e ? e.spent_on !== endDay(tripOf(e.trip_id)) : false;
     spentOn.addEventListener('input', () => { ownDay = true; });
     trip.addEventListener('input', () => { driver.update(); if (!ownDay) box(spentOn, 'spentOn').value = endDay(chosen()); });
@@ -114,7 +92,7 @@ export async function expensesPage() {
     const part = tickField('Only part is paid so far', 'part', Boolean(e?.left)), now = moneyField('Paid now', 'paidNow', e?.left ? String((only?.amount ?? 0) / 100) : ''), info = el('p', { className: 'mute' });
     const kind = () => group.querySelector(':checked')?.value, tripId = () => Number(box(trip, 'tripId').value) || null;
     const truckId = () => kind() === 'trip' ? tripOf(tripId())?.truck_id : kind() === 'truck' ? Number(box(truck, 'truckId').value) || undefined : undefined;
-    const paid = several ? null : paidByFields(only?.paid_by, only?.driver_id, () => driverOf(truckId(), kind() === 'trip' ? tripId() : null));
+    const paid = several ? null : paidByFields(data.drivers, only?.paid_by, only?.driver_id, () => driverOf(truckId(), kind() === 'trip' ? tripId() : null));
     let ownDay = Boolean(e);
     spentOn.addEventListener('input', () => { ownDay = true; });
     trip.addEventListener('input', () => { if (!ownDay) box(spentOn, 'spentOn').value = endDay(tripOf(tripId())); });
@@ -145,7 +123,7 @@ export async function expensesPage() {
   function pay(e, payment) {
     const before = leftWithout(e.amount, e.payments, payment?.id), after = el('p', { className: 'mute' });
     const amount = moneyField('Amount paid', 'amount', payment ? String(payment.amount / 100) : typed(e.left));
-    const paid = paidByFields(payment?.paid_by ?? 'business', payment?.driver_id, () => driverOf(e.truck_id, e.trip_id));
+    const paid = paidByFields(data.drivers, payment?.paid_by ?? 'business', payment?.driver_id, () => driverOf(e.truck_id, e.trip_id));
     const update = () => { after.textContent = `Full bill ${rupees(e.amount)}. Left before this: ${rupees(before)}. After: ${rupees(Math.max(0, before - paiseIn(box(amount, 'amount'))))}.`; };
     amount.addEventListener('input', update);
     update();
@@ -154,7 +132,7 @@ export async function expensesPage() {
       fields: [amount, after, ...paid.fields, dayField('Paid on', 'paidOn', payment?.paid_on ?? today()),
         payment && el('p', { className: 'mute' }, 'If this was never paid, change the amount to 0.'), payment && reasonField()],
       extra: payment && historyOf(`/api/payments/${payment.id}`, payment, (key, value) => ({
-        amount: () => ['Amount', rupees(value)], paid_by: () => ['Paid by', BY[value]], driver_id: () => ['Driver', driverName(value)], paid_on: () => ['Paid on', shortDay(value)], expense_id: () => ['Bill', String(value)]
+        amount: () => ['Amount', rupees(value)], paid_by: () => ['Paid by', PAID_BY[value]], driver_id: () => ['Driver', driverName(value)], paid_on: () => ['Paid on', shortDay(value)], expense_id: () => ['Bill', String(value)]
       })[key]()),
       save: values => store(payment ? 'PUT' : 'POST', `/api/payments${payment ? `/${payment.id}` : ''}`, { ...values, expenseId: String(e.id), version: payment && e.version }, payment ? 'Payment changed.' : 'Payment saved.')
     });

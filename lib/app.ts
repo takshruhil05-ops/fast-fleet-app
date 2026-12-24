@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
 import { expensesPage, saveExpense, savePayment } from './expenses.ts';
+import { fuelPage, saveRefill, saveStart, startHistory } from './fuel.ts';
 import { history, save } from './records.ts';
 import { readReason, type Input } from './read.ts';
 import { askIfSameDriver, readDriver, readTruck, settings } from './settings.ts';
@@ -21,7 +22,8 @@ const PAGES: Record<string, File> = { '/': PAGE, '/trips': PAGE, '/fuel': PAGE, 
 const FILES: Record<string, File> = {
   ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
   '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript'],
-  '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript']
+  '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript'],
+  '/fuel.js': ['fuel.js', 'text/javascript']
 };
 
 type Request = { person: Person; id: number; input: Input };
@@ -71,7 +73,13 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
       { method: 'POST', path: new RegExp(`^/api/${name}$`), needs: 'expenses', run: ({ person, input }) => store(db, person, input) },
       { method: 'PUT', path: new RegExp(`^/api/${name}/(\\d{1,9})$`), needs: 'expenses', run: ({ person, id, input }) => store(db, person, input, id) },
       { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'expenses', run: ({ id }) => history(db, record, id) }
-    ])
+    ]),
+    { method: 'GET', path: /^\/api\/fuel$/, needs: 'fuel', run: () => fuelPage(db) },
+    { method: 'POST', path: /^\/api\/refills$/, needs: 'fuel', run: ({ person, input }) => saveRefill(db, person, input) },
+    { method: 'PUT', path: /^\/api\/refills\/(\d{1,9})$/, needs: 'fuel', run: ({ person, id, input }) => saveRefill(db, person, input, id) },
+    { method: 'GET', path: /^\/api\/refills\/(\d{1,9})\/history$/, needs: 'fuel', run: ({ id }) => history(db, 'refill', id) },
+    { method: 'PUT', path: /^\/api\/trucks\/(\d{1,9})\/fuel-start$/, needs: 'fuel', run: ({ person, id, input }) => saveStart(db, person, id, input) },
+    { method: 'GET', path: /^\/api\/trucks\/(\d{1,9})\/fuel-start\/history$/, needs: 'fuel', run: ({ id }) => startHistory(db, id) }
   ];
 
   return http.createServer(async (req, res) => {

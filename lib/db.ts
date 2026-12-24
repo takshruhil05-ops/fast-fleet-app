@@ -223,7 +223,35 @@ const STEPS = [
    -- Nothing reads these any more. They keep what was entered while pages had lines and photos.
    ALTER TABLE diary_page RENAME TO old_diary_page;
    ALTER TABLE diary_line RENAME TO old_diary_line;
-   ALTER TABLE photo RENAME TO old_photo;`
+   ALTER TABLE photo RENAME TO old_photo;`,
+  // Fuel is in thousandths: grams of CNG or millilitres of diesel.
+  `CREATE TABLE fuel_start ( -- what was known about a truck when its fuel records begin
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     truck_id integer NOT NULL UNIQUE CONSTRAINT fuel_start_truck_exists REFERENCES truck,
+     at timestamptz NOT NULL,
+     odometer_km integer NOT NULL,
+     quantity_milli integer NOT NULL CHECK (quantity_milli >= 0),
+     "full" boolean NOT NULL, -- so the next full refill shows the real mileage
+     price integer NOT NULL CHECK (price > 0), -- for one kg or litre
+     rough_m_per_unit integer NOT NULL CHECK (rough_m_per_unit > 0) -- metres for one kg or litre, used until a real mileage is known
+   );
+   CREATE TABLE refill ( -- cash only; a trip is charged for the fuel it used
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     truck_id integer NOT NULL CONSTRAINT refill_truck_exists REFERENCES truck,
+     filled_at timestamptz NOT NULL,
+     quantity_milli integer NOT NULL CHECK (quantity_milli >= 0), -- 0 when it was taken out
+     pump_amount integer NOT NULL CHECK (pump_amount >= 0),
+     paid_amount integer NOT NULL CHECK (paid_amount >= 0),
+     "full" boolean NOT NULL,
+     odometer_km integer,
+     paid_by text NOT NULL CHECK (paid_by IN ('business', 'driver', 'unknown')),
+     driver_id integer CONSTRAINT refill_driver_exists REFERENCES driver,
+     CHECK ((paid_by = 'driver') = (driver_id IS NOT NULL))
+   );
+   CREATE INDEX refill_truck ON refill (truck_id);
+   -- Worked out from the refills and odometers, and saved so that the history keeps every earlier figure.
+   ALTER TABLE trip ADD COLUMN fuel_milli integer, ADD COLUMN fuel_cost integer, ADD COLUMN fuel_km integer,
+     ADD COLUMN fuel_state text CHECK (fuel_state IN ('real', 'estimated', 'odometer', 'before')); -- empty while the truck has no starting fuel`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.
