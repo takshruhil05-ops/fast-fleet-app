@@ -1,4 +1,4 @@
-import { amountOf, api, box, dateTime, el, firstFew, historyOf, kilometres, localTime, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, time, typed, unit, warn } from './page.js';
+import { amountOf, api, box, dateTime, el, firstFew, historyOf, kilometres, localTime, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, time, typed, unit, units, warn } from './page.js';
 
 const plain = milli => String(milli / 1000);
 const quantityField = (label, name, value) => textField(label, name, value, { inputMode: 'decimal', maxLength: 9 });
@@ -21,7 +21,8 @@ export async function fuelPage() {
 
     const checks = [
       ...trucks.filter(t => t.short).map(t => row(t.name, ['More fuel was used than was in the tank. A refill may be missing, or the rough mileage may be too low.'], '›', () => details(t))),
-      ...refills.filter(r => r.checks.length).map(r => row(`${truckOf(r.truck_id).name}, ${shortDay(r.filled_at)}`, r.checks, '›', () => editRefill(r)))
+      ...refills.filter(r => r.checks.length).map(r => row(`${truckOf(r.truck_id).name}, ${shortDay(r.filled_at)}`, r.checks, '›', () => editRefill(r))),
+      ...trips.filter(t => t.checks.length).map(t => row(`${truckOf(t.truck_id).name}, ${route(t)}`, [...t.checks, 'Correct it with Edit trip in the Trips tab.'], '›', () => { location.href = '/trips'; }))
     ];
     checksCount.textContent = checks.length || '';
     checksBox.replaceChildren(...firstFew(checks));
@@ -44,7 +45,7 @@ export async function fuelPage() {
     const own = trips.filter(t => t.truck_id === truck.id && t.fuel_milli !== null);
     openDetails(truck.name,
       el('p', { className: 'pad mute' }, `${mileage(truck.average, fuel)}, ${truck.learned ? 'the average from the latest full refills' : 'a rough figure until full refills show the real one'}. Fuel in the tank costs `, el('b', {}, `${rupees(truck.price)} per ${unit(fuel)}`), '.'),
-      line('At the start', b.start, 1, dateTime(start.at)), line('Bought', b.bought), line('Used by trips', b.trips, -1),
+      line('At the start', b.start, 1, dateTime(start.at)), line('Bought', b.bought), line('Used by trips', b.trips, -1, own.reduce((sum, t) => sum + t.fuel_milli, 0) !== b.trips.quantity && 'Including trips whose own share is not known'),
       line('Used outside trips', b.outside, -1), line('Left in the tank', b.left, 1, 'Up to the last odometer reading', true),
       el('details', { className: 'group' }, el('summary', {}, 'Fuel used by each trip', el('span', { className: 'count' }, String(own.length))),
         ...own.map(t => el('div', { className: 'line' }, el('span', {}, route(t), el('small', {}, `${shortDay(t.started_at)}, ${kilometres(t.fuel_km)}${t.fuel_state === 'estimated' ? ', estimated' : ''}`)),
@@ -53,7 +54,7 @@ export async function fuelPage() {
   }
 
   function editStart(truck) {
-    const { start, fuel } = truck, one = unit(fuel), many = fuel === 'Diesel' ? 'litres' : 'kg', first = trips.findLast(t => t.truck_id === truck.id);
+    const { start, fuel } = truck, one = unit(fuel), many = units(fuel), first = trips.findLast(t => t.truck_id === truck.id);
     const full = tickField('The tank was full', 'full', start?.full ?? false), quantity = quantityField(`Fuel in the tank in ${many}`, 'quantity', start ? plain(start.quantity_milli) : '');
     full.addEventListener('input', () => { if (box(full, 'full').checked && truck.full_tank_milli) box(quantity, 'quantity').value = plain(truck.full_tank_milli); });
     openForm({
@@ -82,9 +83,9 @@ export async function fuelPage() {
     };
     const paid = paidByFields(drivers, r?.paid_by ?? 'business', r?.driver_id, driverThen);
     function update() {
-      const fuel = chosen()?.fuel, kilos = Number(box(quantity, 'quantity').value.replace(/,/g, '')), amount = paiseIn(box(pump, 'pump'));
-      relabel(quantity, fuel ? `Quantity in ${fuel === 'Diesel' ? 'litres' : 'kg'}` : 'Quantity');
-      info.textContent = fuel && kilos > 0 && amount > 0 ? `${rupees(Math.round(amount / kilos))} per ${unit(fuel)}` : '';
+      const fuel = chosen()?.fuel, bought = Number(box(quantity, 'quantity').value.replace(/,/g, '')), amount = paiseIn(box(pump, 'pump'));
+      relabel(quantity, fuel ? `Quantity in ${units(fuel)}` : 'Quantity');
+      info.textContent = fuel && bought > 0 && amount > 0 ? `${rupees(Math.round(amount / bought))} per ${unit(fuel)}` : '';
       paid.update();
     }
     for (const field of [truck, quantity, pump, filled]) field.addEventListener('input', update);
@@ -105,7 +106,7 @@ export async function fuelPage() {
       save: values => {
         const out = Number(values.quantity) === 0 && r, name = chosen()?.name;
         return store(r ? 'PUT' : 'POST', `/api/refills${r ? `/${r.id}` : ''}`, { ...values, version: r?.version },
-          out ? `Refill taken out for ${name}.` : `Refill ${r ? 'changed' : 'saved'}: ${values.quantity} ${chosen()?.fuel === 'Diesel' ? 'litres' : 'kg'} for ${name}.`);
+          out ? `Refill taken out for ${name}.` : `Refill ${r ? 'changed' : 'saved'}: ${values.quantity} ${units(chosen()?.fuel)} for ${name}.`);
       }
     });
   }

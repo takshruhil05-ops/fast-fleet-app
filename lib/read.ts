@@ -22,7 +22,7 @@ export function needMoney(value: unknown, what: string) {
   return paise;
 }
 
-/** Kilograms or litres, returned in thousandths, or null when left blank. */
+/** Kilograms, litres, or km for one of them, returned in thousandths, or null when left blank. */
 export function readQuantity(value: unknown, what: string) {
   const typed = text(value).replace(/,/g, '');
   if (!typed) return null;

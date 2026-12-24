@@ -1,7 +1,6 @@
-import { api, el, historyOf, openForm, saver, textField } from './page.js';
+import { api, el, historyOf, openForm, saver, textField, units } from './page.js';
 
-const unit = fuel => fuel === 'Diesel' ? 'litres' : 'kg';
-const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${unit(fuel)}`;
+const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${units(fuel)}`;
 
 export async function settingsPage() {
   const trucksBox = el('div'), driversBox = el('div');
@@ -25,8 +24,8 @@ export async function settingsPage() {
   const reason = record => record && textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
 
   function editTruck(truck) {
-    const tankUnit = el('span', {}, unit(truck?.fuel));
-    const fuel = name => el('label', {}, el('input', { type: 'radio', name: 'fuel', value: name, checked: truck?.fuel === name, onchange: () => { tankUnit.textContent = unit(name); } }), name);
+    const tankUnit = el('span', {}, units(truck?.fuel));
+    const fuel = name => el('label', {}, el('input', { type: 'radio', name: 'fuel', value: name, checked: truck?.fuel === name, onchange: () => { tankUnit.textContent = units(name); } }), name);
     const tankBox = textField('', 'fullTank', truck?.full_tank_milli == null ? '' : String(truck.full_tank_milli / 1000), { inputMode: 'decimal', maxLength: 8 });
     tankBox.prepend('Full tank in ', tankUnit, ' (leave blank if not known)');
     openForm({

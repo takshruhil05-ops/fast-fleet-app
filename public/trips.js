@@ -88,7 +88,7 @@ export async function tripsPage() {
     if (t.stage === 'running' && !t.fuel_km) return null; // nothing is known until the next odometer reading
     return el('div', { className: 'line' }, el('span', {}, t.stage === 'running' ? 'Fuel used so far' : 'Fuel used',
       el('small', {}, `${amountOf(t.fuel_milli, fuelOf(t.truck_id))} for ${kilometres(t.fuel_km)}`),
-      t.fuel_state === 'estimated' && el('small', {}, 'Estimated until the next full refill')), el('span', {}, rupees(-t.fuel_cost)));
+      t.fuel_state === 'estimated' && el('small', {}, 'Estimated, so it may still change')), el('span', {}, rupees(-t.fuel_cost)));
   }
   const yes = value => value ? 'yes' : 'no', or = value => value ?? 'not set';
   const tripChange = (key, value, then) => ({

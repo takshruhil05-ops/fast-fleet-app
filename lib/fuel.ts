@@ -1,8 +1,8 @@
 // Refills and starting fuel, and the fuel each trip used: checks what was typed, saves it, then works the trips out again.
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
-import { loadTripList, readPaidBy, readPayer, type PaidBy, type Trip } from './expenses.ts';
-import { ledger, odometerCheck, refillChecks, type FuelState, type Odometer, type Start } from './fuel-rules.ts';
+import { readPaidBy, readPayer, type PaidBy, type Trip } from './expenses.ts';
+import { balanceOf, ledger, odometerCheck, priceOf, refillChecks, sayDay, type FuelState, type Odometer, type Start } from './fuel-rules.ts';
 import type { Person } from './people.ts';
 import { needMoney, readId, readMoney, readOdometer, readQuantity, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
 import { history, latestChanges, refuseOldForm, transact, type Save } from './records.ts';
@@ -18,7 +18,6 @@ type FuelTrip = Trip & { odometer_km: number | null; fuel_milli: number | null; 
 
 const unitOf = (truck: Truck) => truck.fuel === 'Diesel' ? 'litre' : 'kg';
 const amountOf = (milli: number, truck: Truck) => `${milli / 1000} ${truck.fuel === 'Diesel' ? 'litres' : 'kg'}`;
-const sayDay = (at: string) => new Date(at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' });
 
 /** Everything that decides one truck's fuel. A refill with quantity 0 was taken out, so it is left out here. */
 async function loadTruck(q: Queryable, id: number) {
@@ -69,7 +68,7 @@ function checksOf(records: Records, refill: Omit<Refill, 'id'> & { id?: number }
   const last = records.refills.findLast(r => r.id !== refill.id && r.filled_at <= refill.filled_at), { truck, start } = records;
   return refillChecks({ ...refill, at: refill.filled_at }, {
     unit: unitOf(truck), fullTank: truck.full_tank_milli, odometers: odometers(records, { refill: refill.id }),
-    lastPrice: last ? last.pump_amount / last.quantity_milli * 1000 : start && start.at <= refill.filled_at ? start.price : null
+    lastPrice: last ? priceOf(last.pump_amount, last.quantity_milli) : start && start.at <= refill.filled_at ? start.price : null
   });
 }
 
@@ -90,7 +89,7 @@ export const saveRefill = (db: Db, person: Person, input: Input, id?: number) =>
   if (!quantity_milli) throw new Bad(old ? 'Enter the quantity. Use 0 to take this refill out.' : 'Enter the quantity, more than 0.');
   const pump_amount = needMoney(input.pump, 'the amount on the pump'), filled_at = readTime(input.filledAt, 'of the refill') ?? old?.filled_at ?? thisMinute();
   const paid_by = input.paidBy === undefined ? old?.paid_by ?? 'business' : readPaidBy(input), odometer_km = readOdometer(input);
-  const during = (await loadTripList(tx)).find(t => t.truck_id === truckId && t.started_at <= filled_at && (!t.ended_at || filled_at <= t.ended_at));
+  const during = records.trips.findLast(t => t.started_at <= filled_at && (!t.ended_at || filled_at <= t.ended_at));
   const values = {
     truck_id: truckId, filled_at, quantity_milli, pump_amount, paid_amount: readMoney(input.paid, 'the amount paid') ?? pump_amount,
     full: Boolean(input.full), odometer_km, paid_by, driver_id: await readPayer(tx, input, paid_by, during, truckId)
@@ -111,7 +110,7 @@ export const saveRefill = (db: Db, person: Person, input: Input, id?: number) =>
 });
 
 export const saveStart = (db: Db, person: Person, truckId: number, input: Input) => transact(db, person, async (tx, save) => {
-  const { truck, start } = await loadTruck(tx, truckId);
+  const records = await loadTruck(tx, truckId), { truck, start } = records;
   if (start) refuseOldForm(input.version, (await latestChanges(tx, ['fuel_start']))('fuel_start', start.id));
   const at = readTime(input.at, 'the fuel records begin'), odometer_km = readOdometer(input), full = Boolean(input.full);
   if (!at) throw new Bad('Enter the date and time the fuel records begin.');
@@ -120,6 +119,8 @@ export const saveStart = (db: Db, person: Person, truckId: number, input: Input)
   if (quantity_milli === null) throw new Bad(`Enter the fuel in the tank${full ? '. This truck\'s full tank is not set in Settings.' : ', or tick that it was full.'}`);
   const price = needMoney(input.price, `the price of one ${unitOf(truck)}`), mileage = readQuantity(input.mileage, 'the rough mileage');
   if (!mileage) throw new Bad(`Enter the rough mileage in km per ${unitOf(truck)}, such as 8.`);
+  const doubt = !(start?.at === at && start.odometer_km === odometer_km) && odometerCheck(odometers({ ...records, start: undefined }), at, odometer_km);
+  if (doubt && input[doubt.key] !== true) throw askIfRight(doubt);
   const saved = await save({ record: 'fuel_start', id: start?.id, reason: readReason(input),
     values: { truck_id: truckId, at, odometer_km, quantity_milli, full, price, rough_m_per_unit: mileage } });
   await updateFuel(tx, save, truckId, `the starting fuel was ${start ? 'changed' : 'entered'}`);
@@ -131,15 +132,6 @@ export async function startHistory(db: Db, truckId: number) {
   return start ? history(db, 'fuel_start', start.id) : [];
 }
 
-/** The balance in whole grams and paise. Each trip is rounded as it is on its own page, so the lines add up exactly. */
-function balanceOf(start: StartRow, result: ReturnType<typeof ledger>) {
-  const trips = { quantity: 0, value: 0 }, outside = { quantity: Math.round(result.outside.quantity), value: Math.round(result.outside.cost) };
-  for (const trip of result.trips.values()) { trips.quantity += Math.round(trip.quantity); trips.value += Math.round(trip.cost); }
-  const begun = { quantity: start.quantity_milli, value: Math.round(start.quantity_milli * start.price / 1000) }, { bought } = result;
-  const left = (key: 'quantity' | 'value') => begun[key] + bought[key] - trips[key] - outside[key];
-  return { start: begun, bought, trips, outside, left: { quantity: left('quantity'), value: left('value') } };
-}
-
 export async function fuelPage(db: Db) {
   const ids = (await db.query<{ id: number }>('SELECT id FROM truck ORDER BY id')).rows, latest = await latestChanges(db, ['refill', 'fuel_start']);
   const all = await Promise.all(ids.map(({ id }) => loadTruck(db, id)));
@@ -148,9 +140,13 @@ export async function fuelPage(db: Db) {
     return {
       truck: {
         ...truck, start: start ? { ...start, version: latest('fuel_start', start.id) } : null,
-        ...(start && result && { price: Math.round(result.tank.price), average: result.average, learned: result.learned, short: result.lowest < 0, balance: balanceOf(start, result) })
+        ...(start && result && { price: Math.round(result.tank.price), average: result.average, learned: result.learned, short: result.short, balance: balanceOf(start, result) })
       },
-      trips,
+      // Only a reading lower than an earlier one: a higher one is reported by the later entry that shows it.
+      trips: trips.map(t => {
+        const check = t.ended_at && odometerCheck(odometers(records, { trip: t.id }).filter(o => o.at <= t.ended_at!), t.ended_at, t.odometer_km);
+        return { ...t, checks: check ? [check.text] : [] };
+      }),
       refills: refills.map(r => ({
         ...r, version: latest('refill', r.id), mileage: result?.mileages.get(r.id) ?? null, counted: Boolean(start && r.filled_at > start.at),
         checks: [...checksOf(records, r).map(c => c.text), ...(r.odometer_km === null ? [`The odometer is missing${r.full ? ', so this full refill cannot correct any trip' : ''}.`] : [])]

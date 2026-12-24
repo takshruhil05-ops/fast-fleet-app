@@ -133,8 +133,9 @@ export const time = (label, name, value) => textField(label, name, value, { type
 export const odometerField = (value, label = 'Odometer in km, if known') => textField(label, 'odometer', value == null ? '' : String(value), { inputMode: 'numeric', maxLength: 9 });
 
 export const unit = fuel => fuel === 'Diesel' ? 'litre' : 'kg';
+export const units = fuel => fuel === 'Diesel' ? 'litres' : 'kg';
 /** Fuel is kept in thousandths. */
-export const amountOf = (milli, fuel) => `${(milli / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${fuel === 'Diesel' ? 'litres' : 'kg'}`;
+export const amountOf = (milli, fuel) => `${(milli / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${units(fuel)}`;
 export const kilometres = km => `${km.toLocaleString('en-IN')} km`;
 
 export const PAID_BY = { business: 'Business', driver: 'Driver', unknown: 'Not known' };

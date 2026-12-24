@@ -169,3 +169,17 @@ test('a refill moved to the right truck leaves the wrong one as it was', async t
   await ok(owner.put('/api/refills/1', { ...FILL, truckId: '2' }));
   assert.deepEqual(await used(owner, 1), [30_000, 2700_00, 240, 'estimated']);
 });
+
+test('a starting odometer that does not fit the trips is asked about', async t => {
+  const owner = await fleet(t, null);
+  assert.equal(await asked(owner.put('/api/trucks/1/fuel-start', { ...START, odometer: '10000' }), /10,000 km, is higher than 1,240 km/), 'odometerOk');
+  await ok(owner.put('/api/trucks/1/fuel-start', { ...START, odometer: '10000', odometerOk: true }));
+  await ok(owner.put('/api/trucks/1/fuel-start', { ...START, odometer: '10000', price: '91' })); // already answered
+});
+
+test('a low odometer accepted at unloading is listed to check', async t => {
+  const owner = await fleet(t);
+  assert.deepEqual((await fuel(owner)).trips.flatMap((x: any) => x.checks), []);
+  await ok(owner.put('/api/trips/2', { ...LOAD, from: 'Town B', to: 'Town C', startedAt: '2026-01-07T18:30', endedAt: '2026-01-09T18:30', odometer: '1200', odometerOk: true }));
+  assert.match((await fuel(owner)).trips.flatMap((x: any) => x.checks).join(), /^The odometer, 1,200 km, is lower than 1,240 km/);
+});
