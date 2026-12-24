@@ -4,7 +4,7 @@ import type { Db, Queryable } from './db.ts';
 import type { Person } from './people.ts';
 
 /** Table names. They go straight into SQL, so they never come from what a person typed. */
-export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt';
+export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'category' | 'expense' | 'payment' | 'diary_page' | 'diary_line' | 'photo';
 type Value = string | number | boolean | null;
 export type Values = Record<string, Value>;
 
@@ -14,11 +14,15 @@ const CLASHES: Record<string, string> = {
   driver_truck: 'That truck already has a driver. Change that driver\'s truck first.',
   driver_truck_exists: 'That truck was not found.',
   trip_truck_exists: 'That truck was not found.',
-  trip_driver_exists: 'That driver was not found.'
+  trip_driver_exists: 'That driver was not found.',
+  expense_truck_exists: 'That truck was not found.',
+  payment_driver_exists: 'That driver was not found.',
+  diary_page_driver_exists: 'That driver was not found.',
+  category_name: 'There is already a category with this name.'
 };
 
 type Change = { record: RecordName; id?: number; values: Values; reason?: string | null };
-type Save = (change: Change) => Promise<{ id: number }>;
+export type Save = (change: Change) => Promise<{ id: number }>;
 
 /** Runs checks and changes together: if anything in `run` throws, none of it is saved. */
 export async function transact<T>(db: Db, person: Person, run: (tx: Queryable, save: Save) => Promise<T>) {

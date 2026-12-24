@@ -1,32 +1,19 @@
-import { api, choiceField, dateTime, el, historyOf, openDetails, openForm, selectField, textField, tickField } from './page.js';
+import { api, box, choiceField, count, dateTime, dayField as day, el, historyOf, localTime, moneyField as money, moreFields as more, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
+import { photoBox, photoStrip } from './photos.js';
 import { platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
-const rupees = paise => `${paise < 0 ? '−' : ''}₹${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0 })}`;
-const typed = paise => paise ? String(paise / 100) : '';
-/** What is in a money box, in paise. The server checks it properly. */
-const paiseIn = input => Math.round(Number(input.value.replace(/[₹,\s]/g, '')) * 100) || 0;
-
-// Times are typed and shown in Indian time, whatever this device is set to.
-const localTime = value => new Date(new Date(value).getTime() + 5.5 * 3_600_000).toISOString().slice(0, 16);
-const today = () => localTime(Date.now()).slice(0, 10);
-const shortDay = day => day && new Date(day.length > 10 ? day : `${day}T00:00+05:30`).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' });
 const daysSince = day => Math.round((Date.parse(today()) - Date.parse(day)) / 86_400_000);
-const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-const route = trip => `${trip.from_place} to ${trip.to_place}`;
 const STAGE = { running: 'Running', delivered: 'Unloaded', cancelled: 'Cancelled' };
 const BY = { bank: 'Bank', driver: 'Driver' };
-const LINE = { extra: 'Extra', deduction: 'Deduction', cost: 'Cost' };
+const LINE = { extra: 'Extra', deduction: 'Deduction' };
 
-const money = (label, name, value, props) => textField(label, name, value, { inputMode: 'decimal', maxLength: 13, ...props });
 const time = (label, name, value) => textField(label, name, value, { type: 'datetime-local', max: localTime(Date.now() + 60_000) });
-const day = (label, name, value, props) => textField(label, name, value ?? '', { type: 'date', max: today(), ...props });
-/** Boxes that are filled in already or seldom needed: folded on a phone, open on a computer. */
-const more = (...fields) => el('details', { open: matchMedia('(min-width:820px)').matches }, el('summary', {}, 'More details'), el('div', { className: 'fields' }, ...fields));
-const box = (parent, name) => parent.querySelector(`[name=${name}]`);
+const photosOf = (trip, kind) => trip?.photos.filter(p => p.kind === kind) ?? [];
+const bookingPhoto = trip => photoBox({ label: 'Booking screenshot', kind: 'booking', photos: photosOf(trip, 'booking') });
+const proofPhoto = trip => photoBox({ label: 'Delivery proof', kind: 'proof', photos: photosOf(trip, 'proof') });
 
 export async function tripsPage() {
-  const notice = el('p', { className: 'error', role: 'alert' }), done = el('p', { className: 'done', role: 'status' });
+  const { notice, done, store } = saver(refresh);
   const tripsBox = el('div'), dueBox = el('div'), dueTotal = el('b');
   let trips = [], trucks = [], drivers = [];
   const truckName = id => trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
@@ -46,15 +33,13 @@ export async function tripsPage() {
     dueBox.replaceChildren(...due.map(t => row(route(t), [`${truckName(t.truck_id)}, ${t.source}`, dueText(t), lateProof(t)], rupees(t.due), () => details(t))));
     if (!due.length) dueBox.append(el('p', { className: 'pad mute' }, 'Nothing is due on unloaded trips.'));
   }
-  const row = (name, lines, figure, onclick) => el('button', { className: 'row', onclick },
-    el('span', {}, el('b', {}, name), ' ', ...lines.filter(Boolean).flatMap(line => [line instanceof Node ? line : el('small', {}, line), ' '])), el('span', { className: 'figure' }, figure));
   const tripRow = t => row(route(t), [
     `${truckName(t.truck_id)}, ${t.stage === 'running' ? 'since' : t.stage === 'delivered' ? 'unloaded' : 'cancelled'} ${shortDay(t.ended_at ?? t.started_at)}`,
     t.due > 0 ? `${rupees(t.due)} still due` : t.due < 0 ? `${rupees(-t.due)} ${overText(t)}` : 'Fully settled',
-    lateProof(t)
+    lateProof(t), noProof(t)
   ], '›', () => details(t));
 
-  const warn = text => el('small', { className: 'warn' }, text);
+  const noProof = t => t.stage === 'delivered' && !photosOf(t, 'proof').length ? warn('Delivery proof photo missing') : null;
   const lateProof = t => t.stage === 'delivered' && !t.proof_sent && daysSince(localTime(t.ended_at).slice(0, 10)) > 2 ? warn('Delivery proof not sent') : null;
   const overText = t => t.receipts.some(r => r.amount) ? 'received beyond what is due' : 'owed by us';
   function dueText(t) {
@@ -66,14 +51,6 @@ export async function tripsPage() {
     if (t.proof_sent) return 'No due date: delivery proof not approved yet';
     return lateProof(t) ? 'No due date' : 'No due date: delivery proof not sent yet';
   }
-
-  async function store(method, path, values, message) {
-    done.textContent = '';
-    await api(method, path, values);
-    // The entry is saved by now, so a failed reload must not look like a failed save: that would invite a second entry.
-    try { await refresh(); notice.textContent = ''; done.textContent = message; } catch { notice.textContent = 'Saved, but the list could not be reloaded. Reload this page to see it.'; }
-  }
-  const reason = () => textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
 
   function details(trip) {
     const t = trips.find(x => x.id === trip.id) ?? trip, cancelled = t.stage === 'cancelled';
@@ -92,13 +69,16 @@ export async function tripsPage() {
       t.written_off ? line('Written off', -t.written_off, t.write_off_reason) : null,
       el('div', { className: 'line total' }, el('span', {}, t.due < 0 ? overText(t).replace(/^./, c => c.toUpperCase()) : 'Still due', t.due > 0 && t.ended_at && el('small', {}, dueText(t)), lateProof(t)), el('span', {}, rupees(Math.abs(t.due)))),
       t.fee && !t.fee_kept ? line('Platform fee', -t.fee, 'Paid separately, so it does not change what is due') : null,
-      ...(cancelled ? [...lines('cost'), el('div', { className: 'line total' }, el('span', {}, 'Result so far', el('small', {}, 'Without fuel, tolls and driver pay')), el('span', {}, rupees(t.result)))] : lines('cost')),
+      ...t.expenses.map(e => line(e.category, -e.amount, e.counts_in === 'trip' ? e.words ?? e.note : 'Lowers the truck\'s profit, not this trip\'s')),
+      t.costs || cancelled ? el('div', { className: 'line total' }, el('span', {}, 'Trip expenses so far'), el('span', {}, rupees(-t.costs))) : null,
+      ...(cancelled ? [el('div', { className: 'line total' }, el('span', {}, 'Result so far', el('small', {}, 'Without fuel, tolls and driver pay')), el('span', {}, rupees(t.result)))] : []),
+      photoStrip([...t.photos, ...t.receipts.flatMap(r => r.photos)]),
       el('div', { className: 'pad acts' },
         t.stage === 'running' ? button('Unloading complete', () => unloading(t.truck_id), true) : null,
         button('Freight received', () => receiveFreight(t), t.stage !== 'running'),
         t.due > 0 && t.due <= SMALL_REST ? button('Will never come', () => writeOff(t)) : null,
         button('Add extra or deduction', () => editLine(t)),
-        cancelled ? button('Add cost', () => editLine(t, null, 'cost')) : null,
+        el('a', { className: 'button', href: `/expenses?trip=${t.id}` }, 'Add expense'),
         button('Edit trip', () => editTrip(t)),
         t.stage === 'running' ? button('Cancel trip', () => cancelTrip(t)) : null),
       el('div', { className: 'pad' }, historyOf(`/api/trips/${t.id}`, t, tripChange)));
@@ -154,12 +134,12 @@ export async function tripsPage() {
       fields: [
         truck, startsFrom, textField('From', 'from', trip?.from_place), textField('To', 'to', trip?.to_place), source, freight, ...ended,
         ...(trip?.written_off ? [money('Written off (can be lowered)', 'writtenOff', typed(trip.written_off)), textField('Why it will never come', 'why', trip.write_off_reason ?? '', { maxLength: 300 })] : []),
-        more(driver, fee, tickField('The platform keeps its fee out of what it pays', 'feeKept', trip?.fee_kept ?? true), began,
+      ].filter(Boolean),
+      photos: [bookingPhoto(trip), ...(trip?.stage === 'delivered' ? [proofPhoto(trip)] : [])],
+      more: more(driver, fee, tickField('The platform keeps its fee out of what it pays', 'feeKept', trip?.fee_kept ?? true), began,
           textField('Other stops on the way', 'stops', trip?.stops ?? '', { maxLength: 300 }),
           day('Money due by, if the booking says', 'dueTerms', trip?.due_terms, { max: '' }),
-          tickField('This trip has GST or TDS', 'tax', taxed, { onchange: e => { tax.hidden = !e.target.checked; } }), tax),
-        trip && reason()
-      ].filter(Boolean),
+          tickField('This trip has GST or TDS', 'tax', taxed, { onchange: e => { tax.hidden = !e.target.checked; } }), tax, trip && reason()),
       save: values => store(trip ? 'PUT' : 'POST', trip ? `/api/trips/${trip.id}` : '/api/trips', values, `${trip ? 'Trip changed' : 'Trip started'}: ${values.from} to ${values.to}.`)
     });
   }
@@ -172,8 +152,9 @@ export async function tripsPage() {
       title: 'Unloading complete',
       fields: [
         selectField('Truck', 'truckId', [['', 'Choose'], ...trucks.map(t => [t.id, `${t.name}: ${runningOn(t.id) ? route(runningOn(t.id)) : 'no running trip'}`])], truckId ?? (running.length === 1 ? running[0].truck_id : '')),
-        time('Unloaded on', 'endedAt', localTime(Date.now())), more(odometer())
+        time('Unloaded on', 'endedAt', localTime(Date.now()))
       ],
+      photos: [proofPhoto()], more: more(odometer()),
       save: values => store('POST', '/api/unloading', values, `Unloaded: ${route(runningOn(Number(values.truckId)) ?? { from_place: '', to_place: '' })}.`)
     });
   }
@@ -212,6 +193,7 @@ export async function tripsPage() {
       title: receipt ? 'Edit freight received' : 'Freight received',
       fields: [pick, amount, choiceField('Received by', 'receivedBy', [['bank', 'Bank'], ['driver', 'Driver']], receipt?.received_by ?? 'bank'), after, rest, why,
         day('Received on', 'receivedOn', receipt?.received_on ?? today()), receipt && el('p', { className: 'mute' }, 'If this money never came, change the amount to 0.'), receipt && reason()].filter(Boolean),
+      photos: [photoBox({ label: 'Payment screenshot', photos: receipt?.photos })],
       extra: receipt && historyOf(`/api/receipts/${receipt.id}`, receipt, (key, value) => ({
         trip_id: () => ['Trip', route(trips.find(t => t.id === value) ?? { from_place: 'unknown', to_place: 'unknown' })], amount: () => ['Amount', rupees(value)],
         received_by: () => ['Received by', BY[value]], received_on: () => ['Received on', shortDay(value)]
@@ -228,16 +210,16 @@ export async function tripsPage() {
     });
   }
 
-  function editLine(trip, line, kind = line?.kind) {
+  function editLine(trip, line) {
     openForm({
-      title: line ? `Edit ${LINE[kind].toLowerCase()}` : kind === 'cost' ? 'Add cost' : 'Add extra or deduction',
+      title: line ? `Edit ${LINE[line.kind].toLowerCase()}` : 'Add extra or deduction',
       fields: [
-        ...(line || kind ? [] : [choiceField('What is it?', 'kind', [['extra', 'Extra, paid to us'], ['deduction', 'Deduction']])]),
-        money('Amount', 'amount', line ? String(line.amount / 100) : ''), textField(kind === 'cost' ? 'What for' : 'Reason', 'reason', line?.reason ?? '', { maxLength: 300 }),
+        ...(line ? [] : [choiceField('What is it?', 'kind', [['extra', 'Extra, paid to us'], ['deduction', 'Deduction']])]),
+        money('Amount', 'amount', line ? String(line.amount / 100) : ''), textField('Reason', 'reason', line?.reason ?? '', { maxLength: 300 }),
         line && el('p', { className: 'mute' }, 'To take it out of the sums, change the amount to 0.')
       ].filter(Boolean),
       extra: line && historyOf(`/api/lines/${line.id}`, line, (key, value) => ({ amount: ['Amount', rupees(value)], reason: ['Reason', value] })[key]),
-      save: values => store(line ? 'PUT' : 'POST', `/api/lines${line ? `/${line.id}` : ''}`, { kind, ...values, tripId: String(trip.id) }, 'Saved.')
+      save: values => store(line ? 'PUT' : 'POST', `/api/lines${line ? `/${line.id}` : ''}`, { ...values, tripId: String(trip.id) }, 'Saved.')
     });
   }
 

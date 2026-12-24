@@ -85,7 +85,98 @@ const STEPS = [
      received_by text NOT NULL CHECK (received_by IN ('bank', 'driver')),
      received_on date NOT NULL
    );
-   CREATE INDEX freight_receipt_trip ON freight_receipt (trip_id);`
+   CREATE INDEX freight_receipt_trip ON freight_receipt (trip_id);`,
+  `CREATE TABLE category (
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     kind text NOT NULL CHECK (kind IN ('trip', 'truck', 'monthly')), -- 'monthly' ones are spread over time, never single expenses
+     name text NOT NULL,
+     hindi text,
+     no_receipt boolean NOT NULL DEFAULT false -- a receipt is not normally given for this
+   );
+   CREATE UNIQUE INDEX category_name ON category (kind, lower(name));
+   INSERT INTO category (kind, name, hindi, no_receipt) VALUES
+     ('trip', 'Loading', 'लोडिंग', false), ('trip', 'Unloading', 'अनलोडिंग', false), ('trip', 'Dala charge', 'डाला', false),
+     ('trip', 'Border / en-route', 'बॉर्डर', true), ('trip', 'Parking', 'पार्किंग', false), ('trip', 'Bilty', 'बिल्टी', false),
+     ('trip', 'Guard', 'गार्ड', false), ('trip', 'Puncture and air', 'पंक्चर / हवा', false), ('trip', 'Bulbs', 'बल्ब', false),
+     ('trip', 'Rope', 'रस्सी', false), ('trip', 'Washing', 'गाड़ी धुलाई', false), ('trip', 'Other', 'अन्य', false),
+     ('truck', 'Service, filter and grease', 'सर्विस', false), ('truck', 'Mechanic and repair', 'मिस्त्री / मरम्मत', false),
+     ('truck', 'Parts', 'पार्ट्स', false), ('truck', 'Tyres and rotation', 'टायर', false), ('truck', 'Other', 'अन्य', false),
+     ('monthly', 'Insurance', 'बीमा', false), ('monthly', 'Permit and road tax', 'परमिट / टैक्स', false),
+     ('monthly', 'Fitness and pollution certificates', 'फिटनेस / प्रदूषण', false), ('monthly', 'Loan instalment', 'लोन किस्त', false),
+     ('monthly', 'Driver salary', 'ड्राइवर वेतन', false);
+   CREATE TABLE expense (
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     category_id integer NOT NULL REFERENCES category,
+     trip_id integer REFERENCES trip,
+     truck_id integer CONSTRAINT expense_truck_exists REFERENCES truck, -- only without a trip; otherwise the truck is the trip's
+     counts_in text NOT NULL CHECK (counts_in IN ('trip', 'truck')), -- whose profit it lowers
+     amount integer NOT NULL CHECK (amount >= 0), -- the full bill, whatever has been paid of it
+     spent_on date NOT NULL,
+     note text,
+     no_receipt boolean NOT NULL,
+     CHECK ((trip_id IS NULL) <> (truck_id IS NULL)),
+     CHECK (counts_in = 'truck' OR trip_id IS NOT NULL)
+   );
+   CREATE INDEX expense_trip ON expense (trip_id);
+   CREATE TABLE payment ( -- money paid against an expense; never a cost of its own
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     expense_id integer NOT NULL REFERENCES expense,
+     amount integer NOT NULL CHECK (amount >= 0),
+     paid_by text NOT NULL CHECK (paid_by IN ('business', 'driver', 'unknown')),
+     driver_id integer CONSTRAINT payment_driver_exists REFERENCES driver,
+     paid_on date NOT NULL,
+     CHECK ((paid_by = 'driver') = (driver_id IS NOT NULL))
+   );
+   CREATE INDEX payment_expense ON payment (expense_id);
+   CREATE TABLE diary_page (
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     trip_id integer NOT NULL REFERENCES trip, -- lines may belong to other trips
+     driver_id integer NOT NULL CONSTRAINT diary_page_driver_exists REFERENCES driver,
+     written_on date NOT NULL,
+     written_total integer CHECK (written_total >= 0) -- the driver's own total, if they wrote one
+   );
+   CREATE TABLE diary_line ( -- the driver's words; amount and trip are kept on the record the line became
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     page_id integer NOT NULL REFERENCES diary_page,
+     position integer NOT NULL,
+     words text,
+     unclear boolean NOT NULL,
+     expense_id integer UNIQUE REFERENCES expense,
+     receipt_id integer UNIQUE REFERENCES freight_receipt,
+     waiting text CHECK (waiting IN ('fuel', 'owner')), -- no record yet: refills and money to drivers are not built
+     waiting_trip_id integer REFERENCES trip,
+     waiting_amount integer CHECK (waiting_amount >= 0),
+     CHECK (num_nonnulls(expense_id, receipt_id, waiting) = 1),
+     CHECK ((waiting IS NULL) = (waiting_trip_id IS NULL) AND (waiting IS NULL) = (waiting_amount IS NULL))
+   );
+   CREATE INDEX diary_line_page ON diary_line (page_id);
+   CREATE TABLE photo (
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     hash text NOT NULL, -- of the shrunk photo, which is also its file name
+     source_hash text NOT NULL, -- of the file it was shrunk from
+     record text NOT NULL,
+     record_id integer NOT NULL,
+     kind text,
+     removed boolean NOT NULL DEFAULT false
+   );
+   CREATE INDEX photo_record ON photo (record, record_id);
+   -- Costs of cancelled trips were trip lines until expenses existed. Who paid was never asked.
+   DO $$
+   DECLARE line record; made integer; paid integer; day date;
+   BEGIN
+     FOR line IN SELECT l.*, coalesce(t.ended_at, t.started_at) AS at, c.person_id FROM trip_line l JOIN trip t ON t.id = l.trip_id
+         JOIN change c ON c.record = 'trip_line' AND c.record_id = l.id AND c.old_values IS NULL WHERE l.kind = 'cost' ORDER BY l.id LOOP
+       day := (line.at AT TIME ZONE 'Asia/Kolkata')::date;
+       INSERT INTO expense (category_id, trip_id, counts_in, amount, spent_on, note, no_receipt)
+         VALUES ((SELECT id FROM category WHERE kind = 'trip' AND name = 'Other'), line.trip_id, 'trip', line.amount, day, line.reason, false) RETURNING id INTO made;
+       INSERT INTO payment (expense_id, amount, paid_by, paid_on) VALUES (made, line.amount, 'unknown', day) RETURNING id INTO paid;
+       INSERT INTO change (record, record_id, new_values, reason, person_id) VALUES
+         ('expense', made, jsonb_build_object('trip_id', line.trip_id, 'amount', line.amount, 'note', line.reason), 'Moved from the costs of the cancelled trip', line.person_id),
+         ('payment', paid, jsonb_build_object('expense_id', made, 'amount', line.amount, 'paid_by', 'unknown'), 'Moved from the costs of the cancelled trip', line.person_id);
+     END LOOP;
+   END $$;
+   DELETE FROM trip_line WHERE kind = 'cost';
+   ALTER TABLE trip_line DROP CONSTRAINT trip_line_kind_check, ADD CONSTRAINT trip_line_kind_check CHECK (kind IN ('extra', 'deduction'));`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

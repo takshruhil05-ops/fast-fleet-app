@@ -1,5 +1,6 @@
 // Reads what a person typed. Anything wrong is refused with a message they can act on.
 import { Bad } from './bad.ts';
+import { dayInIndia } from './expense-rules.js';
 
 export type Input = Record<string, unknown>;
 export const text = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
@@ -44,12 +45,14 @@ export function readTime(value: unknown, what: string) {
   return new Date(at).toISOString();
 }
 
+export const today = () => dayInIndia(Date.now());
+
 /** A date, 'YYYY-MM-DD', or null when left blank. */
 export function readDay(value: unknown, what: string, { future = false } = {}) {
   const typed = text(value);
   if (!typed) return null;
   const at = /^20\d\d-\d\d-\d\d$/.test(typed) ? Date.parse(typed + 'T00:00Z') : NaN;
   if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== typed) throw new Bad(`Enter the date ${what}.`);
-  if (!future && typed > inIndia(Date.now()).slice(0, 10)) throw new Bad(`The date ${what} is in the future.`);
+  if (!future && typed > today()) throw new Bad(`The date ${what} is in the future.`);
   return typed;
 }

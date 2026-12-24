@@ -1,8 +1,10 @@
 import { once } from 'node:events';
 import http from 'node:http';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './lib/app.ts';
 import { openDb } from './lib/db.ts';
+import { PhotoFiles } from './lib/photos.ts';
 
 const port = Number(process.env.PORT) || 4320;
 const folder = process.env.FAST_FLEET_DATA || fileURLToPath(new URL('data/db', import.meta.url));
@@ -21,8 +23,9 @@ holder.on('error', (e: NodeJS.ErrnoException) => {
 holder.listen(port, '127.0.0.1');
 await once(holder, 'listening');
 
-const db = await openDb(folder);
-const app = createApp({ db, allowSetup: process.env.FAST_FLEET_SETUP === '1' });
+const db = await openDb(folder), photos = `${resolve(folder)}-photos`;
+await new PhotoFiles(photos).clearUnused(db);
+const app = createApp({ db, photos, allowSetup: process.env.FAST_FLEET_SETUP === '1' });
 holder.removeAllListeners('request').on('request', (req, res) => app.emit('request', req, res));
 console.log(`Fast Fleet is running: http://localhost:${port}`);
 

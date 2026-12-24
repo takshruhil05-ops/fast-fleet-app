@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { loggedIn, type Visitor } from './helpers.ts';
+import { asked, loggedIn, ok, refused, type Visitor } from './helpers.ts';
 
 const LOAD = { truckId: '1', from: 'Town A', to: 'Town B', source: 'FR8', freight: '32,000', feeKept: 'on', startedAt: '2026-01-05T08:00' };
 const ENDED = '2026-01-07T18:30';
@@ -14,9 +14,6 @@ async function fleet(t: TestContext) {
   return owner;
 }
 const trips = async (owner: Visitor) => (await owner.get('/api/trips')).json.trips;
-const ok = async (sent: ReturnType<Visitor['post']>) => { const res = await sent; assert.equal(res.status, 200, res.text); return res.json; };
-const refused = async (sent: ReturnType<Visitor['post']>, message: RegExp) => { const res = await sent; assert.equal(res.status, 400, res.text); assert.match(res.json.error, message); };
-const asked = async (sent: ReturnType<Visitor['post']>, message: RegExp) => { const res = await sent; assert.equal(res.status, 409, res.text); assert.match(res.json.question, message); return res.json.key as string; };
 
 test('a trip is started, unloaded and part paid, and 11,680 rupees is still due', async t => {
   const owner = await fleet(t);
@@ -113,16 +110,14 @@ test('unusual freight, more than is due and a repeated receipt are asked about, 
   assert.equal((await trips(owner)).find((x: any) => x.id === 2).due, -100_00);
 });
 
-test('a cancelled trip has its own compensation and costs, and frees the truck', async t => {
+test('a cancelled trip has its own compensation, and frees the truck', async t => {
   const owner = await fleet(t);
   await ok(owner.post('/api/trips', LOAD));
-  await refused(owner.post('/api/lines', { tripId: '1', kind: 'cost', amount: '1168', reason: 'Empty run' }), /cancelled/);
   await refused(owner.post('/api/trips/1/cancel', { endedAt: '2026-01-04T08:00', place: 'Town D' }), /before the trip began/);
   await refused(owner.post('/api/trips/1/cancel', { endedAt: ENDED, place: '' }), /where/i);
   await ok(owner.post('/api/trips/1/cancel', { endedAt: ENDED, place: 'Town D', compensation: '1000' }));
-  await ok(owner.post('/api/lines', { tripId: '1', kind: 'cost', amount: '1168', reason: 'Empty run' }));
   let [trip] = await trips(owner);
-  assert.deepEqual([trip.stage, trip.cancel_place, trip.fee, trip.due, trip.result], ['cancelled', 'Town D', 0, 1000_00, -168_00]);
+  assert.deepEqual([trip.stage, trip.cancel_place, trip.fee, trip.due, trip.result], ['cancelled', 'Town D', 0, 1000_00, 1000_00]);
   await refused(owner.post('/api/trips/1/cancel', { endedAt: ENDED, place: 'Town D' }), /running/);
 
   // A cancellation made by mistake can be undone, and the freight and fee are as they were.

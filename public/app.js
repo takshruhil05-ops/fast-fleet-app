@@ -1,4 +1,5 @@
 import { settingsPage } from './settings.js';
+import { expensesPage } from './expenses.js';
 import { el } from './page.js';
 import { tripsPage } from './trips.js';
 
@@ -7,7 +8,7 @@ const PAGES = {
   '/': ['Home', () => [soon('Profit per truck', 'Profit will show here once trips are entered.'), soon('Needs review', 'Anything you need to check will show here.')]],
   '/trips': ['Trips', tripsPage],
   '/fuel': ['Fuel', () => [soon('Refills', 'No refills yet.')]],
-  '/expenses': ['Expenses', () => [soon('Expenses', 'No expenses yet.')]],
+  '/expenses': ['Expenses', expensesPage],
   '/settings': ['Settings', settingsPage]
 };
 
