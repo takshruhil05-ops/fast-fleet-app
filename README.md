@@ -14,7 +14,7 @@ Everything is in `data/`, which never goes into git: `data/db` is the database a
 - `npm test` checks types and runs every test. A new machine first needs `npm ci` and `npx playwright install chromium --only-shell`.
 - Turn on the commit check in a new copy: `git config core.hooksPath .githooks`. It blocks private data, then runs `npm test`. Made-up truck numbers use district 00, such as `HR00T0001`.
 - `test/screens.ts` is the shared script for screens: `screenTest(name, ...)` runs once at phone and once at computer size, and `look('name')` saves a picture in `screenshots/`.
-- `lib/records.ts` is the only place that changes a saved record, because it also writes the change history.
+- `lib/records.ts` is the only place that changes a saved record, because it also writes the change history. The one exception is a step in `lib/db.ts` that moves saved records to a new table; it writes the history itself.
 - `lib/db.ts` holds the tables. Add a new step at the end; never edit one that has been used.
 - `lib/trip-money.js` works out the platform fee, still due and due date, with no database or page code. The pages use the same file. `lib/trips.ts` checks and saves trips, receipts, extras and deductions.
 - `lib/expense-rules.js` works out what is left on a bill, a diary page's totals and which trip a date belongs to. The pages use the same file.

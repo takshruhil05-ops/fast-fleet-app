@@ -2,13 +2,13 @@
 import { Ask, Bad } from './bad.ts';
 import { categories, type Category } from './categories.ts';
 import type { Db, Queryable } from './db.ts';
-import { leftToPay, sum, tripOn } from './expense-rules.js';
+import { leftToPay, leftWithout, sum, tripOn } from './expense-rules.js';
 import { attachPhotos, photosOf, type PhotoFiles } from './photos.ts';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readReason, rupees, text, today, type Input } from './read.ts';
-import { transact, type Save } from './records.ts';
+import { latestChanges, refuseOldForm, transact, type Save } from './records.ts';
 
-export const PAID_BY = ['business', 'driver', 'unknown'] as const;
+const PAID_BY = ['business', 'driver', 'unknown'] as const;
 type PaidBy = typeof PAID_BY[number];
 const SAME_WITHIN_DAYS = 3;
 
@@ -26,13 +26,13 @@ export async function loadExpenses(q: Queryable, id: number | null = null) {
      FROM expense e LEFT JOIN trip t ON t.id = e.trip_id LEFT JOIN diary_line l ON l.expense_id = e.id
      WHERE $1::int IS NULL OR e.id = $1 ORDER BY e.spent_on DESC, e.id DESC`, [id])).rows;
   const payments = Map.groupBy((await q.query<Payment>('SELECT * FROM payment WHERE $1::int IS NULL OR expense_id = $1 ORDER BY id', [id])).rows, p => p.expense_id);
-  const photos = await photosOf(q, 'expense'), paymentPhotos = await photosOf(q, 'payment');
+  const photos = await photosOf(q, 'expense'), paymentPhotos = await photosOf(q, 'payment'), latest = await latestChanges(q, ['expense', 'payment']);
   return rows.map(e => {
     const paid = (payments.get(e.id) ?? []).map(p => ({ ...p, photos: paymentPhotos.get(p.id) ?? [] }));
-    return { ...e, payments: paid, left: leftToPay(e.amount, paid), photos: photos.get(e.id) ?? [] };
+    return { ...e, payments: paid, left: leftToPay(e.amount, paid), photos: photos.get(e.id) ?? [], version: Math.max(latest('expense', e.id), ...paid.map(p => latest('payment', p.id))) };
   });
 }
-export async function oneExpense(q: Queryable, id: number) {
+async function oneExpense(q: Queryable, id: number) {
   await q.query('SELECT 1 FROM expense WHERE id = $1 FOR UPDATE', [id]); // so two payments at once cannot both take what is left
   const [expense] = await loadExpenses(q, id);
   if (!expense) throw new Bad('That expense was not found.');
@@ -88,6 +88,7 @@ async function readPayer(q: Queryable, input: Input, paidBy: PaidBy, trip: Trip 
 
 export const saveExpense = (db: Db, files: PhotoFiles, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
   const old = id === undefined ? undefined : await oneExpense(tx, id);
+  if (old) refuseOldForm(input.version, old.version);
   const truckId = readId(input.truckId, 'That truck was not found.');
   if (!truckId) throw new Bad('Choose the truck.');
   const categoryId = readId(input.categoryId, 'That category was not found.');
@@ -127,14 +128,15 @@ export const saveExpense = (db: Db, files: PhotoFiles, person: Person, input: In
   await attachPhotos(tx, save, files, input, 'expense', saved.id);
   return saved;
 });
-export const sayDay = (day: string) => new Date(day + 'T00:00Z').toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+const sayDay = (day: string) => new Date(day + 'T00:00Z').toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
 
 /** Pays more of a bill, or corrects a saved payment. */
 export const savePayment = (db: Db, files: PhotoFiles, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
   const expenseId = id === undefined ? readId(input.expenseId, 'That bill was not found.')
     : (await tx.query<{ expense_id: number }>('SELECT expense_id FROM payment WHERE id = $1', [id])).rows[0]?.expense_id;
   if (!expenseId) throw new Bad(id === undefined ? 'Choose the bill.' : 'That payment was not found.');
-  const bill = await oneExpense(tx, expenseId), old = bill.payments.find(p => p.id === id), left = bill.left + (old?.amount ?? 0);
+  const bill = await oneExpense(tx, expenseId), old = bill.payments.find(p => p.id === id), left = leftWithout(bill.amount, bill.payments, id);
+  if (old) refuseOldForm(input.version, bill.version);
   const amount = old ? readMoney(input.amount, 'the amount paid') : needMoney(input.amount, 'the amount paid');
   if (amount === null) throw new Bad('Enter the amount paid. Use 0 if it was never paid.');
   if (amount > left) throw new Bad(left ? `Only ${rupees(left)} is left on this bill.` : 'Nothing is left to pay on this bill.');

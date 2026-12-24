@@ -1,4 +1,4 @@
-import { api, choiceField, el, historyOf, openForm, textField } from './page.js';
+import { api, choiceField, el, historyOf, openForm, saver, textField } from './page.js';
 
 const unit = fuel => fuel === 'Diesel' ? 'litres' : 'kg';
 const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${unit(fuel)}`;
@@ -7,7 +7,8 @@ const PLURAL = { truck: 'trucks', driver: 'drivers', category: 'categories' };
 const KINDS = [['trip', 'Trip costs'], ['truck', 'Truck costs'], ['monthly', 'Monthly or yearly costs']];
 
 export async function settingsPage() {
-  const trucksBox = el('div'), driversBox = el('div'), categoriesBox = el('div'), notice = el('p', { className: 'error', role: 'alert' });
+  const trucksBox = el('div'), driversBox = el('div'), categoriesBox = el('div');
+  const { notice, done, store: send } = saver(refresh);
   let trucks = [], drivers = [], categories = [];
   const truckName = id => id == null ? 'no truck' : trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
 
@@ -31,11 +32,7 @@ export async function settingsPage() {
   const row = (name, line, more, onclick) => el('button', { className: 'row', onclick },
     el('span', {}, el('b', {}, name), ' ', el('small', {}, line), ' ', more && el('small', {}, more)), el('span', { className: 'edit' }, 'Edit'));
 
-  async function store(kind, record, values) {
-    await api(record ? 'PUT' : 'POST', `/api/${PLURAL[kind]}${record ? `/${record.id}` : ''}`, values);
-    // The entry is saved by now, so a failed reload must not look like a failed save: that would invite a second entry.
-    try { await refresh(); notice.textContent = ''; } catch { notice.textContent = 'Saved, but the list could not be reloaded. Reload this page to see it.'; }
-  }
+  const store = (kind, record, values) => send(record ? 'PUT' : 'POST', `/api/${PLURAL[kind]}${record ? `/${record.id}` : ''}`, values, 'Saved.');
   const reason = record => record && textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
 
   function editTruck(truck) {
@@ -87,7 +84,7 @@ export async function settingsPage() {
   await refresh();
   const signOut = el('button', { onclick: async () => { await api('POST', '/api/logout'); location.replace('/login'); } }, 'Sign out');
   return [
-    notice,
+    notice, done,
     el('section', { className: 'card' }, el('h2', {}, 'Trucks'), trucksBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editTruck() }, 'Add truck'))),
     el('section', { className: 'card' }, el('h2', {}, 'Drivers'), driversBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editDriver() }, 'Add driver'))),
     el('section', { className: 'card' }, el('h2', {}, 'Expense categories'), categoriesBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editCategory() }, 'Add category'))),

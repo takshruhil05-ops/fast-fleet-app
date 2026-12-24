@@ -143,7 +143,8 @@ const STEPS = [
      unclear boolean NOT NULL,
      expense_id integer UNIQUE REFERENCES expense,
      receipt_id integer UNIQUE REFERENCES freight_receipt,
-     waiting text CHECK (waiting IN ('fuel', 'owner')), -- no record yet: refills and money to drivers are not built
+     linked boolean NOT NULL, -- the receipt was saved before the page, so taking the line out leaves it alone
+     waiting text CHECK (waiting IN ('fuel', 'owner', 'freight')), -- no record: refills and money to drivers are not built, or freight was unlinked
      waiting_trip_id integer REFERENCES trip,
      waiting_amount integer CHECK (waiting_amount >= 0),
      CHECK (num_nonnulls(expense_id, receipt_id, waiting) = 1),
@@ -171,11 +172,11 @@ const STEPS = [
          VALUES ((SELECT id FROM category WHERE kind = 'trip' AND name = 'Other'), line.trip_id, 'trip', line.amount, day, line.reason, false) RETURNING id INTO made;
        INSERT INTO payment (expense_id, amount, paid_by, paid_on) VALUES (made, line.amount, 'unknown', day) RETURNING id INTO paid;
        INSERT INTO change (record, record_id, new_values, reason, person_id) VALUES
-         ('expense', made, jsonb_build_object('trip_id', line.trip_id, 'amount', line.amount, 'note', line.reason), 'Moved from the costs of the cancelled trip', line.person_id),
-         ('payment', paid, jsonb_build_object('expense_id', made, 'amount', line.amount, 'paid_by', 'unknown'), 'Moved from the costs of the cancelled trip', line.person_id);
+         ('expense', made, (SELECT to_jsonb(e) - 'id' FROM expense e WHERE e.id = made), 'Moved from the costs of the cancelled trip', line.person_id),
+         ('payment', paid, (SELECT to_jsonb(p) - 'id' FROM payment p WHERE p.id = paid), 'Moved from the costs of the cancelled trip', line.person_id);
+       DELETE FROM trip_line WHERE id = line.id;
      END LOOP;
    END $$;
-   DELETE FROM trip_line WHERE kind = 'cost';
    ALTER TABLE trip_line DROP CONSTRAINT trip_line_kind_check, ADD CONSTRAINT trip_line_kind_check CHECK (kind IN ('extra', 'deduction'));`
 ];
 

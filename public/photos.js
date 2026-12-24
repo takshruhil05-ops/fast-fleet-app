@@ -35,7 +35,7 @@ export const photoStrip = photos => photos.length ? el('div', { className: 'pad 
 export function photoBox({ label, kind = null, photos = [], changed = () => {} }) {
   const strip = el('div', { className: 'strip' }), message = el('div', { role: 'status' });
   const added = [], gone = [];
-  let sending = Promise.resolve();
+  let sending = Promise.resolve(), waiting = 0, failed = false;
   const now = () => [...photos.filter(p => !gone.includes(p.id)), ...added];
 
   function draw() {
@@ -51,6 +51,7 @@ export function photoBox({ label, kind = null, photos = [], changed = () => {} }
     touch();
   }
   async function add(files) {
+    failed = false;
     message.className = 'mute';
     message.textContent = 'Making the photo smaller and sending it…';
     try {
@@ -61,15 +62,25 @@ export function photoBox({ label, kind = null, photos = [], changed = () => {} }
         draw();
       }
       message.textContent = '';
-    } catch (e) { message.className = 'error'; message.textContent = e.message; }
+    } catch (e) { message.className = 'error'; message.textContent = e.message; failed = true; }
+    waiting--;
   }
   const input = el('input', { type: 'file', accept: 'image/*', multiple: true, onchange: () => {
     const files = [...input.files];
     input.value = ''; // so the same file can be picked again after it was removed
+    waiting++; // counted from the moment of picking, so a quick Save does not slip past
     sending = sending.then(() => add(files));
     touch();
   } });
   const node = el('div', { className: 'photos' }, strip, el('label', { className: 'button' }, `Add ${label.charAt(0).toLowerCase()}${label.slice(1)}`, input), message);
   draw();
-  return { node, values: async () => { await sending; return { photos: added.map(({ hash, source }) => ({ hash, source, ...(kind && { kind }) })), gone }; } };
+  /** Stops the save when a photo has not been seen yet, or was not added. Pressing Save again goes on. */
+  async function values() {
+    const unseen = waiting > 0;
+    await sending;
+    if (failed) { failed = false; throw new Error('A photo was not added. Add it again, or press Save again to save without it.'); }
+    if (unseen) throw new Error('The photo is ready. Look at it, then press Save again.');
+    return { photos: added.map(({ hash, source }) => ({ hash, source, ...(kind && { kind }) })), gone };
+  }
+  return { node, values };
 }

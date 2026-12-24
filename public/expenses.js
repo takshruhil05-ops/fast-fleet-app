@@ -1,18 +1,10 @@
 import { diaryForm } from './diary.js';
-import { leftToPay, sum, tripOn } from './expense-rules.js';
-import { api, box, choiceField, count, dayField, el, historyOf, moneyField, moreFields, openDetails, openForm, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
+import { dayInIndia, leftToPay, leftWithout, sum, tripOn } from './expense-rules.js';
+import { api, box, categoryField, categoryName, choiceField, count, dayField, differs, el, historyOf, moneyField, moreFields, openDetails, openForm, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
 import { photoBox, photoStrip } from './photos.js';
 
 const BY = { business: 'Business', driver: 'Driver', unknown: 'Not known' };
 const SHOWN = 10;
-export const categoryName = c => c ? c.name + (c.hindi ? ` (${c.hindi})` : '') : 'Unknown category';
-/** A list of categories in their groups. `more` adds other groups. */
-export function categoryField(label, name, categories, value, more = [], props = {}) {
-  const of = kind => categories.filter(c => c.kind === kind).map(c => [c.id, categoryName(c)]);
-  return el('label', {}, label, el('select', { name, ...props }, el('option', { value: '' }, 'Choose'),
-    ...[['Trip cost', of('trip')], ['Truck cost', of('truck')], ...more].map(([title, options]) => el('optgroup', { label: title },
-      ...options.map(([id, text]) => el('option', { value: id, selected: String(id) === String(value ?? '') }, text))))));
-}
 
 export async function expensesPage() {
   const { notice, done, store } = saver(refresh);
@@ -26,7 +18,7 @@ export async function expensesPage() {
   async function refresh() {
     data = await api('GET', '/api/expenses');
     const bills = data.expenses.filter(e => e.left > 0);
-    billsTotal.textContent = rupees(bills.reduce((total, e) => total + e.left, 0));
+    billsTotal.textContent = rupees(sum(bills.map(e => ({ amount: e.left }))));
     fill(billsBox, bills.map(e => row(categoryName(category(e.category_id)), [`${truckName(e.truck_id)}, ${shortDay(e.spent_on)}`, `Full bill ${rupees(e.amount)}`], rupees(e.left), () => details(e))), 'No bills are waiting to be paid.');
     fill(listBox, data.expenses.map(expenseRow), data.trucks.length ? 'No expenses yet.' : 'No expenses yet. Add your trucks in Settings first.');
     fill(pagesBox, data.pages.map(p => row(tripName(p.trip_id), [
@@ -42,7 +34,6 @@ export async function expensesPage() {
     if (!rows.length) parent.append(el('p', { className: 'pad mute' }, none));
   }
   const unclear = page => page.lines.filter(l => l.unclear && l.amount).length;
-  const differs = difference => `${rupees(Math.abs(difference))} ${difference > 0 ? 'more' : 'less'} than the lines`;
   const paidText = e => [...new Set(e.payments.filter(p => p.amount).map(p => p.paid_by === 'driver' ? driverName(p.driver_id) : BY[p.paid_by]))].join(', ');
   const expenseRow = e => row(categoryName(category(e.category_id)), [
     `${truckName(e.truck_id)}, ${shortDay(e.spent_on)}${e.trip_id ? `, ${tripName(e.trip_id)}` : ''}`, e.words ?? e.note,
@@ -89,7 +80,7 @@ export async function expensesPage() {
     const truck = selectField('Truck', 'truckId', [['', 'Choose'], ...data.trucks.map(t => [t.id, t.name])], e?.truck_id ?? trip?.truck_id);
     const what = categoryField('What for', 'categoryId', data.categories, e?.category_id);
     const amount = moneyField('Full amount', 'amount', e ? String(e.amount / 100) : '');
-    const spentOn = dayField('Date', 'spentOn', e?.spent_on ?? (trip?.ended_at ? shortenDay(trip.ended_at) : today()));
+    const spentOn = dayField('Date', 'spentOn', e?.spent_on ?? (trip?.ended_at ? dayInIndia(trip.ended_at) : today()));
     const tripField = el('label', {}, 'Trip', el('select', { name: 'tripId' }));
     const counts = choiceField('Lowers the profit of', 'countsIn', [['trip', 'The trip'], ['truck', 'The truck']], e?.counts_in);
     const noReceipt = tickField('No receipt was given', 'noReceipt', e?.no_receipt ?? false);
@@ -137,13 +128,12 @@ export async function expensesPage() {
         info, e && el('p', { className: 'mute' }, 'To take this expense out, change the amount to 0.')
       ].filter(Boolean),
       photos: [photoBox({ label: 'Bill or photo', photos: e?.photos })], more,
-      save: ({ noReceipt: none, ...values }) => store(e ? 'PUT' : 'POST', `/api/expenses${e ? `/${e.id}` : ''}`, { ...values, receipt: none ? 'none' : 'yes' }, `${e ? 'Expense changed' : 'Expense saved'}: ${categoryName(category(Number(values.categoryId)))}.`)
+      save: ({ noReceipt: none, ...values }) => store(e ? 'PUT' : 'POST', `/api/expenses${e ? `/${e.id}` : ''}`, { ...values, receipt: none ? 'none' : 'yes', version: e?.version }, `${e ? 'Expense changed' : 'Expense saved'}: ${categoryName(category(Number(values.categoryId)))}.`)
     });
   }
-  const shortenDay = moment => new Date(new Date(moment).getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
 
   function pay(e, payment) {
-    const before = e.left + (payment?.amount ?? 0), after = el('p', { className: 'mute' });
+    const before = leftWithout(e.amount, e.payments, payment?.id), after = el('p', { className: 'mute' });
     const amount = moneyField('Amount paid', 'amount', payment ? String(payment.amount / 100) : typed(e.left));
     const paid = paidByFields(payment?.paid_by ?? 'business', payment?.driver_id, () => driverOf(e.truck_id, e.trip_id));
     const update = () => { after.textContent = `Full bill ${rupees(e.amount)}. Left before this: ${rupees(before)}. After: ${rupees(Math.max(0, before - paiseIn(box(amount, 'amount'))))}.`; };
@@ -157,10 +147,10 @@ export async function expensesPage() {
       extra: payment && historyOf(`/api/payments/${payment.id}`, payment, (key, value) => ({
         amount: () => ['Amount', rupees(value)], paid_by: () => ['Paid by', BY[value]], driver_id: () => ['Driver', driverName(value)], paid_on: () => ['Paid on', shortDay(value)], expense_id: () => ['Bill', String(value)]
       })[key]()),
-      save: values => store(payment ? 'PUT' : 'POST', `/api/payments${payment ? `/${payment.id}` : ''}`, { ...values, expenseId: String(e.id) }, payment ? 'Payment changed.' : 'Payment saved.')
+      save: values => store(payment ? 'PUT' : 'POST', `/api/payments${payment ? `/${payment.id}` : ''}`, { ...values, expenseId: String(e.id), version: payment && e.version }, payment ? 'Payment changed.' : 'Payment saved.')
     });
   }
-  const editPage = page => diaryForm({ page, data, categoryField, differs, history: page && historyOf(`/api/diary/${page.id}`, page, (key, value) => ({
+  const editPage = page => diaryForm({ page, data, history: page && historyOf(`/api/diary/${page.id}`, page, (key, value) => ({
     trip_id: () => ['Trip', tripName(value)], driver_id: () => ['Driver', driverName(value)], written_on: () => ['Date', shortDay(value)], written_total: () => ['Total the driver wrote', value == null ? 'none' : rupees(value)]
   })[key]()), store });
 

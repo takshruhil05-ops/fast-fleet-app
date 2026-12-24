@@ -145,3 +145,24 @@ screenTest('a category is added and renamed in Settings, and offered in the form
   await page.getByRole('button', { name: 'Add expense' }).click();
   await form.getByLabel('What for').selectOption('Weighbridge (कांटा)');
 });
+
+screenTest('a photo that fails to send stops the save, and is not lost without a word', async ({ page, url }) => {
+  const { form, save } = await openExpenses(page, url);
+  await page.getByRole('button', { name: 'Add expense' }).click();
+  await form.locator('[name=truckId]').selectOption('Truck 1');
+  await form.getByLabel('What for').selectOption('Parts (पार्ट्स)');
+  await form.getByLabel('Full amount').fill('500');
+  await form.getByLabel('Business').check();
+  let answer: 'fail' | 'send' = 'fail';
+  await page.route('**/api/photos', async r => { await new Promise(done => setTimeout(done, 300)); await (answer === 'fail' ? r.fulfill({ status: 400, json: { error: 'That photo is too large.' } }) : r.continue()); });
+  await form.getByLabel('Add bill or photo').setInputFiles(await picture(page, 'BILL'));
+  await save.click();
+  await form.getByText('A photo was not added.').waitFor();
+  answer = 'send';
+  await form.getByLabel('Add bill or photo').setInputFiles(await picture(page, 'BILL'));
+  await save.click();
+  await form.getByText('Look at it, then press Save again.').waitFor();
+  await form.getByRole('img', { name: 'Bill or photo' }).waitFor();
+  await save.click();
+  await page.getByText('Expense saved: Parts').waitFor();
+});

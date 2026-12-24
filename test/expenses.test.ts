@@ -174,3 +174,15 @@ test('trips take a booking screenshot and delivery proof, and a missing proof sh
   assert.deepEqual((await one()).photos.map((p: any) => p.kind), ['proof']);
   await refused(owner.put('/api/trips/1', { ...LOAD, endedAt: '2026-01-07T18:30', photos: [{ hash, source, kind: 'selfie' }] }), /photo/);
 });
+
+test('an expense form opened before a payment was made cannot wipe the payment', async t => {
+  const owner = await fleet(t), bill = { ...REPAIR, categoryId: await category(owner, 'Parts'), part: 'on', paidNow: '0' };
+  await ok(owner.post('/api/expenses', bill));
+  const { version } = (await page(owner)).expenses[0];
+  await ok(owner.post('/api/payments', { expenseId: '1', amount: '600', paidBy: 'business', paidOn: '2026-01-20' }));
+  await refused(owner.put('/api/expenses/1', { ...bill, version }), /changed since/);
+  await refused(owner.put('/api/payments/1', { amount: '500', paidBy: 'business', version }), /changed since/);
+  const [saved] = (await page(owner)).expenses;
+  assert.equal(saved.left, 17900_00);
+  await ok(owner.put('/api/payments/1', { amount: '500', paidBy: 'business', version: saved.version }));
+});

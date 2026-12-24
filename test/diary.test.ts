@@ -111,3 +111,53 @@ test('a wrong line is refused by its number, and nothing on the page is saved', 
   const { pages, expenses } = await load(owner);
   assert.deepEqual([pages, expenses], [[], []]);
 });
+
+test('an expense corrected to another truck with no trip stays there when its page is saved again', async t => {
+  const { owner, line } = await fleet(t);
+  await ok(owner.post('/api/trucks', { name: 'Truck 2', registration: 'HR00T0002', fuel: 'CNG' }));
+  await ok(owner.post('/api/diary', { tripId: '1', lines: [line('Parts', 100)] }));
+  await ok(owner.put('/api/expenses/1', { truckId: '2', tripId: '', categoryId: line('Parts', 1).what, amount: '100', paidBy: 'driver', driverId: '1' }));
+  const [page] = (await load(owner)).pages;
+  await ok(owner.put('/api/diary/1', { tripId: '1', writtenTotal: '100', lines: [{ ...line('Parts', 120), id: page.lines[0].id, tripId: 'none' }] }));
+  const [saved] = (await load(owner)).expenses;
+  assert.deepEqual([saved.truck_id, saved.trip_id, saved.amount], [2, null, 120_00]);
+  await refused(owner.post('/api/diary', { tripId: '1', lines: [line('Parts', 5, '', { tripId: 'none' })] }), /trip/);
+});
+
+test('a page form opened before one of its expenses was corrected cannot undo the correction', async t => {
+  const { owner, line } = await fleet(t);
+  await ok(owner.post('/api/diary', { tripId: '1', lines: [line('Parts', 100)] }));
+  const [page] = (await load(owner)).pages, edit = { tripId: '1', lines: [{ ...line('Parts', 100), id: page.lines[0].id }] };
+  await ok(owner.put('/api/expenses/1', { truckId: '1', categoryId: line('Parts', 1).what, amount: '150', paidBy: 'driver' }));
+  await refused(owner.put('/api/diary/1', { ...edit, version: page.version }), /changed since/);
+  await ok(owner.put('/api/diary/1', { ...edit, version: (await load(owner)).pages[0].version }));
+});
+
+test('a page typed twice is asked about when it was photographed first, and when it has a line more', async t => {
+  const { owner, line } = await fleet(t), { hash, source } = await ok(owner.photo(madeUpPhoto('diary'))), lines = [line('Loading', 100), line('Rope', 275)];
+  await ok(owner.post('/api/diary', { tripId: '1', lines }));
+  const { id } = await ok(owner.post('/api/diary', { tripId: '1', lines: [], photos: [{ hash, source }] }));
+  await asked(owner.put(`/api/diary/${id}`, { tripId: '1', lines }), /same page/);
+  await asked(owner.post('/api/diary', { tripId: '1', lines: [...lines, line('Guard', 400)] }), /same page/);
+});
+
+test('each line that looks saved already is asked about on its own', async t => {
+  const { owner, line } = await fleet(t);
+  for (const [name, amount] of [['Guard', '400'], ['Rope', '275']] as const)
+    await ok(owner.post('/api/expenses', { truckId: '1', tripId: '1', categoryId: line(name, 1).what, amount, paidBy: 'driver', spentOn: '2026-01-06' }));
+  const page = { tripId: '1', lines: [line('Guard', 400), line('Rope', 275)] };
+  const first = await asked(owner.post('/api/diary', page), /Line 1.*Guard/);
+  const second = await asked(owner.post('/api/diary', { ...page, [first]: true }), /Line 2.*Rope/);
+  await ok(owner.post('/api/diary', { ...page, [first]: true, [second]: true }));
+});
+
+test('taking out a line that was linked to a saved receipt leaves the receipt alone', async t => {
+  const { owner, line } = await fleet(t), receipts = async () => (await owner.get('/api/trips')).json.trips.find((x: any) => x.id === 1).receipts.map((r: any) => r.amount);
+  await ok(owner.post('/api/receipts', { tripId: '1', amount: '6000', receivedBy: 'driver', receivedOn: '2026-01-05' }));
+  await ok(owner.post('/api/diary', { tripId: '1', lines: [line('freight', 6000)], sameFreight0: true }));
+  await ok(owner.post('/api/diary', { tripId: '1', lines: [line('freight', 700)] }));
+  const pages = (await load(owner)).pages;
+  for (const page of pages) await ok(owner.put(`/api/diary/${page.id}`, { tripId: '1', lines: [{ ...line('freight', 0), id: page.lines[0].id }] }));
+  assert.deepEqual(await receipts(), [6000_00, 0], 'only the receipt the diary itself added is taken out');
+  assert.deepEqual((await load(owner)).pages.map((p: any) => p.totals.received), [0, 0]);
+});

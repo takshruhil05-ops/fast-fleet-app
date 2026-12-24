@@ -23,7 +23,7 @@ type TripRow = {
 type Receipt = { id: number; trip_id: number; amount: number; received_by: 'bank' | 'driver'; received_on: string };
 type Line = { id: number; trip_id: number; kind: 'extra' | 'deduction'; amount: number; reason: string };
 
-export const route = (t: { from_place: string; to_place: string }) => `${t.from_place} to ${t.to_place}`;
+const route = (t: { from_place: string; to_place: string }) => `${t.from_place} to ${t.to_place}`;
 
 /** Trips with their stage, receipts, lines and money worked out, newest first. Only one trip when `id` is given. */
 async function loadTrips(q: Queryable, id: number | null = null) {
@@ -99,7 +99,7 @@ async function refuseOverlap(q: Queryable, truckId: number, start: string, end: 
   if (clash) throw new Bad(`These dates overlap with ${route(clash)} on ${clash.truck}. Correct the dates first.`);
 }
 
-const PHOTOS = ['booking', 'proof'];
+const PHOTO_KINDS = ['booking', 'proof'];
 
 export const addTrip = (db: Db, files: PhotoFiles, person: Person, input: Input) => transact(db, person, async (tx, save) => {
   const values = readTrip(input);
@@ -112,7 +112,7 @@ export const addTrip = (db: Db, files: PhotoFiles, person: Person, input: Input)
     ? (await tx.query<{ id: number }>('SELECT id FROM driver WHERE truck_id = $1', [values.truck_id])).rows[0]?.id ?? null
     : readId(input.driverId, 'That driver was not found.');
   const saved = await save({ record: 'trip', values: { ...values, driver_id, started_at } });
-  await attachPhotos(tx, save, files, input, 'trip', saved.id, PHOTOS);
+  await attachPhotos(tx, save, files, input, 'trip', saved.id, PHOTO_KINDS);
   return saved;
 });
 
@@ -139,7 +139,7 @@ export const changeTrip = (db: Db, files: PhotoFiles, person: Person, id: number
   }
   await refuseOverlap(tx, truckId, started_at, ended_at, id);
   if (values.freight !== trip.freight) askAboutFreight(input, values.freight as number);
-  await attachPhotos(tx, save, files, input, 'trip', id, PHOTOS);
+  await attachPhotos(tx, save, files, input, 'trip', id, PHOTO_KINDS);
   return save({ record: 'trip', id, values: { ...values, started_at, ended_at }, reason: readReason(input) });
 });
 
@@ -170,7 +170,7 @@ export const unload = (db: Db, files: PhotoFiles, person: Person, input: Input) 
   if (!trip) throw new Bad('This truck has no running trip.');
   const ended_at = readTime(input.endedAt, 'of unloading') ?? thisMinute();
   if (ended_at < trip.started_at) throw new Bad('Unloading cannot be before the trip began.');
-  await attachPhotos(tx, save, files, input, 'trip', trip.id, PHOTOS);
+  await attachPhotos(tx, save, files, input, 'trip', trip.id, PHOTO_KINDS);
   return save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km: readOdometer(input) } });
 });
 

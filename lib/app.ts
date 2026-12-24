@@ -126,7 +126,8 @@ export function createApp({ db, photos, allowSetup = false }: { db: Db; photos: 
       if (method === 'GET' && Object.hasOwn(FILES, path)) return await file(FILES[path]!);
       if (method === 'POST' && path === '/api/logout') { await people.signOut(token); return json(200, { ok: true }, cookie('', 0)); }
       const photo = path.match(/^\/api\/photos(?:\/([0-9a-f]{64}))?$/);
-      if (photo && can(person, 'photos')) {
+      if (photo) {
+        if (!can(person, 'photos')) return json(403, { error: 'Your login does not allow this.' });
         if (method === 'GET' && photo[1]) return send(200, await files.read(photo[1]), 'image/jpeg');
         if (method === 'POST' && !photo[1]) return json(200, await addPhoto(db, files, await readBody(req, MAX_PHOTO, 'That photo is too large.'), req.headers['x-photo-source']));
       }

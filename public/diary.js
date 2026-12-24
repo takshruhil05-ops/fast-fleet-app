@@ -1,6 +1,6 @@
 // Typing a diary page beside its photo.
 import { diaryTotals } from './expense-rules.js';
-import { box, dayField, el, localTime, moneyField, openForm, paiseIn, reasonField, route, rupees, selectField, shortDay, today } from './page.js';
+import { box, categoryField, dayField, differs, el, localTime, moneyField, openForm, paiseIn, reasonField, route, rupees, selectField, shortDay, today } from './page.js';
 import { photoBox, photoUrl } from './photos.js';
 
 const OTHER = [['fuel', 'Fuel the driver paid for'], ['freight', 'Freight the driver received'], ['owner', 'Money from the owner']];
@@ -27,7 +27,7 @@ function viewer() {
   } };
 }
 
-export function diaryForm({ page, data, categoryField, differs, history, store }) {
+export function diaryForm({ page, data, history, store }) {
   const tripOptions = data.trips.map(t => [t.id, `${data.trucks.find(k => k.id === t.truck_id)?.name}: ${route(t)}, ${shortDay(t.started_at)}`]);
   const trip = selectField('Trip', 'tripId', [['', 'Choose'], ...tripOptions], page?.trip_id);
   const driver = selectField('Driver', 'driverId', [['', 'Choose'], ...data.drivers.map(d => [d.id, d.name])], page?.driver_id);
@@ -45,8 +45,9 @@ export function diaryForm({ page, data, categoryField, differs, history, store }
     what.querySelectorAll('optgroup:empty').forEach(group => group.remove());
     const amount = el('input', { value: line ? String(line.amount / 100) : '', inputMode: 'decimal', placeholder: '₹', ariaLabel: 'Amount', maxLength: 13, autocomplete: 'off', className: 'num' });
     const unclear = el('input', { type: 'checkbox', checked: line?.unclear ?? false });
-    const goes = el('select', { ariaLabel: 'Trip of this line' }, el('option', { value: '' }, 'Same trip'), ...tripOptions.map(([id, text]) => el('option', { value: id }, text)));
-    goes.value = line && line.trip_id !== page.trip_id ? line.trip_id : tripId;
+    const goes = el('select', { ariaLabel: 'Trip of this line' }, el('option', { value: '' }, 'Same trip'), 
+      line?.trip_id === null ? el('option', { value: 'none' }, 'No trip') : '', ...tripOptions.map(([id, text]) => el('option', { value: id }, text)));
+    goes.value = line && line.trip_id !== page.trip_id ? line.trip_id ?? 'none' : tripId;
     const number = el('span', { className: 'mute' });
     const split = el('button', { type: 'button', title: 'One line that covers two costs: adds a second line with the same words', onclick: () => {
       const next = lineRow(undefined, typed.value, goes.value);
@@ -111,6 +112,6 @@ export function diaryForm({ page, data, categoryField, differs, history, store }
       page && el('p', { className: 'mute' }, 'To take a saved line out, change its amount to 0.'), page && reasonField()
     ].filter(Boolean),
     extra: history,
-    save: ({ what: _, ...values }) => store(page ? 'PUT' : 'POST', `/api/diary${page ? `/${page.id}` : ''}`, { ...values, lines: rows().map(r => r.read()) }, page ? 'Diary page changed.' : 'Diary page saved.')
+    save: ({ what: _, ...values }) => store(page ? 'PUT' : 'POST', `/api/diary${page ? `/${page.id}` : ''}`, { ...values, version: page?.version, lines: rows().map(r => r.read()) }, page ? 'Diary page changed.' : 'Diary page saved.')
   });
 }

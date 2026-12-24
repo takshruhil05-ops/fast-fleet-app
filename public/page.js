@@ -88,7 +88,7 @@ async function photoValues(boxes) {
   const all = await Promise.all(boxes.map(b => b.values()));
   return { photos: all.flatMap(v => v.photos), gone: all.flatMap(v => v.gone) };
 }
-export const onComputer = () => matchMedia('(min-width:820px)').matches;
+const onComputer = () => matchMedia('(min-width:820px)').matches;
 /** One box in a form, by its name. */
 export const box = (parent, name) => parent.querySelector(`[name=${name}]`);
 
@@ -145,3 +145,14 @@ export function historyOf(path, record, show) {
   }, { once: true });
   return box;
 }
+
+export const categoryName = c => c ? c.name + (c.hindi ? ` (${c.hindi})` : '') : 'Unknown category';
+/** A list of categories in their groups. `more` adds other groups. */
+export function categoryField(label, name, categories, value, more = [], props = {}) {
+  const of = kind => categories.filter(c => c.kind === kind).map(c => [c.id, categoryName(c)]);
+  return el('label', {}, label, el('select', { name, ...props }, el('option', { value: '' }, 'Choose'),
+    ...[['Trip cost', of('trip')], ['Truck cost', of('truck')], ...more].map(([title, options]) => el('optgroup', { label: title },
+      ...options.map(([id, text]) => el('option', { value: id, selected: String(id) === String(value ?? '') }, text))))));
+}
+/** How a diary page's written total differs from its lines. */
+export const differs = difference => `${rupees(Math.abs(difference))} ${difference > 0 ? 'more' : 'less'} than the lines`;

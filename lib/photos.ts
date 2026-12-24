@@ -1,7 +1,7 @@
 // Photos: the files on disk, and which record each one belongs to.
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
-import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
@@ -9,10 +9,11 @@ import type { Input } from './read.ts';
 import type { Save } from './records.ts';
 
 export const MAX_PHOTO = 5_000_000;
-const HASH = /^[0-9a-f]{64}$/, A_DAY = 24 * 3_600_000;
+const HASH = /^[0-9a-f]{64}$/;
 const NOT_FOUND = 'That photo was not found. Add it again.';
 
-/** The folder of photo files. Each is named after its contents, so the same photo is stored once. */
+/** The folder of photo files. Each is named after its contents, so the same photo is stored once.
+ * Nothing here deletes a file: one that no record uses may still belong to a backup of the database. */
 export class PhotoFiles {
   #folder: string;
   constructor(folder: string) { mkdirSync(folder, { recursive: true, mode: 0o700 }); this.#folder = folder; }
@@ -29,15 +30,6 @@ export class PhotoFiles {
     try { return await readFile(this.#path(hash)); } catch { throw new Bad(NOT_FOUND); }
   }
   async has(hash: string) { return stat(this.#path(hash)).then(() => true, () => false); }
-
-  /** Removes photos that were picked in a form more than a day ago but never saved with a record. */
-  async clearUnused(db: Db) {
-    const kept = new Set((await db.query<{ hash: string }>('SELECT DISTINCT hash FROM photo')).rows.map(p => `${p.hash}.jpg`));
-    for (const name of await readdir(this.#folder)) {
-      const path = join(this.#folder, name);
-      if (/^[0-9a-f]{64}\.jpg/.test(name) && !kept.has(name) && (await stat(path)).mtimeMs < Date.now() - A_DAY) await rm(path);
-    }
-  }
 }
 
 /** Stores a photo, not yet on any record, and says where the same photo is already used. `source` marks the file it was shrunk from,

@@ -58,6 +58,17 @@ async function write(tx: Queryable, person: Person, { record, id, values, reason
   return { id };
 }
 
+/** The number of each record's latest change. A form sends back the one it was opened with, so saving an old form cannot undo what was entered since. */
+export async function latestChanges(q: Queryable, records: RecordName[]) {
+  const rows = (await q.query<{ record: RecordName; record_id: number; latest: number }>(
+    'SELECT record, record_id, max(id) AS latest FROM change WHERE record = ANY($1) GROUP BY record, record_id', [records])).rows;
+  const found = new Map(rows.map(r => [`${r.record} ${r.record_id}`, r.latest]));
+  return (record: RecordName, id: number | null) => found.get(`${record} ${id}`) ?? 0;
+}
+export function refuseOldForm(sent: unknown, version: number) {
+  if (sent !== undefined && sent !== version) throw new Bad('This has changed since the form was opened. Reload the page and try again.');
+}
+
 /** Every change to one record, newest first. */
 export const history = async (db: Db, record: RecordName, id: number) => (await db.query(
   `SELECT c.old_values, c.new_values, c.reason, c.at, p.username AS person

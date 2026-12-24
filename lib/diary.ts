@@ -8,31 +8,36 @@ import { findCategory, loadExpenses, loadTripList, writeExpense, type Trip } fro
 import { attachPhotos, hasPhoto, photosOf, type PhotoFiles } from './photos.ts';
 import type { Person } from './people.ts';
 import { readDay, readId, readMoney, readReason, rupees, text, today, type Input } from './read.ts';
-import { transact, type Save } from './records.ts';
+import { latestChanges, refuseOldForm, transact, type Save } from './records.ts';
 import { oneTrip, writeReceipt } from './trips.ts';
 
 type GoesTo = import('./expense-rules.js').GoesTo;
 const MAX_LINES = 100, NO_TRIP = 'That trip was not found.';
 type PageRow = { id: number; trip_id: number; driver_id: number; written_on: string; written_total: number | null };
 type LineRow = {
-  id: number; page_id: number; words: string | null; unclear: boolean; expense_id: number | null; receipt_id: number | null; waiting: 'fuel' | 'owner' | null;
+  id: number; page_id: number; words: string | null; unclear: boolean; expense_id: number | null; receipt_id: number | null; waiting: 'fuel' | 'owner' | 'freight' | null;
+  /** The receipt was saved before the page, so the line does not own it. */
+  linked: boolean;
   /** From the record the line became. */
-  amount: number; trip_id: number; category_id: number | null; goesTo: GoesTo;
+  amount: number; trip_id: number | null; category_id: number | null; goesTo: GoesTo;
 };
 type Page = PageRow & { lines: LineRow[] };
 
 async function loadPages(q: Queryable, id: number | null = null) {
   const pages = (await q.query<PageRow>('SELECT * FROM diary_page WHERE $1::int IS NULL OR id = $1 ORDER BY written_on DESC, id DESC', [id])).rows;
   const lines = Map.groupBy((await q.query<LineRow>(
-    `SELECT l.id, l.page_id, l.words, l.unclear, l.expense_id, l.receipt_id, l.waiting, e.category_id,
+    `SELECT l.id, l.page_id, l.words, l.unclear, l.expense_id, l.receipt_id, l.waiting, l.linked, e.category_id,
        coalesce(e.amount, r.amount, l.waiting_amount) AS amount, coalesce(e.trip_id, r.trip_id, l.waiting_trip_id) AS trip_id,
        coalesce(e.counts_in, l.waiting, 'freight') AS "goesTo"
      FROM diary_line l LEFT JOIN expense e ON e.id = l.expense_id LEFT JOIN freight_receipt r ON r.id = l.receipt_id
      WHERE $1::int IS NULL OR l.page_id = $1 ORDER BY l.position, l.id`, [id])).rows, l => l.page_id);
-  const photos = await photosOf(q, 'diary_page');
+  const photos = await photosOf(q, 'diary_page'), latest = await latestChanges(q, ['diary_page', 'diary_line', 'expense', 'payment', 'freight_receipt']);
+  const payments = Map.groupBy((await q.query<{ id: number; expense_id: number }>('SELECT p.id, p.expense_id FROM payment p JOIN diary_line l ON l.expense_id = p.expense_id')).rows, p => p.expense_id);
   return pages.map(p => {
     const mine = lines.get(p.id) ?? [];
-    return { ...p, lines: mine, totals: diaryTotals(mine, p.written_total), photos: photos.get(p.id) ?? [] };
+    const version = Math.max(latest('diary_page', p.id), ...mine.flatMap(l => [
+      latest('diary_line', l.id), latest('expense', l.expense_id), latest('freight_receipt', l.receipt_id), ...(payments.get(l.expense_id ?? 0) ?? []).map(y => latest('payment', y.id))]));
+    return { ...p, version, lines: mine, totals: diaryTotals(mine, p.written_total), photos: photos.get(p.id) ?? [] };
   });
 }
 
@@ -61,6 +66,7 @@ function readLines(input: Input, page: Page | undefined): TypedLine[] {
 export const saveDiaryPage = (db: Db, files: PhotoFiles, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
   const old = id === undefined ? undefined : (await loadPages(tx, id))[0];
   if (id !== undefined && !old) throw new Bad('That diary page was not found.');
+  if (old) refuseOldForm(input.version, old.version);
   const trips = await loadTripList(tx), tripId = readId(input.tripId, NO_TRIP);
   if (!tripId) throw new Bad('Choose the trip. A line can still go to another trip.');
   const trip = trips.find(t => t.id === tripId);
@@ -85,15 +91,27 @@ export const saveDiaryPage = (db: Db, files: PhotoFiles, person: Person, input: 
   // Checked after saving, on the real records. Throwing here takes the save back.
   const all = await loadPages(tx), saved = all.find(p => p.id === page.id)!;
   if (!saved.lines.length && !await hasPhoto(tx, 'diary_page', page.id)) throw new Bad('Type at least one line, or add the photo and type it later.');
-  const twin = !old && input.notSame !== true && saved.lines.length > 0 && all.find(p => p.id !== page.id && p.trip_id === tripId &&
-    p.lines.length === saved.lines.length && p.lines.every((l, i) => l.amount === saved.lines[i]!.amount));
-  if (twin) throw new Ask('A page with these amounts is already saved for this trip. Is this the same page?', 'notSame', ['Yes, do not add', 'No, add it']);
+  const firstTyped = !old?.lines.length && saved.lines.length > 0 && input.notSame !== true;
+  if (firstTyped && all.some(p => p.id !== page.id && p.trip_id === tripId && samePage(p.lines, saved.lines))) throw new Ask('A page with these amounts is already saved for this trip. Is this the same page?', 'notSame', ['Yes, do not add', 'No, add it']);
   return { id: page.id };
 });
 
+/** Two pages look the same when every line of the shorter one is also on the other. One line in common is not enough, unless it is all there is. */
+function samePage(a: LineRow[], b: LineRow[]) {
+  const [short, long] = a.length < b.length ? [a, [...b]] : [b, [...a]];
+  if (!short.length || (short.length === 1 && long.length > 1)) return false;
+  return short.every(line => {
+    const at = long.findIndex(l => l.amount === line.amount && l.goesTo === line.goesTo && l.category_id === line.category_id);
+    if (at >= 0) long.splice(at, 1); // so two equal lines need two matches
+    return at >= 0;
+  });
+}
+
 async function writeLine(tx: Queryable, save: Save, input: Input, trips: Trip[], page: PageRow, oldPage: Page | undefined, { number, line, old }: TypedLine) {
-  const trip = trips.find(t => t.id === (readId(line.tripId, NO_TRIP) ?? page.trip_id));
-  if (!trip) throw new Bad(NO_TRIP);
+  // Only a saved expense that was since taken off its trip can have none.
+  const noTrip = line.tripId === 'none' && old?.expense_id != null && old.trip_id === null;
+  const trip = noTrip ? null : trips.find(t => t.id === (readId(line.tripId, NO_TRIP) ?? page.trip_id));
+  if (trip === undefined) throw new Bad(NO_TRIP);
   const amount = readMoney(line.amount, 'the amount');
   // Lowering a saved line to zero is how a wrong one is taken out until records can be deleted.
   if (amount === null || (!old && !amount)) throw new Bad(old ? 'Enter the amount. Use 0 to take the line out.' : 'Enter the amount, more than ₹0.');
@@ -102,22 +120,25 @@ async function writeLine(tx: Queryable, save: Save, input: Input, trips: Trip[],
   if (!wanted) throw new Bad('Choose what it was for.');
   if (became && became !== wanted) throw new Bad('A saved line keeps its type. Change its amount to 0 and add a new line instead.');
 
-  const link: { expense_id?: number; receipt_id?: number; waiting?: string; waiting_trip_id?: number; waiting_amount?: number } = {};
-  if (wanted === 'expense') link.expense_id = await writeCost(tx, save, input, page, oldPage, old, trip, Number(what), amount);
-  else if (wanted === 'freight') link.receipt_id = await writeFreight(tx, save, input, page, oldPage, old, trip.id, amount, number);
-  else Object.assign(link, { waiting: wanted, waiting_trip_id: trip.id, waiting_amount: amount });
+  const link = { expense_id: null as number | null, receipt_id: null as number | null, linked: false, waiting: null as string | null, waiting_trip_id: null as number | null, waiting_amount: null as number | null };
+  const wait = (kind: string) => Object.assign(link, { waiting: kind, waiting_trip_id: trip!.id, waiting_amount: amount });
+  if (wanted === 'expense') link.expense_id = await writeCost(tx, save, input, page, oldPage, old, trip, Number(what), amount, number);
+  else if (wanted !== 'freight') wait(wanted);
+  // A receipt that was there before the page is let go of, not emptied, when the line is taken out.
+  else if (!amount && (old!.linked || !old!.receipt_id)) wait('freight');
+  else Object.assign(link, await writeFreight(tx, save, input, page, oldPage, old, trip!.id, amount, number));
   await save({ record: 'diary_line', id: old?.id, values: {
     page_id: page.id, position: number, words: text(line.words).slice(0, 300) || null, unclear: Boolean(line.unclear), ...link
   } });
 }
 
 /** An expense line. The driver paid it in cash, unless its expense was corrected since. */
-async function writeCost(tx: Queryable, save: Save, input: Input, page: PageRow, oldPage: Page | undefined, old: LineRow | undefined, trip: Trip, categoryId: number, amount: number) {
+async function writeCost(tx: Queryable, save: Save, input: Input, page: PageRow, oldPage: Page | undefined, old: LineRow | undefined, trip: Trip | null, categoryId: number, amount: number, number: number) {
   const category = await findCategory(tx, categoryId), usual = category.kind === 'trip' ? 'trip' : 'truck';
-  const base = { category, tripId: trip.id, truckId: trip.truck_id, amount };
   if (!old) {
-    const same = input.linesNotSame !== true && (await loadExpenses(tx)).find(e => e.page_id === null && e.trip_id === trip.id && e.category_id === categoryId && e.amount === amount);
-    if (same) throw new Ask(`${category.name} for ${rupees(amount)} is already saved for this trip, outside this page. Is this the same one?`, 'linesNotSame', ['Yes, change this page', 'No, add it']);
+    const base = { category, tripId: trip!.id, truckId: trip!.truck_id, amount }, key = `lineNotSame${number}`;
+    const same = input[key] !== true && (await loadExpenses(tx)).find(e => e.page_id === null && e.trip_id === base.tripId && e.category_id === categoryId && e.amount === amount);
+    if (same) throw new Ask(`${category.name} for ${rupees(amount)} is already saved for this trip, outside this page. Is this the same one?`, key, ['Yes, change this page', 'No, add it']);
     return (await writeExpense(tx, save, { ...base, countsIn: usual, spentOn: page.written_on, noReceipt: category.no_receipt, paid: { amount, paidBy: 'driver', driverId: page.driver_id } })).id;
   }
   const now = (await loadExpenses(tx, old.expense_id))[0]!, [payment] = now.payments;
@@ -125,7 +146,8 @@ async function writeCost(tx: Queryable, save: Save, input: Input, page: PageRow,
   const paid = payment && now.payments.length === 1 && payment.amount === now.amount
     ? { amount, paidBy: payment.paid_by, driverId: payment.driver_id === oldPage!.driver_id ? page.driver_id : payment.driver_id } : undefined;
   return (await writeExpense(tx, save, {
-    ...base, id: now.id, countsIn: now.category_id === categoryId ? now.counts_in : usual, paid,
+    category, tripId: trip?.id ?? null, truckId: trip?.truck_id ?? now.truck_id, amount, id: now.id, paid,
+    countsIn: !trip ? 'truck' : now.category_id === categoryId ? now.counts_in : usual,
     spentOn: now.spent_on === oldPage!.written_on ? page.written_on : now.spent_on, noReceipt: now.category_id === categoryId ? now.no_receipt : category.no_receipt
   })).id;
 }
@@ -133,17 +155,18 @@ async function writeCost(tx: Queryable, save: Save, input: Input, page: PageRow,
 /** A line for freight the driver collected: a receipt against freight that is already counted. */
 async function writeFreight(tx: Queryable, save: Save, input: Input, page: PageRow, oldPage: Page | undefined, old: LineRow | undefined, tripId: number, amount: number, number: number) {
   const same = `sameFreight${number}`, other = `newFreight${number}`;
-  if (!old && input[other] !== true) {
+  if (!old?.receipt_id && input[other] !== true) {
     const free = (await oneTrip(tx, tripId)).receipts.filter(r => r.received_by === 'driver' && r.amount === amount);
     for (const receipt of free) {
       if ((await tx.query('SELECT 1 FROM diary_line WHERE receipt_id = $1', [receipt.id])).rows[0]) continue;
-      if (input[same] === true) return receipt.id;
+      if (input[same] === true) return { receipt_id: receipt.id, linked: true };
       throw new Ask(`${rupees(amount)} of freight received by the driver is already saved for this trip. Is this the same one?`, other, ['Yes, link it', 'No, add it'], same);
     }
   }
-  const saved = old && (await tx.query<{ received_on: string; received_by: string }>('SELECT received_on, received_by FROM freight_receipt WHERE id = $1', [old.receipt_id])).rows[0];
+  const saved = !old?.receipt_id ? undefined : (await tx.query<{ received_on: string; received_by: string }>('SELECT received_on, received_by FROM freight_receipt WHERE id = $1', [old.receipt_id])).rows[0];
   const receivedOn = !saved || saved.received_on === oldPage!.written_on ? page.written_on : saved.received_on;
-  return (await writeReceipt(tx, save, {
+  const { id } = await writeReceipt(tx, save, {
     tripId: String(tripId), amount: String(amount / 100), receivedBy: saved?.received_by ?? 'driver', receivedOn, notSame: true, moreOk: input.moreOk, rest: 'coming'
-  }, old?.receipt_id ?? undefined)).id;
+  }, old?.receipt_id ?? undefined);
+  return { receipt_id: id, linked: old?.linked ?? false };
 }
