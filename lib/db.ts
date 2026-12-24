@@ -284,9 +284,9 @@ const STEPS = [
      amount integer NOT NULL CHECK (amount >= 0),
      truck_id integer CONSTRAINT toll_truck_exists REFERENCES truck,
      trip_id integer REFERENCES trip, -- with a truck and no trip, the toll is the truck's own cost
-     auto_trip_id integer REFERENCES trip, -- what the times alone say, and why that needs a check
-     auto_check text CHECK (auto_check IN ('change', 'none')),
-     chosen boolean NOT NULL, -- a person settled where it belongs
+     auto_trip_id integer REFERENCES trip, -- what the times alone say
+     to_check text CHECK (to_check IN ('change', 'none', 'moved')), -- why a person should look; empty when nobody needs to
+     settled text, -- filled in when a person decided: what the trips looked like then
      CHECK (truck_id IS NOT NULL OR trip_id IS NULL)
    );
    CREATE INDEX toll_truck ON toll (truck_id);

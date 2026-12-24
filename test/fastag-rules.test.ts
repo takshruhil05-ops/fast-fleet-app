@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchToll, readStatement } from '../lib/fastag-rules.ts';
+import { matchToll, readStatement, settle, updatePlace } from '../lib/fastag-rules.ts';
 import { refund, statement, toll, topUp } from './statement.ts';
 
 const A = { id: 1, started_at: '2026-01-05T02:30:00.000Z', ended_at: '2026-01-07T13:00:00.000Z' };
@@ -41,4 +41,22 @@ test('a toll goes to the trip the truck was on, and is checked near a trip chang
   assert.deepEqual(at('2026-01-09T06:10:00.000Z'), { tripId: null, check: 'change' });
   assert.deepEqual(at('2026-01-10T06:00:00.000Z'), { tripId: null, check: 'none' });
   assert.deepEqual(at('2026-02-10T06:00:00.000Z'), { tripId: 3, check: null }); // still running
+});
+
+test('a settled toll stays where a person put it, and is asked about again only when the trips say something new', () => {
+  const at = '2026-01-07T13:10:00.000Z', alone = [A], settled = settle(at, alone, 1); // ten minutes after trip 1 ended
+  assert.deepEqual([settled.tripId, settled.check], [1, null]);
+  assert.deepEqual(updatePlace(at, alone, settled), settled);
+  // The next trip begins where the first ended, so the times now point to it. The answer stays, with a question.
+  const later = updatePlace(at, [B, A], settled);
+  assert.deepEqual([later.tripId, later.autoTripId, later.check], [1, 2, 'moved']);
+  assert.equal(updatePlace(at, [B, A], settle(at, [B, A], 1)).check, null);
+  // Put back to Running and unloaded again at the same time: the question goes away by itself.
+  assert.deepEqual(updatePlace(at, alone, updatePlace(at, [{ ...A, ended_at: null }], settled)), settled);
+  // The chosen trip moved a month away.
+  assert.equal(updatePlace(at, [{ id: 1, started_at: '2026-02-05T02:30:00.000Z', ended_at: '2026-02-07T13:00:00.000Z' }], settled).check, 'moved');
+  // The chosen trip is no longer on this truck, so the times decide.
+  assert.deepEqual(updatePlace(at, [B], settled), { tripId: 2, autoTripId: 2, check: 'change', settled: null });
+  // The times come round to the person's answer.
+  assert.equal(updatePlace('2026-01-07T12:50:00.000Z', [{ ...A, ended_at: '2026-01-07T11:30:00.000Z' }], settle('2026-01-07T12:50:00.000Z', alone, null)).check, null);
 });

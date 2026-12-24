@@ -26,7 +26,7 @@ test('a statement charges each toll to its trip, and a second upload adds nothin
   const first = await page(owner), one = await trip(owner, 1);
   assert.deepEqual([one.tolls, one.toll_count, one.tolls_to_check, one.costs], [180_00, 2, 1, 0]);
   assert.deepEqual(first.topUps, { count: 1, total: 3000_00 });
-  assert.deepEqual(first.toCheck.map((x: any) => [x.amount, x.trip_id, x.auto_check]), [[100_00, 1, 'change'], [45_50, null, 'none']]);
+  assert.deepEqual(first.toCheck.map((x: any) => [x.amount, x.trip_id, x.to_check]), [[100_00, 1, 'change'], [45_50, null, 'none']]);
 
   assert.deepEqual(await upload(owner, csv), { tolls: 0, topUps: 0, unclear: 0, skipped: 4 });
   assert.deepEqual(await page(owner), first);
@@ -59,10 +59,32 @@ test('a person settles tolls, and the choice stays until the trips say something
   // An unrelated change leaves the choices alone.
   await ok(owner.put('/api/trips/2', { ...LOAD, from: 'Town B', to: 'Town D', startedAt: '2026-01-09T08:00' }));
   assert.deepEqual((await page(owner)).toCheck, []);
-  // Starting the second trip earlier puts the two idle tolls on it by themselves.
+  // Starting the second trip earlier puts both idle tolls inside it, and changes the trip chosen for the other. The answers stay, and are asked about again.
   await ok(owner.put('/api/trips/2', { ...LOAD, from: 'Town B', to: 'Town D', startedAt: '2026-01-08T08:00' }));
-  assert.equal((await trip(owner, 2)).tolls, 195_50);
+  assert.equal((await trip(owner, 2)).tolls, 100_00);
+  const again = (await page(owner)).toCheck;
+  assert.deepEqual(again.map((x: any) => [x.to_check, x.trip_id, x.auto_trip_id]), [['moved', 2, 1], ['moved', null, 2], ['moved', null, 2]]);
+  await ok(owner.post('/api/tolls/place', { ids: again.map((x: any) => x.id), place: '2', version: Math.max(...again.map((x: any) => x.version)) }));
+  assert.deepEqual([(await page(owner)).toCheck, (await trip(owner, 2)).tolls], [[], 195_50]);
+  await refused(owner.post('/api/tolls/place', { ids: [again[0].id], place: 'truck', version: again[0].version }), /has changed since/);
   assert.deepEqual((await owner.get('/api/trips/2/tolls')).json.map((x: any) => x.cost), [50_00, 45_50, 100_00]);
+});
+
+test('tolls nobody has settled move to a forgotten trip by themselves', async t => {
+  const owner = await fleet(t);
+  await upload(owner, statement(IDLE));
+  await ok(owner.put('/api/trips/2', { ...LOAD, from: 'Town B', to: 'Town C', startedAt: '2026-01-08T08:00' }));
+  assert.deepEqual([(await trip(owner, 2)).tolls, (await page(owner)).toCheck.length], [45_50, 0]);
+});
+
+test('a trip moved to another truck leaves its tolls with the truck that paid them', async t => {
+  const owner = await fleet(t);
+  await upload(owner, statement(ON_TRIP));
+  const change = (truckId: string) => ok(owner.put('/api/trips/1', { ...LOAD, truckId, endedAt: '2026-01-07T18:30' }));
+  await change('2');
+  assert.deepEqual([(await trip(owner, 1)).tolls, (await page(owner)).toCheck.map((x: any) => x.to_check)], [0, ['none']]);
+  await change('1');
+  assert.deepEqual([(await trip(owner, 1)).tolls, (await page(owner)).toCheck], [80_00, []]);
 });
 
 test('a toll that comes after unloading changes the trip and keeps the old figure', async t => {
@@ -85,9 +107,11 @@ test('vehicles outside the business are kept apart, and an unknown tag waits for
   await ok(owner.put(`/api/tags/${id}`, { belongs: 'outside' }));
   assert.equal((await tag()).outside, true);
   assert.deepEqual([(await page(owner)).totals.length, (await page(owner)).toCheck.length, (await trip(owner, 1)).tolls], [1, 0, 80_00]);
+  const old = await tag();
   // Marked by mistake: given to the truck, its toll goes to the trip, and back out again.
   await ok(owner.put(`/api/tags/${id}`, { belongs: '1' }));
   assert.equal((await trip(owner, 1)).tolls, 380_00);
+  await refused(owner.put(`/api/tags/${id}`, { belongs: 'outside', version: old.version }), /has changed since/);
   await ok(owner.put(`/api/tags/${id}`, { belongs: 'outside' }));
   assert.equal((await trip(owner, 1)).tolls, 80_00);
 });
@@ -98,8 +122,11 @@ test('a tag follows the truck number typed in Settings, before or after the uplo
   await ok(owner.put('/api/trucks/1', { name: 'Truck 1', registration: 'HR 00 T 0003', fuel: 'CNG' }));
   assert.equal((await trip(owner, 1)).tolls, 80_00);
   await ok(owner.put('/api/trucks/1', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG' }));
-  assert.equal((await trip(owner, 1)).tolls, 0);
-  assert.equal((await page(owner)).tags[0].truck_id, null);
+  // A new number plate does not take a truck's past tolls away.
+  assert.equal((await trip(owner, 1)).tolls, 80_00);
+  // Another truck with exactly the tag's number gets it.
+  await ok(owner.put('/api/trucks/2', { name: 'Truck 2', registration: 'HR00T0003', fuel: 'Diesel' }));
+  assert.deepEqual([(await trip(owner, 1)).tolls, (await page(owner)).tags[0].truck_id], [0, 2]);
 });
 
 test('an unfamiliar row costs nothing until a person says what it is', async t => {

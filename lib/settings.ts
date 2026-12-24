@@ -1,7 +1,7 @@
-// Trucks and drivers: checks what was typed and turns it into the values that are saved.
+// Trucks and drivers: checks what was typed, then saves it.
 import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
-import { updateTagsOf } from './fastag.ts';
+import { giveTagsByNumber } from './fastag.ts';
 import type { Person } from './people.ts';
 import { readReason, text, type Input } from './read.ts';
 import { save, transact, type Values } from './records.ts';
@@ -36,7 +36,7 @@ async function askIfSameDriver(db: Db, name: unknown) {
 export const saveTruck = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
   const values = readTruck(input), old = (await tx.query<{ registration: string }>('SELECT registration FROM truck WHERE id = $1', [id])).rows[0];
   const saved = await save({ record: 'truck', id, values, reason: readReason(input) });
-  if (old?.registration !== values.registration) await updateTagsOf(tx, save, saved.id, values.registration, old?.registration);
+  if (old?.registration !== values.registration) await giveTagsByNumber(tx, save, saved.id, values.registration);
   return saved;
 });
 

@@ -61,13 +61,39 @@ export function readStatement(csv: string) {
   return { rows, from: times[0]!, to: times.at(-1)! };
 }
 
-/** Why a toll needs a person: it is close to a trip change, or on no trip. */
-export type Check = 'change' | 'none';
+export type TollKind = 'toll' | 'adjustment' | 'refund' | 'unclear' | 'ignored';
+/** What a row does to costs. An unfamiliar row counts for nothing until someone says what it is. */
+export const COST_SIGN: Record<TollKind, 1 | -1 | 0> = { toll: 1, adjustment: 1, refund: -1, unclear: 0, ignored: 0 };
+
+/** Why a toll needs a person: it is close to a trip change, on no trip, or the trips changed since someone settled it. */
+export type Check = 'change' | 'none' | 'moved';
+type Span = { id: number; started_at: string; ended_at: string | null };
 const NEAR_CHANGE = 30 * 60_000;
 
 /** The trip a truck was on when it passed a toll. `trips` are that truck's. */
-export function matchToll(at: string, trips: { id: number; started_at: string; ended_at: string | null }[]): { tripId: number | null; check: Check | null } {
+export function matchToll(at: string, trips: Span[]): { tripId: number | null; check: Check | null } {
   const tripId = trips.find(t => t.started_at <= at && (!t.ended_at || at < t.ended_at))?.id ?? null;
   const near = trips.some(t => [t.started_at, t.ended_at].some(change => change && Math.abs(Date.parse(change) - Date.parse(at)) <= NEAR_CHANGE));
   return { tripId, check: near ? 'change' : tripId === null ? 'none' : null };
+}
+
+/** Where a toll is. `autoTripId` is what the times alone say. `settled` is empty unless a person decided, and then notes what the trips looked like. */
+export type Place = { tripId: number | null; autoTripId: number | null; check: Check | null; settled: string | null };
+
+/** What a person's answer rested on: what the times said, and the end of the chosen trip that the toll lies beyond. */
+function basis(at: string, trips: Span[], tripId: number | null) {
+  const { tripId: auto, check } = matchToll(at, trips), chosen = trips.find(t => t.id === tripId);
+  const edge = !chosen ? null : at < chosen.started_at ? chosen.started_at : chosen.ended_at && at >= chosen.ended_at ? chosen.ended_at : null;
+  return [auto, check, edge].map(part => part ?? '-').join(' ');
+}
+/** A person's answer: a trip, or none for the truck's own cost. */
+export const settle = (at: string, trips: Span[], tripId: number | null): Place => (
+  { tripId, autoTripId: matchToll(at, trips).tripId, check: null, settled: basis(at, trips, tripId) });
+
+/** Places a toll again after the trips changed. A person's answer is never replaced while its trip is on the truck; if the trips now say something new, it is asked about again. */
+export function updatePlace(at: string, trips: Span[], was?: Pick<Place, 'tripId' | 'settled'>): Place {
+  const { tripId, check } = matchToll(at, trips);
+  if (!was?.settled || (was.tripId !== null && !trips.some(t => t.id === was.tripId))) return { tripId, autoTripId: tripId, check, settled: null };
+  const stands = tripId === was.tripId || basis(at, trips, was.tripId) === was.settled;
+  return { tripId: was.tripId, autoTripId: tripId, check: stands ? null : 'moved', settled: was.settled };
 }

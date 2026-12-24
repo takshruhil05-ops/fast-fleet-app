@@ -68,6 +68,16 @@ screenTest('a statement is uploaded, and everything to check is settled', async 
   await upload('week.csv', WEEK);
   await page.getByText('Nothing new: all 7 entries were already saved.').waitFor();
 
+  // The next trip begins where the last one ended, so the settled tolls are asked about again, as one question.
+  await page.request.post(url + '/api/trips', { headers: { 'x-fast-fleet': '1' }, data: { truckId: '1', from: 'Town B', to: 'Town C', source: 'FR8', freight: '32000', feeKept: 'on' } });
+  await page.reload();
+  await fold('To check').click();
+  await page.getByRole('button', { name: /The trips changed since this was settled.*2 tolls/ }).click();
+  await form.getByText('Now counted as: Truck 1\'s own cost. By the times, it is on Town B to Town C.').waitFor();
+  await look('fastag-again');
+  await save.click();
+  await page.getByText('2 tolls saved: Town B to Town C.').waitFor();
+
   await page.goto(url + '/trips');
   await page.getByRole('button', { name: /Town A to Town B/ }).first().click();
   await form.getByText('3 tolls from the FASTag statement').waitFor();
