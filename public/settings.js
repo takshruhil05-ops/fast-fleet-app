@@ -1,38 +1,27 @@
-import { api, choiceField, el, historyOf, openForm, saver, textField } from './page.js';
+import { api, el, historyOf, openForm, saver, textField } from './page.js';
 
 const unit = fuel => fuel === 'Diesel' ? 'litres' : 'kg';
 const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${unit(fuel)}`;
 
-const PLURAL = { truck: 'trucks', driver: 'drivers', category: 'categories' };
-const KINDS = [['trip', 'Trip costs'], ['truck', 'Truck costs'], ['monthly', 'Monthly or yearly costs']];
-
 export async function settingsPage() {
-  const trucksBox = el('div'), driversBox = el('div'), categoriesBox = el('div');
+  const trucksBox = el('div'), driversBox = el('div');
   const { notice, done, store: send } = saver(refresh);
-  let trucks = [], drivers = [], categories = [];
+  let trucks = [], drivers = [];
   const truckName = id => id == null ? 'no truck' : trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
 
   async function refresh() {
-    ({ trucks, drivers, categories } = await api('GET', '/api/settings'));
+    ({ trucks, drivers } = await api('GET', '/api/settings'));
     trucksBox.replaceChildren(...trucks.map(t => row(t.name,
       `${t.registration}, ${t.fuel}, full tank ${tank(t.full_tank_milli, t.fuel)}`,
       `Driver: ${drivers.find(d => d.truck_id === t.id)?.name ?? 'none'}`, () => editTruck(t))));
     if (!trucks.length) trucksBox.append(el('p', { className: 'pad mute' }, 'No trucks yet. Add your first one.'));
     driversBox.replaceChildren(...drivers.map(d => row(d.name, d.truck_id == null ? 'No truck now' : `Drives ${truckName(d.truck_id)}`, null, () => editDriver(d))));
     if (!drivers.length) driversBox.append(el('p', { className: 'pad mute' }, 'No drivers yet.'));
-    const open = new Set([...categoriesBox.querySelectorAll('[open]')].map(d => d.dataset.kind));
-    categoriesBox.replaceChildren(...KINDS.map(([kind, title]) => {
-      const list = categories.filter(c => c.kind === kind);
-      const group = el('details', { className: 'group', open: open.has(kind) }, el('summary', {}, title, el('span', { className: 'count' }, String(list.length))),
-        ...list.map(c => row(c.name, c.hindi ?? 'No Hindi name', null, () => editCategory(c))));
-      group.dataset.kind = kind;
-      return group;
-    }));
   }
   const row = (name, line, more, onclick) => el('button', { className: 'row', onclick },
     el('span', {}, el('b', {}, name), ' ', el('small', {}, line), ' ', more && el('small', {}, more)), el('span', { className: 'edit' }, 'Edit'));
 
-  const store = (kind, record, values) => send(record ? 'PUT' : 'POST', `/api/${PLURAL[kind]}${record ? `/${record.id}` : ''}`, values, 'Saved.');
+  const store = (kind, record, values) => send(record ? 'PUT' : 'POST', `/api/${kind}s${record ? `/${record.id}` : ''}`, values, 'Saved.');
   const reason = record => record && textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
 
   function editTruck(truck) {
@@ -69,25 +58,12 @@ export async function settingsPage() {
     });
   }
 
-  function editCategory(category) {
-    openForm({
-      title: category ? `Edit ${category.name}` : 'Add category',
-      fields: [
-        category ? null : choiceField('What kind of cost is it?', 'kind', [['trip', 'Trip cost'], ['truck', 'Truck cost']]),
-        textField('Name', 'name', category?.name), textField('Hindi name (optional)', 'hindi', category?.hindi ?? '', { lang: 'hi' }), reason(category)
-      ].filter(Boolean),
-      extra: category && historyOf(`/api/categories/${category.id}`, category, (key, value) => ({ name: ['Name', value], hindi: ['Hindi name', value ?? 'none'] })[key]),
-      save: values => store('category', category, values)
-    });
-  }
-
   await refresh();
   const signOut = el('button', { onclick: async () => { await api('POST', '/api/logout'); location.replace('/login'); } }, 'Sign out');
   return [
     notice, done,
     el('section', { className: 'card' }, el('h2', {}, 'Trucks'), trucksBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editTruck() }, 'Add truck'))),
     el('section', { className: 'card' }, el('h2', {}, 'Drivers'), driversBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editDriver() }, 'Add driver'))),
-    el('section', { className: 'card' }, el('h2', {}, 'Expense categories'), categoriesBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editCategory() }, 'Add category'))),
     el('div', {}, signOut)
   ];
 }

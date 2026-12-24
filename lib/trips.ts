@@ -1,13 +1,11 @@
 // Trips and the freight money received for them: checks what was typed, then saves it.
 import { Ask, Bad } from './bad.ts';
-import { categories } from './categories.ts';
 import type { Db, Queryable } from './db.ts';
 import { sum } from './expense-rules.js';
 import { loadExpenses } from './expenses.ts';
-import { attachPhotos, photosOf, type PhotoFiles } from './photos.ts';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
-import { transact, type Save, type Values } from './records.ts';
+import { transact, type Values } from './records.ts';
 import { dueDate, platformFee, SMALL_REST, SOURCES, tripMoney, type Source } from './trip-money.js';
 
 const USUAL_FREIGHT = [5000_00, 200000_00] as const;
@@ -31,8 +29,6 @@ async function loadTrips(q: Queryable, id: number | null = null) {
   const receipts = Map.groupBy((await q.query<Receipt>('SELECT * FROM freight_receipt WHERE $1::int IS NULL OR trip_id = $1 ORDER BY received_on, id', [id])).rows, r => r.trip_id);
   const lines = Map.groupBy((await q.query<Line>('SELECT * FROM trip_line WHERE $1::int IS NULL OR trip_id = $1 ORDER BY id', [id])).rows, l => l.trip_id);
   const expenses = Map.groupBy((await loadExpenses(q)).filter(e => e.trip_id !== null).reverse(), e => e.trip_id);
-  const names = new Map((await categories(q)).map(c => [c.id, c.name]));
-  const photos = await photosOf(q, 'trip'), receiptPhotos = await photosOf(q, 'freight_receipt');
   return trips.map(t => {
     const paid = receipts.get(t.id) ?? [], more = lines.get(t.id) ?? [], cancelled = t.cancel_place !== null;
     const spent = expenses.get(t.id) ?? [], costs = sum(spent.filter(e => e.counts_in === 'trip'));
@@ -43,14 +39,14 @@ async function loadTrips(q: Queryable, id: number | null = null) {
     });
     return {
       ...t, stage: cancelled ? 'cancelled' : t.ended_at ? 'delivered' : 'running', lines: more, due, fee,
-      receipts: paid.map(r => ({ ...r, photos: receiptPhotos.get(r.id) ?? [] })), expenses: spent.map(e => ({ ...e, category: names.get(e.category_id)! })), costs, photos: photos.get(t.id) ?? [],
+      receipts: paid, expenses: spent, costs,
       // Fuel and tolls are still missing from other trips, so no figure is given that could be taken for profit.
       result: cancelled ? result : null,
       due_on: dueDate({ terms: t.due_terms, proofApproved: t.proof_approved })
     };
   });
 }
-export async function oneTrip(q: Queryable, id: number) {
+async function oneTrip(q: Queryable, id: number) {
   const [trip] = await loadTrips(q, id);
   if (!trip) throw new Bad(NO_TRIP);
   return trip;
@@ -99,9 +95,7 @@ async function refuseOverlap(q: Queryable, truckId: number, start: string, end: 
   if (clash) throw new Bad(`These dates overlap with ${route(clash)} on ${clash.truck}. Correct the dates first.`);
 }
 
-const PHOTO_KINDS = ['booking', 'proof'];
-
-export const addTrip = (db: Db, files: PhotoFiles, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+export const addTrip = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
   const values = readTrip(input);
   const last = (await tx.query<{ ended_at: string | null }>('SELECT ended_at FROM trip WHERE truck_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1', [values.truck_id])).rows[0];
   // A trip runs from the end of the previous unloading, so the empty run belongs to it.
@@ -111,12 +105,10 @@ export const addTrip = (db: Db, files: PhotoFiles, person: Person, input: Input)
   const driver_id = input.driverId === undefined
     ? (await tx.query<{ id: number }>('SELECT id FROM driver WHERE truck_id = $1', [values.truck_id])).rows[0]?.id ?? null
     : readId(input.driverId, 'That driver was not found.');
-  const saved = await save({ record: 'trip', values: { ...values, driver_id, started_at } });
-  await attachPhotos(tx, save, files, input, 'trip', saved.id, PHOTO_KINDS);
-  return saved;
+  return save({ record: 'trip', values: { ...values, driver_id, started_at } });
 });
 
-export const changeTrip = (db: Db, files: PhotoFiles, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+export const changeTrip = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
   const trip = await oneTrip(tx, id), values: Values = readTrip(input), truckId = values.truck_id as number;
   const started_at = readTime(input.startedAt, 'the trip began') ?? trip.started_at;
   if (input.driverId !== undefined) values.driver_id = readId(input.driverId, 'That driver was not found.');
@@ -139,7 +131,6 @@ export const changeTrip = (db: Db, files: PhotoFiles, person: Person, id: number
   }
   await refuseOverlap(tx, truckId, started_at, ended_at, id);
   if (values.freight !== trip.freight) askAboutFreight(input, values.freight as number);
-  await attachPhotos(tx, save, files, input, 'trip', id, PHOTO_KINDS);
   return save({ record: 'trip', id, values: { ...values, started_at, ended_at }, reason: readReason(input) });
 });
 
@@ -163,14 +154,13 @@ function readWhy(input: Input) {
   return why;
 }
 
-export const unload = (db: Db, files: PhotoFiles, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+export const unload = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
   const truckId = readId(input.truckId, NO_TRUCK);
   if (!truckId) throw new Bad('Choose the truck.');
   const trip = (await tx.query<TripRow>('SELECT * FROM trip WHERE truck_id = $1 AND ended_at IS NULL', [truckId])).rows[0];
   if (!trip) throw new Bad('This truck has no running trip.');
   const ended_at = readTime(input.endedAt, 'of unloading') ?? thisMinute();
   if (ended_at < trip.started_at) throw new Bad('Unloading cannot be before the trip began.');
-  await attachPhotos(tx, save, files, input, 'trip', trip.id, PHOTO_KINDS);
   return save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km: readOdometer(input) } });
 });
 
@@ -188,14 +178,7 @@ export const writeOff = (db: Db, person: Person, id: number, input: Input) => tr
   return save({ record: 'trip', id, values: { written_off: trip.written_off + trip.due, write_off_reason: readWhy(input) } });
 });
 
-export const saveReceipt = (db: Db, files: PhotoFiles, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
-  const saved = await writeReceipt(tx, save, input, id);
-  await attachPhotos(tx, save, files, input, 'freight_receipt', saved.id);
-  return saved;
-});
-
-/** Checks and saves a receipt as part of a larger change. */
-export async function writeReceipt(tx: Queryable, save: Save, input: Input, id?: number) {
+export const saveReceipt = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
   const tripId = readId(input.tripId, NO_TRIP);
   if (!tripId) throw new Bad('Choose the trip.');
   // Lowering a saved receipt to zero is how a wrong one is taken out until records can be deleted.
@@ -220,7 +203,7 @@ export async function writeReceipt(tx: Queryable, save: Save, input: Input, id?:
     }
   }
   return saved;
-}
+});
 
 export const saveLine = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
   const reason = text(input.reason).slice(0, 300);

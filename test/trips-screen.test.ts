@@ -91,12 +91,12 @@ screenTest('a trip is cancelled with its compensation and costs', async ({ page,
   const open = async () => { await page.locator('summary', { hasText: 'Cancelled' }).click(); await page.getByRole('button', { name: /Town A to Town B.*cancelled/ }).click(); };
   await open();
   await form.getByRole('link', { name: 'Add expense' }).click();
-  await form.getByLabel('What for').selectOption('Other (अन्य)');
+  await form.getByLabel('What was it for?').fill('Empty run');
   await form.getByLabel('Full amount').fill('1168');
   await form.getByLabel('Not known').check();
   await form.getByText('Lowers the profit of the trip Town A to Town B.').waitFor();
   await save.click();
-  await page.getByText('Expense saved: Other').waitFor();
+  await page.getByText('Expense saved: Empty run.').waitFor();
   await page.getByRole('link', { name: 'Trips' }).click();
   await open();
   await form.getByText('−₹168').waitFor();

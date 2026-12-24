@@ -1,5 +1,4 @@
 import { api, box, choiceField, count, dateTime, dayField as day, el, historyOf, localTime, moneyField as money, moreFields as more, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
-import { photoBox, photoStrip } from './photos.js';
 import { platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
 const daysSince = day => Math.round((Date.parse(today()) - Date.parse(day)) / 86_400_000);
@@ -8,9 +7,6 @@ const BY = { bank: 'Bank', driver: 'Driver' };
 const LINE = { extra: 'Extra', deduction: 'Deduction' };
 
 const time = (label, name, value) => textField(label, name, value, { type: 'datetime-local', max: localTime(Date.now() + 60_000) });
-const photosOf = (trip, kind) => trip?.photos.filter(p => p.kind === kind) ?? [];
-const bookingPhoto = trip => photoBox({ label: 'Booking screenshot', kind: 'booking', photos: photosOf(trip, 'booking') });
-const proofPhoto = trip => photoBox({ label: 'Delivery proof', kind: 'proof', photos: photosOf(trip, 'proof') });
 
 export async function tripsPage() {
   const { notice, done, store } = saver(refresh);
@@ -36,10 +32,9 @@ export async function tripsPage() {
   const tripRow = t => row(route(t), [
     `${truckName(t.truck_id)}, ${t.stage === 'running' ? 'since' : t.stage === 'delivered' ? 'unloaded' : 'cancelled'} ${shortDay(t.ended_at ?? t.started_at)}`,
     t.due > 0 ? `${rupees(t.due)} still due` : t.due < 0 ? `${rupees(-t.due)} ${overText(t)}` : 'Fully settled',
-    lateProof(t), noProof(t)
+    lateProof(t)
   ], '›', () => details(t));
 
-  const noProof = t => t.stage === 'delivered' && !photosOf(t, 'proof').length ? warn('Delivery proof photo missing') : null;
   const lateProof = t => t.stage === 'delivered' && !t.proof_sent && daysSince(localTime(t.ended_at).slice(0, 10)) > 2 ? warn('Delivery proof not sent') : null;
   const overText = t => t.receipts.some(r => r.amount) ? 'received beyond what is due' : 'owed by us';
   function dueText(t) {
@@ -69,10 +64,9 @@ export async function tripsPage() {
       t.written_off ? line('Written off', -t.written_off, t.write_off_reason) : null,
       el('div', { className: 'line total' }, el('span', {}, t.due < 0 ? overText(t).replace(/^./, c => c.toUpperCase()) : 'Still due', t.due > 0 && t.ended_at && el('small', {}, dueText(t)), lateProof(t)), el('span', {}, rupees(Math.abs(t.due)))),
       t.fee && !t.fee_kept ? line('Platform fee', -t.fee, 'Paid separately, so it does not change what is due') : null,
-      ...t.expenses.map(e => line(e.category, -e.amount, e.counts_in === 'trip' ? e.words ?? e.note : 'Lowers the truck\'s profit, not this trip\'s')),
+      ...t.expenses.map(e => line(e.what, -e.amount, e.counts_in === 'trip' ? shortDay(e.spent_on) : 'Lowers the truck\'s profit, not this trip\'s')),
       t.costs || cancelled ? el('div', { className: 'line total' }, el('span', {}, 'Trip expenses so far'), el('span', {}, rupees(-t.costs))) : null,
       ...(cancelled ? [el('div', { className: 'line total' }, el('span', {}, 'Result so far', el('small', {}, 'Without fuel, tolls and driver pay')), el('span', {}, rupees(t.result)))] : []),
-      photoStrip([...t.photos, ...t.receipts.flatMap(r => r.photos)]),
       el('div', { className: 'pad acts' },
         t.stage === 'running' ? button('Unloading complete', () => unloading(t.truck_id), true) : null,
         button('Freight received', () => receiveFreight(t), t.stage !== 'running'),
@@ -134,12 +128,11 @@ export async function tripsPage() {
       fields: [
         truck, startsFrom, textField('From', 'from', trip?.from_place), textField('To', 'to', trip?.to_place), source, freight, ...ended,
         ...(trip?.written_off ? [money('Written off (can be lowered)', 'writtenOff', typed(trip.written_off)), textField('Why it will never come', 'why', trip.write_off_reason ?? '', { maxLength: 300 })] : []),
-      ].filter(Boolean),
-      photos: [bookingPhoto(trip), ...(trip?.stage === 'delivered' ? [proofPhoto(trip)] : [])],
-      more: more(driver, fee, tickField('The platform keeps its fee out of what it pays', 'feeKept', trip?.fee_kept ?? true), began,
+        more(driver, fee, tickField('The platform keeps its fee out of what it pays', 'feeKept', trip?.fee_kept ?? true), began,
           textField('Other stops on the way', 'stops', trip?.stops ?? '', { maxLength: 300 }),
           day('Money due by, if the booking says', 'dueTerms', trip?.due_terms, { max: '' }),
-          tickField('This trip has GST or TDS', 'tax', taxed, { onchange: e => { tax.hidden = !e.target.checked; } }), tax, trip && reason()),
+          tickField('This trip has GST or TDS', 'tax', taxed, { onchange: e => { tax.hidden = !e.target.checked; } }), tax, trip && reason())
+      ],
       save: values => store(trip ? 'PUT' : 'POST', trip ? `/api/trips/${trip.id}` : '/api/trips', values, `${trip ? 'Trip changed' : 'Trip started'}: ${values.from} to ${values.to}.`)
     });
   }
@@ -152,9 +145,8 @@ export async function tripsPage() {
       title: 'Unloading complete',
       fields: [
         selectField('Truck', 'truckId', [['', 'Choose'], ...trucks.map(t => [t.id, `${t.name}: ${runningOn(t.id) ? route(runningOn(t.id)) : 'no running trip'}`])], truckId ?? (running.length === 1 ? running[0].truck_id : '')),
-        time('Unloaded on', 'endedAt', localTime(Date.now()))
+        time('Unloaded on', 'endedAt', localTime(Date.now())), more(odometer())
       ],
-      photos: [proofPhoto()], more: more(odometer()),
       save: values => store('POST', '/api/unloading', values, `Unloaded: ${route(runningOn(Number(values.truckId)) ?? { from_place: '', to_place: '' })}.`)
     });
   }
@@ -193,7 +185,6 @@ export async function tripsPage() {
       title: receipt ? 'Edit freight received' : 'Freight received',
       fields: [pick, amount, choiceField('Received by', 'receivedBy', [['bank', 'Bank'], ['driver', 'Driver']], receipt?.received_by ?? 'bank'), after, rest, why,
         day('Received on', 'receivedOn', receipt?.received_on ?? today()), receipt && el('p', { className: 'mute' }, 'If this money never came, change the amount to 0.'), receipt && reason()].filter(Boolean),
-      photos: [photoBox({ label: 'Payment screenshot', photos: receipt?.photos })],
       extra: receipt && historyOf(`/api/receipts/${receipt.id}`, receipt, (key, value) => ({
         trip_id: () => ['Trip', route(trips.find(t => t.id === value) ?? { from_place: 'unknown', to_place: 'unknown' })], amount: () => ['Amount', rupees(value)],
         received_by: () => ['Received by', BY[value]], received_on: () => ['Received on', shortDay(value)]

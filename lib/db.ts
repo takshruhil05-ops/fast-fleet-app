@@ -177,7 +177,44 @@ const STEPS = [
        DELETE FROM trip_line WHERE id = line.id;
      END LOOP;
    END $$;
-   ALTER TABLE trip_line DROP CONSTRAINT trip_line_kind_check, ADD CONSTRAINT trip_line_kind_check CHECK (kind IN ('extra', 'deduction'));`
+   ALTER TABLE trip_line DROP CONSTRAINT trip_line_kind_check, ADD CONSTRAINT trip_line_kind_check CHECK (kind IN ('extra', 'deduction'));`,
+  // Expenses became three plain groups, and a diary one total. The type and any words on an expense are kept together in `what`.
+  `ALTER TABLE expense ADD COLUMN what text, ADD COLUMN diary boolean NOT NULL DEFAULT false;
+   UPDATE expense e SET what = (SELECT name FROM category c WHERE c.id = e.category_id)
+     || coalesce(': ' || nullif(coalesce((SELECT words FROM diary_line l WHERE l.expense_id = e.id), e.note), ''), '');
+   ALTER TABLE expense DROP CONSTRAINT expense_check, DROP CONSTRAINT expense_check1, DROP CONSTRAINT expense_counts_in_check,
+     DROP COLUMN category_id, DROP COLUMN note, DROP COLUMN no_receipt, ALTER COLUMN what SET NOT NULL, ALTER COLUMN diary DROP DEFAULT,
+     ADD CONSTRAINT expense_belongs CHECK (CASE counts_in
+       WHEN 'trip' THEN trip_id IS NOT NULL AND truck_id IS NULL
+       WHEN 'truck' THEN (trip_id IS NULL) <> (truck_id IS NULL)
+       WHEN 'other' THEN trip_id IS NULL AND truck_id IS NULL
+       ELSE false END), -- 'other' belongs to the whole business
+     ADD CONSTRAINT expense_diary CHECK (NOT diary OR counts_in = 'trip');
+   DROP TABLE category;
+   -- The lines of a page that the driver paid in cash become that trip's diary total. The page keeps each line's words and amount.
+   ALTER TABLE diary_line DROP CONSTRAINT diary_line_expense_id_fkey, ADD COLUMN what text, ADD COLUMN amount integer;
+   UPDATE diary_line l SET what = e.what, amount = e.amount FROM expense e WHERE e.id = l.expense_id;
+   DO $$
+   DECLARE page record;
+   BEGIN
+     FOR page IN SELECT min(e.id) AS keep, array_agg(e.id) AS ids, sum(e.amount)::integer AS total
+         FROM diary_line l JOIN diary_page d ON d.id = l.page_id JOIN expense e ON e.id = l.expense_id
+         WHERE e.counts_in = 'trip' AND (SELECT count(*) = 1 AND bool_and(p.amount = e.amount AND p.driver_id IS NOT DISTINCT FROM d.driver_id) FROM payment p WHERE p.expense_id = e.id)
+         GROUP BY l.page_id, e.trip_id LOOP
+       INSERT INTO change (record, record_id, old_values, new_values, reason, person_id)
+         SELECT 'expense', e.id, jsonb_build_object('what', e.what, 'amount', e.amount, 'diary', false), jsonb_build_object('what', 'Diary total', 'amount', page.total, 'diary', true),
+           'The lines of the diary page were added into one total', (SELECT person_id FROM change WHERE record = 'expense' AND record_id = e.id ORDER BY id DESC LIMIT 1)
+         FROM expense e WHERE e.id = page.keep;
+       UPDATE expense SET what = 'Diary total', amount = page.total, diary = true WHERE id = page.keep;
+       UPDATE payment SET amount = page.total WHERE expense_id = page.keep;
+       DELETE FROM payment WHERE expense_id = ANY(page.ids) AND expense_id <> page.keep;
+       DELETE FROM expense WHERE id = ANY(page.ids) AND id <> page.keep;
+     END LOOP;
+   END $$;
+   -- Nothing reads these any more. They keep what was entered while pages had lines and photos.
+   ALTER TABLE diary_page RENAME TO old_diary_page;
+   ALTER TABLE diary_line RENAME TO old_diary_line;
+   ALTER TABLE photo RENAME TO old_photo;`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

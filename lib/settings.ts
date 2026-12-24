@@ -1,6 +1,5 @@
 // Trucks and drivers: checks what was typed and turns it into the values that are saved.
 import { Ask, Bad } from './bad.ts';
-import { categories } from './categories.ts';
 import type { Db } from './db.ts';
 import { text, type Input } from './read.ts';
 import type { Values } from './records.ts';
@@ -34,6 +33,5 @@ export async function askIfSameDriver(db: Db, name: unknown) {
 
 export const settings = async (db: Db) => ({
   trucks: (await db.query('SELECT id, name, registration, fuel, full_tank_milli FROM truck ORDER BY id')).rows,
-  drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY id')).rows,
-  categories: await categories(db)
+  drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY id')).rows
 });

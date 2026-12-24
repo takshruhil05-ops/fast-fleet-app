@@ -52,20 +52,7 @@ button.line:focus-visible{outline-offset:-3px}
 .tick{display:flex;align-items:center;gap:10px;min-height:44px}input[type=checkbox]{flex:none;width:22px;height:22px;min-height:0;margin:0;accent-color:var(--green)}
 details>.fields{padding-top:8px}
 
-a.button,label.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:9px 16px;border:1px solid var(--edge);border-radius:6px;background:var(--card);color:inherit;font-weight:400;font-size:16px;text-decoration:none;cursor:pointer}
-label.button{border-style:dashed;color:var(--blue);font-weight:600}label.button input{position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;opacity:0}label.button:focus-within{outline:3px solid #6db79e;outline-offset:1px}
+a.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:9px 16px;border:1px solid var(--edge);border-radius:6px;background:var(--card);color:inherit;text-decoration:none}
 @media(max-width:600px){.acts a.button{flex:1 1 45%}}
-p.warn{color:var(--red);font-weight:600;font-size:15px}.stack{display:grid;gap:16px;min-width:0}
-.photos{display:grid;gap:10px;position:relative;min-width:0}.strip{display:flex;flex-wrap:wrap;gap:10px}.strip:empty{display:none}.strip img{display:block;height:110px;max-width:100%;object-fit:cover;border:1px solid var(--line);border-radius:6px}
-.slot{display:grid;gap:6px;justify-items:start}
-@media(min-width:820px){dialog.beside{width:min(1240px,96vw);max-height:92dvh}.columns{display:grid;grid-template-columns:minmax(260px,2fr) 3fr;gap:20px;align-items:start}.columns>:first-child{position:sticky;top:76px}.columns>*{min-width:0}}
-
-.viewer{position:relative;height:36vh;background:#262b2e;border-radius:8px;overflow:hidden}.view{height:100%;overflow:auto;display:grid;place-items:center}.view img{display:block;max-width:none}
-.tools{position:absolute;right:8px;top:8px;display:flex;gap:6px}
-.pair{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}.pair label{display:flex;flex-direction:column;justify-content:flex-end}
-.diary{display:grid}.diary-line{display:grid;grid-template:"no words amount" "no what unclear" "no trip acts"/20px minmax(0,1fr) 112px;gap:6px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
-.diary-line input:not([type=checkbox]),.diary-line select{margin:0}
-.num{text-align:right;font-variant-numeric:tabular-nums}.line-acts{grid-area:acts;display:flex;gap:6px}.line-acts button{padding:9px 12px}.diary-line .tick{font-weight:400}
-.figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px}.figures b{display:block;font-size:18px}.totals{display:grid;gap:8px;padding:12px;background:var(--bg);border-radius:8px}
-@media(min-width:820px){.viewer{height:calc(92dvh - 290px);min-height:260px}}
-@media(min-width:820px){.diary-line{grid-template:"no words what what amount" "no trip unclear acts acts"/20px minmax(0,1fr) 100px minmax(0,1fr) 100px;padding:8px 0}.diary-line select,.diary-line input:not([type=checkbox]),.diary-line button{min-height:40px;padding:6px 10px}.line-acts{justify-content:flex-end}}
+.group>summary{min-height:56px;gap:8px}.group>summary .figure{margin-left:auto;color:var(--ink);font-size:17px}.group>summary small{display:block;font-size:14px;font-weight:400;color:var(--mute)}.group>summary>span:first-child{min-width:0;overflow-wrap:anywhere}
+.group .group{margin-left:16px;border-left:3px solid var(--line)}.group .group>summary{background:var(--card);color:var(--ink)}.group .group .line,.group>.line{border-top:0;border-bottom:1px solid var(--line)}.group .group .line{padding-left:36px}

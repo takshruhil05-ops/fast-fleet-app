@@ -4,7 +4,7 @@ import type { Db, Queryable } from './db.ts';
 import type { Person } from './people.ts';
 
 /** Table names. They go straight into SQL, so they never come from what a person typed. */
-export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'category' | 'expense' | 'payment' | 'diary_page' | 'diary_line' | 'photo';
+export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment';
 type Value = string | number | boolean | null;
 export type Values = Record<string, Value>;
 
@@ -16,9 +16,7 @@ const CLASHES: Record<string, string> = {
   trip_truck_exists: 'That truck was not found.',
   trip_driver_exists: 'That driver was not found.',
   expense_truck_exists: 'That truck was not found.',
-  payment_driver_exists: 'That driver was not found.',
-  diary_page_driver_exists: 'That driver was not found.',
-  category_name: 'There is already a category with this name.'
+  payment_driver_exists: 'That driver was not found.'
 };
 
 type Change = { record: RecordName; id?: number; values: Values; reason?: string | null };

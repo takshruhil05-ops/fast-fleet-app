@@ -8,9 +8,9 @@ export function el(tag, props = {}, ...children) {
 }
 
 /** Sends a request and returns the answer. Throws an Error whose message can be shown to the person; a question to answer first comes as `asks`, with its `key` and two `answers`. */
-export async function api(method, path, body, headers = {}) {
+export async function api(method, path, body) {
   let res;
-  try { res = await fetch(path, { method, headers: { 'x-fast-fleet': '1', ...headers }, body: body instanceof Blob ? body : body && JSON.stringify(body) }); }
+  try { res = await fetch(path, { method, headers: { 'x-fast-fleet': '1' }, body: body && JSON.stringify(body) }); }
   catch { throw new Error(method === 'GET' ? 'Fast Fleet could not be reached. Check that it is running, then reload this page.' : 'Fast Fleet could not be reached. Nothing was saved.'); }
   if (res.status === 401) { location.replace('/login'); return new Promise(() => {}); }
   const data = await res.json();
@@ -34,44 +34,33 @@ export const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const route = trip => `${trip.from_place} to ${trip.to_place}`;
 
 const dialog = document.querySelector('dialog');
-let mayClose = () => true;
-const close = () => { if (mayClose()) dialog.close(); };
-dialog.addEventListener('cancel', event => { if (!mayClose()) event.preventDefault(); });
-function show(content, { wide = false, guard = () => true } = {}) {
-  mayClose = guard;
-  dialog.classList.toggle('beside', wide);
+function show(content) {
   dialog.replaceChildren(content);
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
 }
-const formTop = title => el('div', { className: 'form-top' }, el('h2', { id: 'form-title' }, title), el('button', { type: 'button', onclick: close }, 'Close'));
+const formTop = title => el('div', { className: 'form-top' }, el('h2', { id: 'form-title' }, title), el('button', { type: 'button', onclick: () => dialog.close() }, 'Close'));
 
 /** Opens a window to look at one record. */
 export const openDetails = (title, ...content) => show(el('div', {}, formTop(title), ...content));
 
 /** Opens a form in a window over the page. `save` gets the typed values; its error, if any, is shown in the form.
- * If something looks wrong but may be right, the form asks, and the second answer saves again with that question's key.
- * `photos` are photo boxes (see photos.js): beside the other boxes on a computer, and after `fields` on a phone, or above them with `photosFirst`.
- * With `guard`, closing the form asks first once something was typed. */
-export function openForm({ title, fields, photos = [], photosFirst = false, more, extra, guard = false, save }) {
+ * If something looks wrong but may be right, the form asks, and the second answer saves again with that question's key. */
+export function openForm({ title, fields, extra, save }) {
   const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: 'go' }, 'Save'), ask = el('div', { className: 'ask' });
   let agreed = {}; // the questions already answered for this entry
-  let touched = false;
-  const photosBeside = photos.length > 0 && onComputer(), boxes = photos.map(p => p.node);
   const form = el('form', { noValidate: true },
     formTop(title),
-    photosBeside
-      ? el('div', { className: 'pad columns' }, el('div', { className: 'fields' }, ...boxes), el('div', { className: 'fields' }, ...fields, more, extra))
-      : el('div', { className: 'pad fields' }, ...(photosFirst ? [...boxes, ...fields] : [...fields, ...boxes]), more, extra),
+    el('div', { className: 'pad fields' }, ...fields.filter(Boolean), extra),
     el('div', { className: 'form-end' }, error, ask, button));
   async function submit() {
     error.textContent = '';
     ask.replaceChildren();
     button.disabled = true;
-    try { await save({ ...Object.fromEntries(new FormData(form)), ...await photoValues(photos), ...agreed }); dialog.close(); }
+    try { await save({ ...Object.fromEntries(new FormData(form)), ...agreed }); dialog.close(); }
     catch (e) {
       error.textContent = e.message;
-      if (e.asks) ask.append(el('button', { type: 'button', onclick: e.asks.otherKey ? () => { agreed[e.asks.otherKey] = true; submit(); } : e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
+      if (e.asks) ask.append(el('button', { type: 'button', onclick: e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
         el('button', { type: 'button', onclick: () => { agreed[e.asks.key] = true; submit(); } }, e.asks.answers[1]));
     }
     button.hidden = ask.hasChildNodes();
@@ -80,15 +69,9 @@ export function openForm({ title, fields, photos = [], photosFirst = false, more
   form.addEventListener('submit', event => { event.preventDefault(); if (!ask.hasChildNodes()) submit(); });
   // Changing the entry withdraws the question, and any answer given for the old figures.
   function withdraw() { agreed = {}; if (ask.hasChildNodes()) { ask.replaceChildren(); error.textContent = ''; button.hidden = false; } }
-  form.addEventListener('input', () => { touched = true; withdraw(); });
-  show(form, { wide: photosBeside, guard: () => !guard || !touched || confirm('Close without saving? What you typed will be lost.') });
+  form.addEventListener('input', withdraw);
+  show(form);
 }
-async function photoValues(boxes) {
-  if (!boxes.length) return {};
-  const all = await Promise.all(boxes.map(b => b.values()));
-  return { photos: all.flatMap(v => v.photos), gone: all.flatMap(v => v.gone) };
-}
-const onComputer = () => matchMedia('(min-width:820px)').matches;
 /** One box in a form, by its name. */
 export const box = (parent, name) => parent.querySelector(`[name=${name}]`);
 
@@ -105,7 +88,7 @@ export const moneyField = (label, name, value, props) => textField(label, name, 
 export const dayField = (label, name, value, props) => textField(label, name, value ?? '', { type: 'date', max: today(), ...props });
 export const reasonField = () => textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
 /** Boxes that are filled in already or seldom needed: folded on a phone, open on a computer. */
-export const moreFields = (...fields) => el('details', { open: onComputer() }, el('summary', {}, 'More details'), el('div', { className: 'fields' }, ...fields.filter(Boolean)));
+export const moreFields = (...fields) => el('details', { open: matchMedia('(min-width:820px)').matches }, el('summary', {}, 'More details'), el('div', { className: 'fields' }, ...fields.filter(Boolean)));
 
 /** A record in a list: its name, a few small lines, and a figure. */
 export const row = (name, lines, figure, onclick) => el('button', { className: 'row', onclick },
@@ -145,14 +128,3 @@ export function historyOf(path, record, show) {
   }, { once: true });
   return box;
 }
-
-export const categoryName = c => c ? c.name + (c.hindi ? ` (${c.hindi})` : '') : 'Unknown category';
-/** A list of categories in their groups. `more` adds other groups. */
-export function categoryField(label, name, categories, value, more = [], props = {}) {
-  const of = kind => categories.filter(c => c.kind === kind).map(c => [c.id, categoryName(c)]);
-  return el('label', {}, label, el('select', { name, ...props }, el('option', { value: '' }, 'Choose'),
-    ...[['Trip cost', of('trip')], ['Truck cost', of('truck')], ...more].map(([title, options]) => el('optgroup', { label: title },
-      ...options.map(([id, text]) => el('option', { value: id, selected: String(id) === String(value ?? '') }, text))))));
-}
-/** How a diary page's written total differs from its lines. */
-export const differs = difference => `${rupees(Math.abs(difference))} ${difference > 0 ? 'more' : 'less'} than the lines`;
