@@ -4,7 +4,7 @@ const unit = fuel => fuel === 'Diesel' ? 'litres' : 'kg';
 const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${unit(fuel)}`;
 
 export async function settingsPage() {
-  const trucksBox = el('div'), driversBox = el('div');
+  const trucksBox = el('div'), driversBox = el('div'), notice = el('p', { className: 'error', role: 'alert' });
   let trucks = [], drivers = [];
   const truckName = id => id == null ? 'no truck' : trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
 
@@ -22,7 +22,8 @@ export async function settingsPage() {
 
   async function store(kind, record, values) {
     await api(record ? 'PUT' : 'POST', `/api/${kind}s${record ? `/${record.id}` : ''}`, values);
-    await refresh();
+    // The entry is saved by now, so a failed reload must not look like a failed save: that would invite a second entry.
+    try { await refresh(); notice.textContent = ''; } catch { notice.textContent = 'Saved, but the list could not be reloaded. Reload this page to see it.'; }
   }
   const reason = record => record && textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
 
@@ -39,8 +40,8 @@ export async function settingsPage() {
         el('fieldset', {}, el('legend', {}, 'Fuel'), el('div', { className: 'choices' }, fuel('CNG'), fuel('Diesel'))),
         tankBox, reason(truck)
       ],
-      extra: truck && historyOf('truck', truck.id, (key, value, all) => ({
-        name: ['Name', value], registration: ['Truck number', value], fuel: ['Fuel', value], full_tank_milli: ['Full tank', tank(value, all.fuel ?? truck.fuel)]
+      extra: truck && historyOf('truck', truck, (key, value, then) => ({
+        name: ['Name', value], registration: ['Truck number', value], fuel: ['Fuel', value], full_tank_milli: ['Full tank', tank(value, then.fuel)]
       })[key]),
       save: values => store('truck', truck, values)
     });
@@ -55,7 +56,7 @@ export async function settingsPage() {
           ...trucks.map(t => el('option', { value: t.id, selected: driver?.truck_id === t.id }, t.name)))),
         reason(driver)
       ],
-      extra: driver && historyOf('driver', driver.id, (key, value) => ({ name: ['Name', value], truck_id: ['Drives', truckName(value)] })[key]),
+      extra: driver && historyOf('driver', driver, (key, value) => ({ name: ['Name', value], truck_id: ['Drives', truckName(value)] })[key]),
       save: values => store('driver', driver, values)
     });
   }
@@ -63,25 +64,30 @@ export async function settingsPage() {
   await refresh();
   const signOut = el('button', { onclick: async () => { await api('POST', '/api/logout'); location.replace('/login'); } }, 'Sign out');
   return [
+    notice,
     el('section', { className: 'card' }, el('h2', {}, 'Trucks'), trucksBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editTruck() }, 'Add truck'))),
     el('section', { className: 'card' }, el('h2', {}, 'Drivers'), driversBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editDriver() }, 'Add driver'))),
     el('div', {}, signOut)
   ];
 }
 
-/** A folded list of every change to a record. `show` turns a saved field into its label and readable value. */
-function historyOf(kind, id, show) {
+/** A folded list of every change to a record. `show` turns a saved field into its label and readable value, given the whole record as it was then. */
+function historyOf(kind, record, show) {
   const list = el('div'), box = el('details', {}, el('summary', {}, 'Change history'), list);
   box.addEventListener('toggle', async () => {
     try {
-      const changes = await api('GET', `/api/${kind}s/${id}/history`);
-      list.replaceChildren(...changes.map(c => el('div', { className: 'change' },
-        el('small', {}, `${dateTime(c.at)}, ${c.person}`),
-        ...(c.old_values ? Object.keys(c.new_values).map(key => {
-          const [label, now] = show(key, c.new_values[key], c.new_values), [, before] = show(key, c.old_values[key], c.old_values);
-          return el('div', {}, `${label}: ${before} → ${now}`);
-        }) : [el('div', {}, 'Added')]),
-        c.reason && el('div', { className: 'mute' }, `Reason: ${c.reason}`))));
+      const changes = await api('GET', `/api/${kind}s/${record.id}/history`);
+      let after = record; // newest first, so each step back undoes one change
+      list.replaceChildren(...changes.map(c => {
+        const before = { ...after, ...c.old_values };
+        const lines = c.old_values ? Object.keys(c.new_values).map(key => {
+          const [label, old] = show(key, before[key], before), [, now] = show(key, c.new_values[key], after);
+          return `${label}: ${old} → ${now}`;
+        }) : ['Added'];
+        after = before;
+        return el('div', { className: 'change' }, el('small', {}, `${dateTime(c.at)}, ${c.person}`),
+          ...lines.map(line => el('div', {}, line)), c.reason && el('div', { className: 'mute' }, `Reason: ${c.reason}`));
+      }));
     } catch (e) { list.textContent = e.message; }
   }, { once: true });
   return box;

@@ -1,6 +1,7 @@
 // The one shared script for testing screens. Each test runs twice, at phone and computer size, on an app of its own.
 import { mkdirSync } from 'node:fs';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { chromium, type Browser, type Page } from 'playwright';
 import { startApp } from './helpers.ts';
@@ -9,7 +10,7 @@ const SIZES = {
   phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   computer: { viewport: { width: 1280, height: 800 } }
 };
-const FOLDER = new URL('../screenshots/', import.meta.url).pathname.replaceAll('%20', ' ');
+const FOLDER = fileURLToPath(new URL('../screenshots/', import.meta.url));
 let browser: Promise<Browser> | undefined;
 after(async () => { await (await browser)?.close(); });
 
@@ -27,7 +28,7 @@ export function screenTest(name: string, run: (screen: Screen) => Promise<void>)
     context.setDefaultTimeout(5000);
     const page = await context.newPage(), problems: string[] = [];
     page.on('pageerror', e => problems.push(e.message));
-    page.on('console', m => { if (m.type() === 'error' && !/status of 400/.test(m.text())) problems.push(m.text()); });
+    page.on('console', m => { if (m.type() === 'error' && !/status of (400|409)/.test(m.text())) problems.push(m.text()); });
     mkdirSync(FOLDER, { recursive: true });
     await run({
       page, url, size,

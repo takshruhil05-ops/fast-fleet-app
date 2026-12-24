@@ -1,5 +1,5 @@
 // Trucks and drivers: checks what was typed and turns it into the values that are saved.
-import { Bad } from './bad.ts';
+import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
 import type { Values } from './records.ts';
 
@@ -24,6 +24,13 @@ export function readDriver(input: Input): Values {
   const name = readName(input, 'driver'), truck = text(input.truckId);
   if (truck && !/^\d{1,9}$/.test(truck)) throw new Bad('That truck was not found.');
   return { name, truck_id: truck ? Number(truck) : null };
+}
+
+/** A new entry that looks like a saved one is asked about first. */
+export async function askIfSameDriver(db: Db, name: unknown) {
+  const same = (await db.query<{ name: string; truck: string | null }>(
+    'SELECT d.name, t.name AS truck FROM driver d LEFT JOIN truck t ON t.id = d.truck_id WHERE lower(d.name) = lower($1) LIMIT 1', [name])).rows[0];
+  if (same) throw new Ask(`${same.name} is already saved${same.truck ? ` and drives ${same.truck}` : ', with no truck now'}. Is this the same one?`);
 }
 
 export const readReason = (input: Input) => text(input.reason).slice(0, 300) || null;

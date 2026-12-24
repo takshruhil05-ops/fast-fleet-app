@@ -85,3 +85,51 @@ screenTest('trucks and drivers are added and edited in Settings', async ({ page,
   await form.getByRole('button', { name: 'Close' }).click();
   await look('settings');
 });
+
+screenTest('a saved entry is never reported as lost when only the list fails to reload', async ({ page, url }) => {
+  await logIn(page, url);
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Add driver' }).click();
+  await page.route('**/api/settings', route => route.fulfill({ status: 400, json: { error: 'Made-up failure.' } }));
+  await page.getByRole('dialog').getByLabel('Name').fill('Driver A');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await page.getByText('Saved, but the list could not be reloaded.').waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await page.reload();
+  await page.getByText('Made-up failure.').waitFor();
+});
+
+screenTest('the history keeps the unit a tank had at the time', async ({ page, url }) => {
+  await logIn(page, url);
+  const send = (method: string, path: string, data: object) => page.request.fetch(url + path, { method, data, headers: { 'x-fast-fleet': '1' } });
+  const truck = { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', fullTank: '75' };
+  await send('POST', '/api/trucks', truck);
+  await send('PUT', '/api/trucks/1', { ...truck, fullTank: '80' });
+  await send('PUT', '/api/trucks/1', { ...truck, fuel: 'Diesel', fullTank: '300' });
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: /HR00T0001/ }).click();
+  await page.getByText('Change history').click();
+  await page.getByText('Full tank: 80 kg → 300 litres').waitFor();
+  await page.getByText('Full tank: 75 kg → 80 kg').waitFor();
+});
+
+screenTest('a likely duplicate driver is asked about before it is added', async ({ page, url, look }) => {
+  await logIn(page, url);
+  await page.getByRole('link', { name: 'Settings' }).click();
+  const form = page.getByRole('dialog'), drivers = page.getByRole('button', { name: /Driver A/ });
+  const add = async () => {
+    await page.getByRole('button', { name: 'Add driver' }).click();
+    await form.getByLabel('Name').fill('Driver A');
+    await form.getByRole('button', { name: 'Save' }).click();
+  };
+  await add();
+  await drivers.waitFor();
+  await add();
+  await form.getByText('Is this the same one?').waitFor();
+  await look('settings-same-driver');
+  await form.getByRole('button', { name: 'Yes, do not add' }).click();
+  assert.equal(await drivers.count(), 1);
+  await add();
+  await form.getByRole('button', { name: 'No, add it' }).click();
+  await drivers.nth(1).waitFor();
+});

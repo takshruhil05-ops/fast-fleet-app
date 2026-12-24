@@ -14,4 +14,6 @@ const [title, content] = PAGES[location.pathname];
 document.title = `${title} - Fast Fleet`;
 document.querySelector('h1').textContent = title;
 document.querySelector(`a[href="${location.pathname}"]`).setAttribute('aria-current', 'page');
-document.querySelector('main').replaceChildren(...await content());
+const main = document.querySelector('main');
+try { main.replaceChildren(...await content()); }
+catch (e) { main.replaceChildren(el('p', { className: 'error', role: 'alert' }, e.message)); }

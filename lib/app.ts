@@ -1,9 +1,9 @@
 import http, { type IncomingMessage } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { Bad } from './bad.ts';
+import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
 import { history, save } from './records.ts';
-import { readDriver, readReason, readTruck, settings } from './settings.ts';
+import { askIfSameDriver, readDriver, readReason, readTruck, settings } from './settings.ts';
 import { can, People, SESSION_DAYS, type Permission, type Person } from './people.ts';
 
 const PUBLIC = new URL('../public/', import.meta.url);
@@ -42,7 +42,11 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
   const routes: Route[] = [
     { method: 'GET', path: /^\/api\/settings$/, needs: 'settings', run: () => settings(db) },
     ...([['truck', readTruck], ['driver', readDriver]] as const).flatMap(([record, read]): Route[] => [
-      { method: 'POST', path: new RegExp(`^/api/${record}s$`), needs: 'settings', run: ({ person, input }) => save(db, { record, values: read(input), person }) },
+      { method: 'POST', path: new RegExp(`^/api/${record}s$`), needs: 'settings', run: async ({ person, input }) => {
+        const values = read(input);
+        if (record === 'driver' && input.notSame !== true) await askIfSameDriver(db, values.name);
+        return save(db, { record, values, person });
+      } },
       { method: 'PUT', path: new RegExp(`^/api/${record}s/(\\d{1,9})$`), needs: 'settings', run: ({ person, id, input }) => save(db, { record, id, values: read(input), reason: readReason(input), person }) },
       { method: 'GET', path: new RegExp(`^/api/${record}s/(\\d{1,9})/history$`), needs: 'settings', run: ({ id }) => history(db, record, id) }
     ])
@@ -93,6 +97,7 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
       json(404, { error: 'Not found.' });
     } catch (e) {
       if (res.headersSent) return void res.destroy();
+      if (e instanceof Ask) return json(409, { question: e.message });
       if (e instanceof Bad) return json(400, { error: e.message });
       console.error(e);
       json(500, { error: 'Something went wrong. Nothing was saved.' });

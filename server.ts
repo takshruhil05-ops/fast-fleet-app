@@ -7,6 +7,11 @@ import { openDb } from './lib/db.ts';
 const port = Number(process.env.PORT) || 4320;
 const folder = process.env.FAST_FLEET_DATA || fileURLToPath(new URL('data/db', import.meta.url));
 
+// The port guards the usual database folder, so a copy on another port needs a folder of its own.
+if (port !== 4320 && !process.env.FAST_FLEET_DATA) {
+  console.error('To use another port, also set FAST_FLEET_DATA to a separate folder.');
+  process.exit(1);
+}
 // Takes the port before opening the database, because two copies using one database folder would damage it.
 const holder = http.createServer((_req, res) => res.writeHead(503, { 'Retry-After': '1' }).end('Starting. Try again in a moment.'));
 holder.on('error', (e: NodeJS.ErrnoException) => {

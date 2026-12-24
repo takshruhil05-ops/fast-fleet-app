@@ -81,3 +81,14 @@ test('a truck has one driver at a time, and a driver may have no truck', async t
   assert.equal((await owner.put(`/api/drivers/${first}`, { name: 'Driver A', truckId: '' })).status, 200);
   assert.equal((await owner.post('/api/drivers', { name: 'Driver B', truckId })).status, 200);
 });
+
+test('a second driver with the same name is added only after saying it is someone else', async t => {
+  const owner = await loggedIn(t);
+  await owner.post('/api/drivers', { name: 'Driver A' });
+  const asked = await owner.post('/api/drivers', { name: 'driver a' });
+  assert.equal(asked.status, 409);
+  assert.match(asked.json.question, /Driver A.*Is this the same one\?/);
+  assert.equal((await owner.get('/api/settings')).json.drivers.length, 1);
+  assert.equal((await owner.post('/api/drivers', { name: 'driver a', notSame: true })).status, 200);
+  assert.equal((await owner.get('/api/settings')).json.drivers.length, 2);
+});

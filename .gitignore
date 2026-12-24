@@ -5,3 +5,10 @@ screenshots/
 *.sqlite*
 *.log
 .DS_Store
+# Real photos and statements never go into git
+*.jp*g
+*.heic
+*.webp
+*.pdf
+*.xls*
+*.csv

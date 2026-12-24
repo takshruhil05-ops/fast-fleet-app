@@ -1,5 +1,9 @@
 const form = document.querySelector('form'), error = form.querySelector('.error'), button = form.querySelector('button');
-const { setup } = await (await fetch('/api/login')).json();
+const UNREACHABLE = 'Fast Fleet could not be reached. Check that it is running, then reload this page.';
+const { setup } = await fetch('/api/login').then(res => res.json()).catch(() => {
+  document.querySelector('.brand').after(Object.assign(document.createElement('p'), { className: 'error', textContent: UNREACHABLE }));
+  throw new Error(UNREACHABLE);
+});
 
 form.querySelector('h1').textContent = setup ? 'Create your login' : 'Log in';
 button.textContent = setup ? 'Create login' : 'Log in';
@@ -21,6 +25,6 @@ form.addEventListener('submit', async event => {
     });
     if (res.ok) return location.replace('/');
     error.textContent = (await res.json()).error;
-  } catch { error.textContent = 'Fast Fleet could not be reached. Check that it is running.'; }
+  } catch { error.textContent = UNREACHABLE; }
   button.disabled = false;
 });
