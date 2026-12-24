@@ -3,10 +3,11 @@ import { readFile } from 'node:fs/promises';
 import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
 import { expensesPage, saveExpense, savePayment } from './expenses.ts';
+import { fastagPage, listTolls, placeTolls, saveTag, saveTollKind, uploadStatement } from './fastag.ts';
 import { fuelPage, saveRefill, saveStart, startHistory } from './fuel.ts';
-import { history, save } from './records.ts';
-import { readReason, type Input } from './read.ts';
-import { askIfSameDriver, readDriver, readTruck, settings } from './settings.ts';
+import { history } from './records.ts';
+import type { Input } from './read.ts';
+import { saveDriver, saveTruck, settings } from './settings.ts';
 import { addTrip, cancelTrip, changeTrip, saveLine, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
 import { can, People, SESSION_DAYS, type Permission, type Person } from './people.ts';
 
@@ -23,16 +24,16 @@ const FILES: Record<string, File> = {
   ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
   '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript'],
   '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript'],
-  '/fuel.js': ['fuel.js', 'text/javascript']
+  '/fuel.js': ['fuel.js', 'text/javascript'], '/fastag.js': ['fastag.js', 'text/javascript']
 };
 
 type Request = { person: Person; id: number; input: Input };
-type Route = { method: string; path: RegExp; needs: Permission; run: (r: Request) => Promise<unknown> };
+type Route = { method: string; path: RegExp; needs: Permission; maxBytes?: number; run: (r: Request) => Promise<unknown> };
 
-async function readInput(req: IncomingMessage): Promise<Input> {
+async function readInput(req: IncomingMessage, maxBytes = 100_000): Promise<Input> {
   const parts: Buffer[] = [];
   let size = 0;
-  for await (const part of req) { if ((size += part.length) > 100_000) throw new Bad('That entry is too large.'); parts.push(part); }
+  for await (const part of req) { if ((size += part.length) > maxBytes) throw new Bad('That entry is too large.'); parts.push(part); }
   let input: unknown;
   try { input = JSON.parse(Buffer.concat(parts).toString() || '{}'); } catch { /* answered below */ }
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Bad('The entry could not be read.');
@@ -47,13 +48,9 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
   const people = new People(db);
   const routes: Route[] = [
     { method: 'GET', path: /^\/api\/settings$/, needs: 'settings', run: () => settings(db) },
-    ...([['truck', readTruck], ['driver', readDriver]] as const).flatMap(([record, read]): Route[] => [
-      { method: 'POST', path: new RegExp(`^/api/${record}s$`), needs: 'settings', run: async ({ person, input }) => {
-        const values = read(input);
-        if (record === 'driver' && input.notSame !== true) await askIfSameDriver(db, values.name);
-        return save(db, { record, values, person });
-      } },
-      { method: 'PUT', path: new RegExp(`^/api/${record}s/(\\d{1,9})$`), needs: 'settings', run: ({ person, id, input }) => save(db, { record, id, values: read(input), reason: readReason(input), person }) },
+    ...([['truck', saveTruck], ['driver', saveDriver]] as const).flatMap(([record, store]): Route[] => [
+      { method: 'POST', path: new RegExp(`^/api/${record}s$`), needs: 'settings', run: ({ person, input }) => store(db, person, input) },
+      { method: 'PUT', path: new RegExp(`^/api/${record}s/(\\d{1,9})$`), needs: 'settings', run: ({ person, id, input }) => store(db, person, input, id) },
       { method: 'GET', path: new RegExp(`^/api/${record}s/(\\d{1,9})/history$`), needs: 'settings', run: ({ id }) => history(db, record, id) }
     ]),
     { method: 'GET', path: /^\/api\/trips$/, needs: 'trips', run: () => tripsPage(db) },
@@ -74,6 +71,15 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
       { method: 'PUT', path: new RegExp(`^/api/${name}/(\\d{1,9})$`), needs: 'expenses', run: ({ person, id, input }) => store(db, person, input, id) },
       { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'expenses', run: ({ id }) => history(db, record, id) }
     ]),
+    { method: 'GET', path: /^\/api\/fastag$/, needs: 'expenses', run: () => fastagPage(db) },
+    { method: 'POST', path: /^\/api\/statements$/, needs: 'expenses', maxBytes: 10_000_000, run: ({ person, input }) => uploadStatement(db, person, input) },
+    { method: 'POST', path: /^\/api\/tolls\/place$/, needs: 'expenses', run: ({ person, input }) => placeTolls(db, person, input) },
+    { method: 'PUT', path: /^\/api\/tolls\/(\d{1,9})\/kind$/, needs: 'expenses', run: ({ person, id, input }) => saveTollKind(db, person, id, input) },
+    { method: 'PUT', path: /^\/api\/tags\/(\d{1,9})$/, needs: 'expenses', run: ({ person, id, input }) => saveTag(db, person, id, input) },
+    ...([['tolls', 'toll'], ['tags', 'fastag']] as const).map(([name, record]): Route => (
+      { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'expenses', run: ({ id }) => history(db, record, id) })),
+    ...(['trip', 'truck', 'tag'] as const).map((owner): Route => (
+      { method: 'GET', path: new RegExp(`^/api/${owner}s/(\\d{1,9})/tolls$`), needs: 'expenses', run: ({ id }) => listTolls(db, owner, id) })),
     { method: 'GET', path: /^\/api\/fuel$/, needs: 'fuel', run: () => fuelPage(db) },
     { method: 'POST', path: /^\/api\/refills$/, needs: 'fuel', run: ({ person, input }) => saveRefill(db, person, input) },
     { method: 'PUT', path: /^\/api\/refills\/(\d{1,9})$/, needs: 'fuel', run: ({ person, id, input }) => saveRefill(db, person, input, id) },
@@ -122,7 +128,7 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
         const hit = route.method === method && path.match(route.path);
         if (!hit) continue;
         if (!can(person, route.needs)) return json(403, { error: 'Your login does not allow this.' });
-        return json(200, await route.run({ person, id: Number(hit[1]), input: method === 'GET' ? {} : await readInput(req) }));
+        return json(200, await route.run({ person, id: Number(hit[1]), input: method === 'GET' ? {} : await readInput(req, route.maxBytes) }));
       }
       json(404, { error: 'Not found.' });
     } catch (e) {

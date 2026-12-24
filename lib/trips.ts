@@ -3,11 +3,12 @@ import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { sum } from './expense-rules.js';
 import { loadExpenses } from './expenses.ts';
+import { tollsByTrip, updateTolls } from './fastag.ts';
 import { askAboutOdometer, updateFuel } from './fuel.ts';
 import type { FuelState } from './fuel-rules.ts';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readOdometer, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
-import { transact, type Values } from './records.ts';
+import { transact, type Save, type Values } from './records.ts';
 import { dueDate, platformFee, SMALL_REST, SOURCES, tripMoney, type Source } from './trip-money.js';
 
 const USUAL_FREIGHT = [5000_00, 200000_00] as const;
@@ -19,7 +20,7 @@ type TripRow = {
   freight: number; platform_fee: number; fee_kept: boolean; gst: number; tds: number; started_at: string; ended_at: string | null;
   odometer_km: number | null; due_terms: string | null; proof_sent: string | null; proof_approved: string | null;
   written_off: number; write_off_reason: string | null; cancel_place: string | null; compensation: number; cancel_fee: number;
-  fuel_milli: number | null; fuel_cost: number | null; fuel_km: number | null; fuel_state: FuelState | null;
+  fuel_milli: number | null; fuel_cost: number | null; fuel_km: number | null; fuel_state: FuelState | null; tolls: number;
 };
 type Receipt = { id: number; trip_id: number; amount: number; received_by: 'bank' | 'driver'; received_on: string };
 type Line = { id: number; trip_id: number; kind: 'extra' | 'deduction'; amount: number; reason: string };
@@ -31,7 +32,7 @@ async function loadTrips(q: Queryable, id: number | null = null) {
   const trips = (await q.query<TripRow>('SELECT * FROM trip WHERE $1::int IS NULL OR id = $1 ORDER BY started_at DESC, id DESC', [id])).rows;
   const receipts = Map.groupBy((await q.query<Receipt>('SELECT * FROM freight_receipt WHERE $1::int IS NULL OR trip_id = $1 ORDER BY received_on, id', [id])).rows, r => r.trip_id);
   const lines = Map.groupBy((await q.query<Line>('SELECT * FROM trip_line WHERE $1::int IS NULL OR trip_id = $1 ORDER BY id', [id])).rows, l => l.trip_id);
-  const expenses = Map.groupBy((await loadExpenses(q)).filter(e => e.trip_id !== null).reverse(), e => e.trip_id);
+  const expenses = Map.groupBy((await loadExpenses(q)).filter(e => e.trip_id !== null).reverse(), e => e.trip_id), tolls = await tollsByTrip(q);
   return trips.map(t => {
     const paid = receipts.get(t.id) ?? [], more = lines.get(t.id) ?? [], cancelled = t.cancel_place !== null;
     const spent = (expenses.get(t.id) ?? []).filter(e => e.truck_id === t.truck_id), costs = sum(spent.filter(e => e.counts_in === 'trip'));
@@ -42,8 +43,8 @@ async function loadTrips(q: Queryable, id: number | null = null) {
     });
     return {
       ...t, stage: cancelled ? 'cancelled' : t.ended_at ? 'delivered' : 'running', lines: more, due, fee,
-      receipts: paid, expenses: spent, costs,
-      // Fuel and tolls are still missing from other trips, so no figure is given that could be taken for profit.
+      receipts: paid, expenses: spent, costs, toll_count: tolls.get(t.id)?.count ?? 0, tolls_to_check: tolls.get(t.id)?.to_check ?? 0,
+      // Driver pay is still missing, and fuel and tolls are not taken off yet, so no figure is given that could be taken for profit.
       result: cancelled ? result : null,
       due_on: dueDate({ terms: t.due_terms, proofApproved: t.proof_approved })
     };
@@ -88,6 +89,12 @@ function askAboutFreight(input: Input, freight: number) {
     throw new Ask(`Is ${rupees(freight)} right? It is far from the usual freight.`, 'freightOk', ['No, change it', 'Yes, save it']);
 }
 
+/** After a trip changes, works out again which fuel and tolls belong to the truck's trips. */
+async function updateCosts(tx: Queryable, save: Save, truckId: number, cause: string) {
+  await updateFuel(tx, save, truckId, cause);
+  await updateTolls(tx, save, truckId, cause);
+}
+
 /** A truck has one running trip, and its trips never overlap. `id` is the trip being changed, if any. */
 async function refuseOverlap(q: Queryable, truckId: number, start: string, end: string | null, id: number | null = null) {
   const others = (await q.query<TripRow & { truck: string }>(
@@ -109,7 +116,7 @@ export const addTrip = (db: Db, person: Person, input: Input) => transact(db, pe
     ? (await tx.query<{ id: number }>('SELECT id FROM driver WHERE truck_id = $1', [values.truck_id])).rows[0]?.id ?? null
     : readId(input.driverId, 'That driver was not found.');
   const saved = await save({ record: 'trip', values: { ...values, driver_id, started_at } });
-  await updateFuel(tx, save, values.truck_id, `${route(values)} was added`);
+  await updateCosts(tx, save, values.truck_id, `${route(values)} was added`);
   return saved;
 });
 
@@ -139,7 +146,7 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
   if (ended_at && (values.odometer_km !== trip.odometer_km || ended_at !== trip.ended_at || truckId !== trip.truck_id))
     await askAboutOdometer(tx, input, truckId, ended_at, values.odometer_km as number | null, id);
   const saved = await save({ record: 'trip', id, values: { ...values, started_at, ended_at }, reason: readReason(input) });
-  for (const truck of new Set([trip.truck_id, truckId])) await updateFuel(tx, save, truck, `${route(trip)} was changed`);
+  for (const truck of new Set([trip.truck_id, truckId])) await updateCosts(tx, save, truck, `${route(trip)} was changed`);
   return saved;
 });
 
@@ -168,7 +175,7 @@ export const unload = (db: Db, person: Person, input: Input) => transact(db, per
   const odometer_km = readOdometer(input);
   await askAboutOdometer(tx, input, truckId, ended_at, odometer_km, trip.id);
   const saved = await save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km } });
-  await updateFuel(tx, save, truckId, `${route(trip)} was unloaded`);
+  await updateCosts(tx, save, truckId, `${route(trip)} was unloaded`);
   return saved;
 });
 
@@ -180,7 +187,7 @@ export const cancelTrip = (db: Db, person: Person, id: number, input: Input) => 
   const cancelled = readCancelled(input), odometer_km = readOdometer(input);
   await askAboutOdometer(tx, input, trip.truck_id, ended_at, odometer_km, id);
   const saved = await save({ record: 'trip', id, values: { ended_at, odometer_km, ...cancelled, ...NO_WRITE_OFF }, reason: readReason(input) });
-  await updateFuel(tx, save, trip.truck_id, `${route(trip)} was cancelled`);
+  await updateCosts(tx, save, trip.truck_id, `${route(trip)} was cancelled`);
   return saved;
 });
 

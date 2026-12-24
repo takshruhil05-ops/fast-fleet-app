@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import type { Page } from 'playwright';
+import { OWNER } from './helpers.ts';
+import { screenTest } from './screens.ts';
+import { refund, statement, toll, topUp } from './statement.ts';
+
+const WEEK = statement(
+  toll({ at: '06-01-2026 10:00:00', id: '1', amount: 80, plaza: 'North Plaza' }), toll({ at: '07-01-2026 18:40:00', id: '2', amount: 100, plaza: 'Gate Plaza' }),
+  toll({ at: '08-01-2026 12:00:00', id: '3', amount: 45.5, plaza: 'South Plaza' }), toll({ at: '09-01-2026 09:00:00', id: '4', amount: 50, plaza: 'South Plaza' }),
+  toll({ vehicle: 'HR00X0009', at: '06-01-2026 10:00:00', id: '5', amount: 300 }), refund({ at: '06-01-2026 11:00:00', id: '6', amount: 30 }), topUp('7', '05-01-2026 09:00:00', 3000));
+
+async function openFastag(page: Page, url: string) {
+  const send = (path: string, data: object) => page.request.post(url + path, { data, headers: { 'x-fast-fleet': '1' } });
+  await send('/api/setup', OWNER);
+  await send('/api/trucks', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG' });
+  await send('/api/trips', { truckId: '1', from: 'Town A', to: 'Town B', source: 'FR8', freight: '32000', feeKept: 'on', startedAt: '2026-01-05T08:00' });
+  await send('/api/unloading', { truckId: '1', endedAt: '2026-01-07T18:30' });
+  await page.goto(url + '/expenses');
+  const form = page.getByRole('dialog'), save = form.getByRole('button', { name: 'Save' });
+  const upload = async (name: string, text: string) => {
+    await page.getByRole('button', { name: 'Upload FASTag statement' }).click();
+    await form.getByLabel('Statement file').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+    await save.click();
+  };
+  return { form, save, upload, fold: (name: string) => page.locator('summary', { hasText: name }) };
+}
+
+screenTest('a statement is uploaded, and everything to check is settled', async ({ page, url, look }) => {
+  const { form, save, upload, fold } = await openFastag(page, url);
+  await upload('wrong.csv', 'hello');
+  await form.getByText('This is not the FASTag statement.').waitFor();
+  await look('fastag-upload');
+  await form.getByRole('button', { name: 'Close' }).click();
+  await upload('week.csv', WEEK);
+  await page.getByText('Statement uploaded: 5 new tolls, 1 new top-up, 1 row to look at.').waitFor();
+
+  await fold('To check').click();
+  await look('fastag-check');
+  await page.getByRole('button', { name: /HR00X0009.*Is this one of your trucks/ }).click();
+  await form.getByLabel('Who does it belong to?').selectOption('Outside the business');
+  await save.click();
+  await page.getByText('Saved: HR00X0009.').waitFor();
+  await page.getByRole('button', { name: /Toll Credit Reversal/ }).click();
+  await form.getByLabel('Refund').check();
+  await look('fastag-unfamiliar');
+  await save.click();
+  await page.getByRole('button', { name: /Toll Credit Reversal/ }).waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: /Gate Plaza.*Close to a trip change/ }).click();
+  await form.getByLabel('Where does it belong?').selectOption({ index: 2 });
+  await save.click();
+  await page.getByText('Toll saved: Town A to Town B.').waitFor();
+  await page.getByRole('button', { name: /Truck 1, 8 Jan .* 9 Jan.*2 tolls/ }).click();
+  await look('fastag-place');
+  await save.click();
+  await page.getByText('2 tolls saved: Truck 1\'s own cost.').waitFor();
+  await page.getByText('Nothing to check.').waitFor();
+
+  await fold('To check').click();
+  await fold('Tolls by truck').click();
+  await fold('Truck 1').last().click();
+  await fold('Outside the business').click();
+  await look('fastag-trucks');
+  await page.getByRole('button', { name: /Town A to Town B.*3 tolls.*₹150/ }).click();
+  await form.getByRole('button', { name: /North Plaza/ }).waitFor();
+  await look('fastag-trip-tolls');
+  await form.getByRole('button', { name: 'Close' }).click();
+
+  await upload('week.csv', WEEK);
+  await page.getByText('Nothing new: all 7 entries were already saved.').waitFor();
+
+  await page.goto(url + '/trips');
+  await page.getByRole('button', { name: /Town A to Town B/ }).first().click();
+  await form.getByText('3 tolls from the FASTag statement').waitFor();
+  await look('trip-tolls');
+});

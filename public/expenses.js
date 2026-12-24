@@ -1,10 +1,11 @@
 import { dayInIndia, groupExpenses, leftToPay, leftWithout, sum } from './expense-rules.js';
-import { api, box, choiceField, count, dayField, driverField, el, firstFew, historyOf, moneyField, moreFields, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
+import { fastagCard } from './fastag.js';
+import { api, box, choiceField, count, dayField, driverField, el, firstFew, folder, historyOf, moneyField, moreFields, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
 
 const GROUP = { trip: 'Trip expenses', truck: 'Truck expenses', other: 'Other expenses' };
 
 export async function expensesPage() {
-  const { notice, done, store } = saver(refresh);
+  const { notice, done, store } = saver(refresh), fastag = fastagCard(store);
   const groupsBox = el('div'), billsBox = el('div'), billsTotal = el('b');
   let data = { expenses: [], trips: [], trucks: [], drivers: [] };
   const nameOf = (list, id, none) => id == null ? none : list.find(x => x.id === id)?.name ?? 'unknown';
@@ -15,25 +16,19 @@ export async function expensesPage() {
   const place = e => e.counts_in === 'trip' ? tripName(e.trip_id) : e.counts_in === 'truck' ? truckName(e.truck_id) : 'Other';
 
   async function refresh() {
-    data = await api('GET', '/api/expenses');
+    [data] = await Promise.all([api('GET', '/api/expenses'), fastag.refresh()]);
     const bills = data.expenses.filter(e => e.left > 0);
     billsTotal.textContent = rupees(sum(bills.map(e => ({ amount: e.left }))));
     billsBox.replaceChildren(...firstFew(bills.map(e => row(e.what, [`${place(e)}, ${shortDay(e.spent_on)}`, `Full bill ${rupees(e.amount)}`], rupees(e.left), () => details(e)))));
     if (!bills.length) billsBox.append(el('p', { className: 'pad mute' }, 'No bills are waiting to be paid.'));
 
-    const open = new Set([...groupsBox.querySelectorAll('details[open]')].map(d => d.dataset.key)), { trip, truck, other } = groupExpenses(data.expenses);
+    const fold = folder(groupsBox), { trip, truck, other } = groupExpenses(data.expenses);
     // Trips follow the order they ran in, newest first.
     const trips = trip.parts.map(p => ({ ...p, trip: tripOf(p.id) })).sort((a, b) => b.trip.started_at.localeCompare(a.trip.started_at));
-    const fold = (key, name, small, total, rows) => {
-      const node = el('details', { className: 'group', open: open.has(key) }, el('summary', {}, el('span', {}, name, small && el('small', {}, small)), el('span', { className: 'figure' }, rupees(total))),
-        ...(rows.length ? firstFew(rows) : [el('p', { className: 'pad mute' }, 'Nothing here yet.')]));
-      node.dataset.key = key;
-      return node;
-    };
     groupsBox.replaceChildren(
-      fold('trip', GROUP.trip, null, trip.total, trips.map(p => fold(`trip ${p.id}`, route(p.trip), `${truckName(p.trip.truck_id)}, ${shortDay(p.trip.started_at)}`, p.total, p.items.map(expenseLine)))),
-      fold('truck', GROUP.truck, null, truck.total, truck.parts.sort((a, b) => a.id - b.id).map(p => fold(`truck ${p.id}`, truckName(p.id), count(p.items.length, 'expense'), p.total, p.items.map(expenseLine)))),
-      fold('other', GROUP.other, null, other.total, other.items.map(expenseLine)));
+      fold('trip', GROUP.trip, null, rupees(trip.total), trips.map(p => fold(`trip ${p.id}`, route(p.trip), `${truckName(p.trip.truck_id)}, ${shortDay(p.trip.started_at)}`, rupees(p.total), p.items.map(expenseLine)))),
+      fold('truck', GROUP.truck, null, rupees(truck.total), truck.parts.sort((a, b) => a.id - b.id).map(p => fold(`truck ${p.id}`, truckName(p.id), count(p.items.length, 'expense'), rupees(p.total), p.items.map(expenseLine)))),
+      fold('other', GROUP.other, null, rupees(other.total), other.items.map(expenseLine)));
   }
   const payer = p => p.paid_by === 'driver' ? driverName(p.driver_id) : PAID_BY[p.paid_by];
   const expenseLine = e => {
@@ -143,8 +138,9 @@ export async function expensesPage() {
   if (wanted) { history.replaceState(null, '', '/expenses'); editExpense(undefined, wanted); }
   return [
     notice, done,
-    el('div', { className: 'acts wide' }, el('button', { className: 'go', onclick: () => editExpense() }, 'Add expense'), el('button', { onclick: () => editDiary() }, 'Diary total')),
+    el('div', { className: 'acts wide' }, el('button', { className: 'go', onclick: () => editExpense() }, 'Add expense'), el('button', { onclick: () => editDiary() }, 'Diary total'), el('button', { onclick: fastag.upload }, 'Upload FASTag statement')),
     el('section', { className: 'card' }, el('h2', {}, 'Expenses'), groupsBox),
-    el('section', { className: 'card' }, el('h2', { className: 'split' }, 'Bills left to pay ', billsTotal), billsBox)
+    el('section', { className: 'card' }, el('h2', { className: 'split' }, 'Bills left to pay ', billsTotal), billsBox),
+    fastag.card
   ];
 }

@@ -67,7 +67,7 @@ export async function tripsPage() {
       t.fee && !t.fee_kept ? line('Platform fee', -t.fee, 'Paid separately, so it does not change what is due') : null,
       ...t.expenses.map(e => line(e.what, -e.amount, e.counts_in === 'trip' ? shortDay(e.spent_on) : 'Lowers the truck\'s profit, not this trip\'s')),
       t.costs || cancelled ? el('div', { className: 'line total' }, el('span', {}, 'Trip expenses so far'), el('span', {}, rupees(-t.costs))) : null,
-      fuelLine(t),
+      fuelLine(t), tollLine(t),
       ...(cancelled ? [el('div', { className: 'line total' }, el('span', {}, 'Result so far', el('small', {}, 'Without fuel, tolls and driver pay')), el('span', {}, rupees(t.result)))] : []),
       el('div', { className: 'pad acts' },
         t.stage === 'running' ? button('Unloading complete', () => unloading(t.truck_id), true) : null,
@@ -90,6 +90,8 @@ export async function tripsPage() {
       el('small', {}, `${amountOf(t.fuel_milli, fuelOf(t.truck_id))} for ${kilometres(t.fuel_km)}`),
       t.fuel_state === 'estimated' && el('small', {}, 'Estimated, so it may still change')), el('span', {}, rupees(-t.fuel_cost)));
   }
+  const tollLine = t => el('div', { className: 'line' }, el('span', {}, 'Tolls', el('small', {}, t.toll_count ? `${count(t.toll_count, 'toll')} from the FASTag statement` : 'None uploaded yet'),
+    t.tolls_to_check ? warn(`${t.tolls_to_check} to check in Expenses`) : null), el('span', {}, rupees(-t.tolls)));
   const yes = value => value ? 'yes' : 'no', or = value => value ?? 'not set';
   const tripChange = (key, value, then) => ({
     truck_id: () => ['Truck', truckName(value)], driver_id: () => ['Driver', driverName(value)], from_place: () => ['From', value], to_place: () => ['To', value],
@@ -98,6 +100,7 @@ export async function tripsPage() {
     started_at: () => ['Began', dateTime(value)], ended_at: () => ['Ended', value ? dateTime(value) : 'still running'], odometer_km: () => ['Odometer', value == null ? 'not set' : kilometres(value)],
     fuel_milli: () => ['Fuel used', value == null ? 'not known' : amountOf(value, fuelOf(then.truck_id))], fuel_cost: () => ['Fuel cost', value == null ? 'not known' : rupees(value)],
     fuel_km: () => ['Distance', value == null ? 'not known' : kilometres(value)], fuel_state: () => ['Fuel figure', FUEL_STATE[value] ?? 'none, starting fuel not entered'],
+    tolls: () => ['Tolls', rupees(value)],
     due_terms: () => ['Money due by', or(shortDay(value))], proof_sent: () => ['Delivery proof sent', or(shortDay(value))], proof_approved: () => ['Delivery proof approved', or(shortDay(value))],
     written_off: () => ['Written off', rupees(value)], write_off_reason: () => ['Write-off reason', value ?? 'none'],
     cancel_place: () => ['Cancelled at', value ?? 'not cancelled'], compensation: () => ['Compensation', rupees(value)], cancel_fee: () => ['Platform fee after cancelling', rupees(value)]

@@ -95,14 +95,14 @@ export const row = (name, lines, figure, onclick) => el('button', { className: '
   el('span', {}, el('b', {}, name), ' ', ...lines.filter(Boolean).flatMap(line => [line instanceof Node ? line : el('small', {}, line), ' '])), el('span', { className: 'figure' }, figure));
 export const warn = text => el('small', { className: 'warn' }, text);
 
-/** The messages at the top of a page, and `store`, which saves an entry and then reloads the page's lists with `refresh`. */
+/** The messages at the top of a page, and `store`, which saves an entry and then reloads the page's lists with `refresh`. The message can be made from the answer. */
 export function saver(refresh) {
   const notice = el('p', { className: 'error', role: 'alert' }), done = el('p', { className: 'done', role: 'status' });
   async function store(method, path, values, message) {
     done.textContent = '';
-    await api(method, path, values);
+    const result = await api(method, path, values);
     // The entry is saved by now, so a failed reload must not look like a failed save: that would invite a second entry.
-    try { await refresh(); notice.textContent = ''; done.textContent = message; } catch { notice.textContent = 'Saved, but the list could not be reloaded. Reload this page to see it.'; }
+    try { await refresh(); notice.textContent = ''; done.textContent = typeof message === 'function' ? message(result) : message; } catch { notice.textContent = 'Saved, but the list could not be reloaded. Reload this page to see it.'; }
   }
   return { notice, done, store };
 }
@@ -153,6 +153,16 @@ export function paidByFields(drivers, value, driverId, usual) {
   by.addEventListener('input', update);
   update();
   return { fields: [by, driver], update };
+}
+/** Makes the folded groups inside `parent`. Groups that were open there stay open when the list is made again. */
+export function folder(parent) {
+  const open = new Set([...parent.querySelectorAll('details[open]')].map(d => d.dataset.key));
+  return (key, name, small, figure, rows) => {
+    const node = el('details', { className: 'group', open: open.has(key) }, el('summary', {}, el('span', {}, name, small && el('small', {}, small)), el('span', { className: 'figure' }, figure)),
+      ...(rows.length ? firstFew(rows) : [el('p', { className: 'pad mute' }, 'Nothing here yet.')]));
+    node.dataset.key = key;
+    return node;
+  };
 }
 /** Shows the first ten rows, and the rest on request. */
 export function firstFew(rows) {

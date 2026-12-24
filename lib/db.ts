@@ -251,7 +251,48 @@ const STEPS = [
    CREATE INDEX refill_truck ON refill (truck_id);
    -- Worked out from the refills and odometers, and saved so that the history keeps every earlier figure.
    ALTER TABLE trip ADD COLUMN fuel_milli integer, ADD COLUMN fuel_cost integer, ADD COLUMN fuel_km integer,
-     ADD COLUMN fuel_state text CHECK (fuel_state IN ('real', 'estimated', 'odometer', 'before')); -- empty while the truck has no starting fuel`
+     ADD COLUMN fuel_state text CHECK (fuel_state IN ('real', 'estimated', 'odometer', 'before')); -- empty while the truck has no starting fuel`,
+  `CREATE TABLE statement ( -- one uploaded FASTag statement
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     covers_from timestamptz NOT NULL, -- the first and last entry the bank had processed
+     covers_to timestamptz NOT NULL
+   );
+   CREATE TABLE top_up ( -- money moved into the FASTag pool; never a cost
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     bank_id text NOT NULL UNIQUE,
+     at timestamptz NOT NULL,
+     amount integer NOT NULL CHECK (amount > 0)
+   );
+   CREATE TABLE fastag ( -- which truck a tag belongs to; without a truck and not outside, nobody has said yet
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     tag text NOT NULL,
+     vehicle text NOT NULL, -- the number in the statement
+     truck_id integer CONSTRAINT fastag_truck_exists REFERENCES truck,
+     outside boolean NOT NULL, -- shares the pool but is not part of the business
+     UNIQUE (tag, vehicle),
+     CHECK (NOT (outside AND truck_id IS NOT NULL))
+   );
+   CREATE TABLE toll (
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     bank_id text NOT NULL UNIQUE,
+     fastag_id integer REFERENCES fastag, -- empty when the statement names no vehicle
+     kind text NOT NULL CHECK (kind IN ('toll', 'adjustment', 'refund', 'unclear', 'ignored')), -- 'unclear' until a person decides; 'ignored' was not a cost
+     unfamiliar boolean NOT NULL, -- came with wording the app does not know, so its kind is a person's answer
+     wording text NOT NULL,
+     at timestamptz NOT NULL, -- when the truck passed, not when the bank processed it
+     plaza text,
+     amount integer NOT NULL CHECK (amount >= 0),
+     truck_id integer CONSTRAINT toll_truck_exists REFERENCES truck,
+     trip_id integer REFERENCES trip, -- with a truck and no trip, the toll is the truck's own cost
+     auto_trip_id integer REFERENCES trip, -- what the times alone say, and why that needs a check
+     auto_check text CHECK (auto_check IN ('change', 'none')),
+     chosen boolean NOT NULL, -- a person settled where it belongs
+     CHECK (truck_id IS NOT NULL OR trip_id IS NULL)
+   );
+   CREATE INDEX toll_truck ON toll (truck_id);
+   CREATE INDEX toll_trip ON toll (trip_id);
+   -- Worked out from the tolls, and saved so that the history keeps every earlier figure.
+   ALTER TABLE trip ADD COLUMN tolls integer NOT NULL DEFAULT 0;`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

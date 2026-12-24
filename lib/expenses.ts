@@ -37,7 +37,7 @@ async function oneExpense(q: Queryable, id: number) {
   if (!expense) throw new Bad('That expense was not found.');
   return expense;
 }
-const loadTripList = async (q: Queryable) =>
+export const loadTripList = async (q: Queryable) =>
   (await q.query<Trip>('SELECT id, truck_id, driver_id, from_place, to_place, started_at, ended_at FROM trip ORDER BY started_at DESC, id DESC')).rows;
 
 export const expensesPage = async (db: Db) => ({

@@ -1,8 +1,10 @@
 // Trucks and drivers: checks what was typed and turns it into the values that are saved.
 import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
-import { text, type Input } from './read.ts';
-import type { Values } from './records.ts';
+import { updateTagsOf } from './fastag.ts';
+import type { Person } from './people.ts';
+import { readReason, text, type Input } from './read.ts';
+import { save, transact, type Values } from './records.ts';
 
 function readName(input: Input, whose: string) {
   const name = text(input.name);
@@ -10,7 +12,7 @@ function readName(input: Input, whose: string) {
   return name;
 }
 
-export function readTruck(input: Input): Values {
+function readTruck(input: Input) {
   const name = readName(input, 'truck'), registration = text(input.registration).toUpperCase().replace(/[ -]/g, ''), tank = text(input.fullTank);
   if (!/^(?=.*\d)[A-Z0-9]{6,12}$/.test(registration)) throw new Bad('Enter the truck\'s number as on its number plate.');
   if (input.fuel !== 'CNG' && input.fuel !== 'Diesel') throw new Bad('Choose CNG or Diesel.');
@@ -18,17 +20,30 @@ export function readTruck(input: Input): Values {
   return { name, registration, fuel: input.fuel, full_tank_milli: tank ? Math.round(Number(tank) * 1000) : null };
 }
 
-export function readDriver(input: Input): Values {
+function readDriver(input: Input): Values {
   const name = readName(input, 'driver'), truck = text(input.truckId);
   if (truck && !/^\d{1,9}$/.test(truck)) throw new Bad('That truck was not found.');
   return { name, truck_id: truck ? Number(truck) : null };
 }
 
 /** A new entry that looks like a saved one is asked about first. */
-export async function askIfSameDriver(db: Db, name: unknown) {
+async function askIfSameDriver(db: Db, name: unknown) {
   const same = (await db.query<{ name: string; truck: string | null }>(
     'SELECT d.name, t.name AS truck FROM driver d LEFT JOIN truck t ON t.id = d.truck_id WHERE lower(d.name) = lower($1) LIMIT 1', [name])).rows[0];
   if (same) throw new Ask(`${same.name} is already saved${same.truck ? ` and drives ${same.truck}` : ', with no truck now'}. Is this the same one?`, 'notSame', ['Yes, do not add', 'No, add it']);
+}
+
+export const saveTruck = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+  const values = readTruck(input), old = (await tx.query<{ registration: string }>('SELECT registration FROM truck WHERE id = $1', [id])).rows[0];
+  const saved = await save({ record: 'truck', id, values, reason: readReason(input) });
+  if (old?.registration !== values.registration) await updateTagsOf(tx, save, saved.id, values.registration, old?.registration);
+  return saved;
+});
+
+export async function saveDriver(db: Db, person: Person, input: Input, id?: number) {
+  const values = readDriver(input);
+  if (id === undefined && input.notSame !== true) await askIfSameDriver(db, values.name);
+  return save(db, { record: 'driver', id, values, reason: readReason(input), person });
 }
 
 export const settings = async (db: Db) => ({

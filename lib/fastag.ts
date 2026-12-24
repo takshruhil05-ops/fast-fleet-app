@@ -1,0 +1,164 @@
+// The FASTag statement: saves its tolls and top-ups, and keeps every toll with the right truck and trip.
+import { Bad } from './bad.ts';
+import type { Db, Queryable } from './db.ts';
+import { loadTripList, type Trip } from './expenses.ts';
+import { matchToll, readStatement, type Check } from './fastag-rules.ts';
+import type { Person } from './people.ts';
+import { readId, readReason, type Input } from './read.ts';
+import { transact, type Save, type Values } from './records.ts';
+
+const NO_TRUCK = 'That truck was not found.', NO_TOLL = 'That toll was not found.', NO_TAG = 'That tag was not found.';
+type Tag = { id: number; tag: string; vehicle: string; truck_id: number | null; outside: boolean };
+type Toll = {
+  id: number; fastag_id: number | null; kind: 'toll' | 'adjustment' | 'refund' | 'unclear' | 'ignored'; unfamiliar: boolean; wording: string; at: string; plaza: string | null; amount: number;
+  truck_id: number | null; trip_id: number | null; auto_trip_id: number | null; auto_check: Check | null; chosen: boolean;
+};
+
+/** What a row adds to costs. A refund takes away; an unfamiliar row counts for nothing until someone says what it is. */
+const COST = `CASE WHEN kind IN ('toll', 'adjustment') THEN amount WHEN kind = 'refund' THEN -amount ELSE 0 END`;
+const COUNTS = `kind IN ('toll', 'adjustment', 'refund')`;
+/** Nobody has settled yet where the toll belongs. */
+const PLACE_OPEN = `${COUNTS} AND truck_id IS NOT NULL AND auto_check IS NOT NULL AND NOT chosen`;
+const SHOWN = `id, fastag_id, kind, unfamiliar, wording, at, plaza, amount, ${COST} AS cost, truck_id, trip_id, auto_check, chosen`;
+
+const tripsOf = async (q: Queryable, truckId: number | null) => (await loadTripList(q)).filter(t => t.truck_id === truckId);
+const tollsWhere = async (q: Queryable, where: string, value: unknown) => (await q.query<Toll>(`SELECT * FROM toll WHERE ${where} ORDER BY at, id`, [value])).rows;
+
+/** The columns for a toll that is placed by its time alone. `trips` are the truck's. */
+function placeByTime(truckId: number | null, at: string, trips: Trip[]) {
+  const { tripId, check } = truckId === null ? { tripId: null, check: null } : matchToll(at, trips);
+  return { truck_id: truckId, trip_id: tripId, auto_trip_id: tripId, auto_check: check, chosen: false };
+}
+
+/** Adds up the tolls of a truck's trips and saves what changed, so the trip's history keeps the old figure and names the cause. */
+async function updateTotals(tx: Queryable, save: Save, truckId: number, cause: string) {
+  const changed = (await tx.query<{ id: number; total: number }>(
+    `SELECT * FROM (SELECT t.id, t.tolls, (SELECT coalesce(sum(${COST}), 0)::int FROM toll WHERE trip_id = t.id) AS total FROM trip t WHERE t.truck_id = $1) x
+     WHERE tolls <> total ORDER BY id`, [truckId])).rows;
+  for (const { id, total } of changed) await save({ record: 'trip', id, values: { tolls: total }, reason: `Tolls were added up again: ${cause}` });
+}
+
+/** Matches a truck's tolls again after its trips changed. Someone's own choice stays, unless the times now say something new. */
+export async function updateTolls(tx: Queryable, save: Save, truckId: number, cause: string) {
+  const trips = await tripsOf(tx, truckId);
+  for (const toll of await tollsWhere(tx, 'truck_id = $1', truckId)) {
+    const now = placeByTime(truckId, toll.at, trips), same = now.auto_trip_id === toll.auto_trip_id && now.auto_check === toll.auto_check;
+    const stands = toll.trip_id === null ? same : trips.some(t => t.id === toll.trip_id) && (same || now.auto_trip_id === toll.trip_id);
+    if (toll.chosen && stands) Object.assign(now, { trip_id: toll.trip_id, chosen: true });
+    if ((Object.keys(now) as (keyof typeof now)[]).some(key => now[key] !== toll[key])) await save({ record: 'toll', id: toll.id, values: now, reason: `Matched again: ${cause}` });
+  }
+  await updateTotals(tx, save, truckId, cause);
+}
+
+/** Tolls on each trip: how many, and how many still need a check. */
+export const tollsByTrip = async (q: Queryable) => new Map((await q.query<{ trip_id: number; count: number; to_check: number }>(
+  `SELECT trip_id, count(*)::int AS count, (count(*) FILTER (WHERE ${PLACE_OPEN}))::int AS to_check FROM toll WHERE trip_id IS NOT NULL AND ${COUNTS} GROUP BY trip_id`)).rows.map(r => [r.trip_id, r]));
+
+export const uploadStatement = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+  if (typeof input.csv !== 'string' || !input.csv) throw new Bad('Choose the statement file.');
+  const { rows, from, to } = readStatement(input.csv);
+  const known = new Set((await tx.query<{ bank_id: string }>('SELECT bank_id FROM toll UNION ALL SELECT bank_id FROM top_up')).rows.map(r => r.bank_id));
+  const trucks = new Map((await tx.query<{ id: number; registration: string }>('SELECT id, registration FROM truck')).rows.map(t => [t.registration, t.id]));
+  const trips = Map.groupBy(await loadTripList(tx), t => t.truck_id);
+  const keyOf = (t: { tag: string; vehicle: string }) => `${t.tag} ${t.vehicle}`;
+  const tags = new Map((await tx.query<Tag>('SELECT * FROM fastag')).rows.map(t => [keyOf(t), t]));
+  /** The tag's record. A tag seen for the first time belongs to the truck with the same number, if there is one. */
+  async function tagOf(tag: string, vehicle: string) {
+    const key = keyOf({ tag, vehicle }), found = tags.get(key);
+    if (found) return found;
+    const values = { tag, vehicle, truck_id: trucks.get(vehicle) ?? null, outside: false }, made = { ...values, ...await save({ record: 'fastag', values }) };
+    tags.set(key, made);
+    return made;
+  }
+
+  const added = { tolls: 0, topUps: 0, unclear: 0 }, changed = new Set<number>();
+  let skipped = 0;
+  for (const { kind, bankId, vehicle, tag, at, plaza, wording, amount } of rows) {
+    if (known.has(bankId)) { skipped++; continue; }
+    known.add(bankId);
+    if (kind === 'top_up') { await save({ record: 'top_up', values: { bank_id: bankId, at, amount } }); added.topUps++; continue; }
+    const owner = tag && vehicle ? await tagOf(tag, vehicle) : null, truckId = owner?.truck_id ?? null;
+    await save({ record: 'toll', values: { bank_id: bankId, fastag_id: owner?.id ?? null, kind, unfamiliar: kind === 'unclear', wording, at, plaza, amount, ...placeByTime(truckId, at, trips.get(truckId!) ?? []) } });
+    added[kind === 'unclear' ? 'unclear' : 'tolls']++;
+    if (truckId) changed.add(truckId);
+  }
+  for (const truckId of changed) await updateTotals(tx, save, truckId, 'a FASTag statement was uploaded');
+  if (!(await tx.query('SELECT 1 FROM statement WHERE covers_from = $1 AND covers_to = $2', [from, to])).rows.length)
+    await save({ record: 'statement', values: { covers_from: from, covers_to: to } });
+  return { ...added, skipped };
+});
+
+/** Moves everything a tag was charged to another truck, or to none. */
+async function giveTag(tx: Queryable, save: Save, tag: Tag, values: { truck_id: number | null; outside: boolean }, reason: string | null) {
+  await save({ record: 'fastag', id: tag.id, values, reason });
+  if (values.truck_id === tag.truck_id) return;
+  const trips = await tripsOf(tx, values.truck_id), cause = `the tag of ${tag.vehicle} was given to another owner`;
+  for (const toll of await tollsWhere(tx, 'fastag_id = $1', tag.id)) await save({ record: 'toll', id: toll.id, values: placeByTime(values.truck_id, toll.at, trips), reason: `Matched again: ${cause}` });
+  for (const truckId of [tag.truck_id, values.truck_id]) if (truckId) await updateTotals(tx, save, truckId, cause);
+}
+
+/** `belongs` is a truck, 'outside' for a vehicle that is not part of the business, or blank for not known. */
+export const saveTag = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+  const tag = (await tx.query<Tag>('SELECT * FROM fastag WHERE id = $1 FOR UPDATE', [id])).rows[0], outside = input.belongs === 'outside';
+  if (!tag) throw new Bad(NO_TAG);
+  const truck_id = outside ? null : readId(input.belongs, NO_TRUCK);
+  if (!outside && !truck_id) throw new Bad('Choose the truck, or outside the business.');
+  await giveTag(tx, save, tag, { truck_id, outside }, readReason(input));
+  return { id };
+});
+
+/** After a truck's number is typed or corrected, its tags follow the number. */
+export async function updateTagsOf(tx: Queryable, save: Save, truckId: number, registration: string, before?: string) {
+  const tags = async (where: string, values: unknown[]) => (await tx.query<Tag>(`SELECT * FROM fastag WHERE ${where} ORDER BY id`, values)).rows;
+  if (before) for (const tag of await tags('vehicle = $1 AND truck_id = $2', [before, truckId])) await giveTag(tx, save, tag, { truck_id: null, outside: false }, 'The truck\'s number was changed');
+  for (const tag of await tags('vehicle = $1 AND truck_id IS NULL AND NOT outside', [registration])) await giveTag(tx, save, tag, { truck_id: truckId, outside: false }, 'The truck has the same number');
+}
+
+/** A person says which trip tolls belong to, or that they are the truck's own cost. All are of one truck. */
+export const placeTolls = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+  const ids = Array.isArray(input.ids) ? input.ids.filter(id => Number.isInteger(id)) : [];
+  const tolls = await tollsWhere(tx, `id = ANY($1::int[]) AND ${COUNTS}`, ids), truckId = tolls[0]?.truck_id;
+  if (!truckId || tolls.length !== ids.length || tolls.some(t => t.truck_id !== truckId)) throw new Bad(NO_TOLL);
+  if (input.place !== 'truck' && !readId(input.place, 'That trip was not found.')) throw new Bad('Choose the trip, or the truck\'s own cost.');
+  const trip_id = input.place === 'truck' ? null : Number(input.place);
+  if (trip_id && !(await tripsOf(tx, truckId)).some(t => t.id === trip_id)) throw new Bad('That trip was not found on this truck.');
+  for (const toll of tolls) await save({ record: 'toll', id: toll.id, values: { trip_id, chosen: true }, reason: readReason(input) });
+  await updateTotals(tx, save, truckId, 'someone chose where a toll belongs');
+  return { count: tolls.length };
+});
+
+/** A person says what a row with unfamiliar wording is. */
+export const saveTollKind = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+  const toll = (await tollsWhere(tx, 'id = $1', id))[0], kind = (['toll', 'refund', 'ignored'] as const).find(k => k === input.kind);
+  if (!toll) throw new Bad(NO_TOLL);
+  if (!toll.unfamiliar) throw new Bad('The statement already says what this is.');
+  if (!kind) throw new Bad('Choose a toll, a refund, or not a cost.');
+  const values: Values = { kind }, before = toll.truck_id;
+  let truckId = before;
+  if (toll.fastag_id === null) {
+    truckId = kind === 'ignored' ? null : readId(input.truckId, NO_TRUCK);
+    if (kind !== 'ignored' && !truckId) throw new Bad('Choose the truck. The statement does not name one.');
+    if (truckId !== before) Object.assign(values, placeByTime(truckId, toll.at, await tripsOf(tx, truckId)));
+  }
+  await save({ record: 'toll', id, values, reason: readReason(input) });
+  for (const truck of new Set([before, truckId])) if (truck) await updateTotals(tx, save, truck, 'someone said what a row of the statement is');
+  return { id };
+});
+
+/** The tolls of a trip, of a truck outside any trip, or of a tag. */
+export const listTolls = async (db: Db, owner: 'trip' | 'truck' | 'tag', id: number) => (await db.query(`SELECT ${SHOWN} FROM toll WHERE ${COUNTS} AND ${
+  { trip: 'trip_id = $1', truck: 'truck_id = $1 AND trip_id IS NULL', tag: 'fastag_id = $1' }[owner]} ORDER BY at DESC, id DESC`, [id])).rows;
+
+export const fastagPage = async (db: Db) => {
+  const rows = async (sql: string) => (await db.query(sql)).rows;
+  return {
+    statement: (await rows('SELECT covers_from, covers_to FROM statement ORDER BY covers_to DESC, id DESC LIMIT 1'))[0] ?? null,
+    toCheck: await rows(`SELECT ${SHOWN} FROM toll WHERE kind = 'unclear' OR (${PLACE_OPEN}) ORDER BY at, id`),
+    notCosts: await rows(`SELECT ${SHOWN} FROM toll WHERE kind = 'ignored' ORDER BY at DESC, id DESC`),
+    topUps: (await rows('SELECT count(*)::int AS count, coalesce(sum(amount), 0) AS total FROM top_up'))[0],
+    totals: await rows(`SELECT truck_id, trip_id, count(*)::int AS count, sum(${COST}) AS total FROM toll WHERE ${COUNTS} AND truck_id IS NOT NULL GROUP BY truck_id, trip_id`),
+    tags: await rows(`SELECT f.*, count(x.id)::int AS count, coalesce(sum(x.cost), 0) AS total FROM fastag f
+      LEFT JOIN (SELECT id, fastag_id, ${COST} AS cost FROM toll WHERE ${COUNTS}) x ON x.fastag_id = f.id GROUP BY f.id ORDER BY f.vehicle, f.id`),
+    trips: await loadTripList(db), trucks: await rows('SELECT id, name FROM truck ORDER BY id')
+  };
+};
