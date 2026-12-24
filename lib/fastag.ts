@@ -4,11 +4,11 @@ import type { Db, Queryable } from './db.ts';
 import { loadTripList, type Trip } from './expenses.ts';
 import { COST_SIGN, readStatement, settle, updatePlace, type Check, type Place, type TollKind } from './fastag-rules.ts';
 import type { Person } from './people.ts';
-import { readId, readReason, type Input } from './read.ts';
+import { readId, readReason, text, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact, type Save, type Values } from './records.ts';
 
 const NO_TRUCK = 'That truck was not found.', NO_TOLL = 'That toll was not found.', NO_TAG = 'That tag was not found.';
-type Tag = { id: number; tag: string; vehicle: string; truck_id: number | null; outside: boolean };
+type Tag = { id: number; tag: string; vehicle: string; truck_id: number | null; outside: boolean; removed: boolean };
 type Toll = {
   id: number; fastag_id: number | null; kind: TollKind; unfamiliar: boolean; wording: string; at: string; plaza: string | null; amount: number;
   truck_id: number | null; trip_id: number | null; auto_trip_id: number | null; to_check: Check | null; settled: string | null;
@@ -62,15 +62,16 @@ export const uploadStatement = (db: Db, person: Person, input: Input) => transac
   const known = new Set((await tx.query<{ bank_id: string }>('SELECT bank_id FROM toll UNION ALL SELECT bank_id FROM top_up')).rows.map(r => r.bank_id));
   const trucks = new Map((await tx.query<{ id: number; registration: string }>('SELECT id, registration FROM truck')).rows.map(t => [t.registration, t.id]));
   const trips = Map.groupBy(await loadTripList(tx), t => t.truck_id);
-  const keyOf = (t: { tag: string; vehicle: string }) => `${t.tag} ${t.vehicle}`;
+  const keyOf = (t: { tag: string; vehicle: string }) => `${t.tag.toUpperCase()} ${t.vehicle}`;
   const tags = new Map((await tx.query<Tag>('SELECT * FROM fastag')).rows.map(t => [keyOf(t), t]));
-  /** The tag's record. A tag seen for the first time belongs to the truck with the same number, if there is one. */
+  /** The tag's record, which may have been typed in without a vehicle. A tag nobody has placed belongs to the truck with the same number, if there is one. A deleted tag that is charged again comes back. */
   async function tagOf(tag: string, vehicle: string) {
-    const key = keyOf({ tag, vehicle }), found = tags.get(key);
-    if (found) return found;
-    const values = { tag, vehicle, truck_id: trucks.get(vehicle) ?? null, outside: false }, made = { ...values, ...await save({ record: 'fastag', values }) };
-    tags.set(key, made);
-    return made;
+    const key = keyOf({ tag, vehicle }), typed = keyOf({ tag, vehicle: '' }), found = tags.get(key) ?? tags.get(typed), outside = found?.outside ?? false;
+    const values = { tag, vehicle, truck_id: found?.truck_id ?? (outside ? null : trucks.get(vehicle) ?? null), outside, removed: false };
+    const saved = { ...values, ...await save({ record: 'fastag', id: found?.id, values, reason: found && 'A FASTag statement has tolls on this tag' }) };
+    if (found) tags.delete(typed);
+    tags.set(key, saved);
+    return saved;
   }
 
   const added = { tolls: 0, topUps: 0, unclear: 0 }, changed = new Set<number>();
@@ -99,14 +100,39 @@ async function giveTag(tx: Queryable, save: Save, tag: Tag, values: { truck_id: 
   for (const truckId of [tag.truck_id, values.truck_id]) if (truckId) await updateTotals(tx, save, truckId, cause);
 }
 
-/** `belongs` is a truck, 'outside' for a vehicle that is not part of the business, or blank for not known. */
-export const saveTag = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
-  const tag = (await tx.query<Tag>('SELECT * FROM fastag WHERE id = $1 FOR UPDATE', [id])).rows[0], outside = input.belongs === 'outside';
+const hasTolls = async (tx: Queryable, id: number) => (await tx.query('SELECT 1 FROM toll WHERE fastag_id = $1 LIMIT 1', [id])).rows.length > 0;
+/** `belongs` is a truck, 'outside' for a vehicle that is not part of the business, or 'none' for a tag that is free to use. */
+function readOwner(input: Input) {
+  const outside = input.belongs === 'outside', truck_id = outside || input.belongs === 'none' ? null : readId(input.belongs, NO_TRUCK);
+  if (!outside && !truck_id && input.belongs !== 'none') throw new Bad('Choose the truck, or outside the business.');
+  return { truck_id, outside };
+}
+
+/** A tag typed in before any statement names it. Its vehicle stays blank until then. */
+export const addTag = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+  const tag = text(input.tag).toUpperCase().replace(/[ -]/g, '');
+  if (!/^(?=.*\d)[A-Z0-9]{8,40}$/.test(tag)) throw new Bad('Enter the whole Tag ID, letters and numbers, as in the bank\'s statement.');
+  const same = (await tx.query<Tag>('SELECT * FROM fastag WHERE upper(tag) = $1 ORDER BY removed LIMIT 1', [tag])).rows[0];
+  if (same) throw new Bad(same.removed ? 'This tag is under Deleted tags. Restore it there.' : 'This tag is already saved.');
+  return save({ record: 'fastag', values: { tag, vehicle: '', ...readOwner(input), removed: false } });
+});
+
+/** Deletes a tag from the list, or restores it. Its tolls stay where they are, so no cost disappears. */
+export const removeTag = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+  const tag = (await tx.query<Tag>('SELECT * FROM fastag WHERE id = $1 FOR UPDATE', [id])).rows[0], removed = input.removed === true;
   if (!tag) throw new Bad(NO_TAG);
   await refuseOld(tx, 'fastag', [id], input.version);
-  const truck_id = outside ? null : readId(input.belongs, NO_TRUCK);
-  if (!outside && !truck_id) throw new Bad('Choose the truck, or outside the business.');
-  await giveTag(tx, save, tag, { truck_id, outside }, readReason(input));
+  if (removed && !tag.truck_id && !tag.outside && await hasTolls(tx, id)) throw new Bad('This tag has tolls. First choose its truck, or outside the business.');
+  return save({ record: 'fastag', id, values: { removed }, reason: readReason(input) });
+});
+
+export const saveTag = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+  const tag = (await tx.query<Tag>('SELECT * FROM fastag WHERE id = $1 FOR UPDATE', [id])).rows[0];
+  if (!tag) throw new Bad(NO_TAG);
+  await refuseOld(tx, 'fastag', [id], input.version);
+  const owner = readOwner(input);
+  if (!owner.truck_id && !owner.outside && await hasTolls(tx, id)) throw new Bad('This tag has tolls, so choose whose they are. If it is no longer used, delete it.');
+  await giveTag(tx, save, tag, owner, readReason(input));
   return { id };
 });
 
@@ -150,9 +176,9 @@ export const saveTollKind = (db: Db, person: Person, id: number, input: Input) =
   return { id };
 });
 
-/** The tolls of a trip, of a truck outside any trip, or of a tag. */
+/** The tolls of a trip, a truck or a tag. */
 export const listTolls = async (db: Db, owner: 'trip' | 'truck' | 'tag', id: number) => (await db.query(`SELECT ${SHOWN} FROM toll WHERE ${COUNTS} AND ${
-  { trip: 'trip_id = $1', truck: 'truck_id = $1 AND trip_id IS NULL', tag: 'fastag_id = $1' }[owner]} ORDER BY at DESC, id DESC`, [id])).rows;
+  { trip: 'trip_id = $1', truck: 'truck_id = $1', tag: 'fastag_id = $1' }[owner]} ORDER BY at DESC, id DESC`, [id])).rows;
 
 export const fastagPage = async (db: Db) => {
   const rows = async (sql: string) => (await db.query(sql)).rows;

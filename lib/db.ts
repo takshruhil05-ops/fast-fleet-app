@@ -292,7 +292,9 @@ const STEPS = [
    CREATE INDEX toll_truck ON toll (truck_id);
    CREATE INDEX toll_trip ON toll (trip_id);
    -- Worked out from the tolls, and saved so that the history keeps every earlier figure.
-   ALTER TABLE trip ADD COLUMN tolls integer NOT NULL DEFAULT 0;`
+   ALTER TABLE trip ADD COLUMN tolls integer NOT NULL DEFAULT 0;`,
+  `-- A tag typed in by a person has a blank vehicle until a statement names one. A removed tag keeps its tolls.
+   ALTER TABLE fastag ADD COLUMN removed boolean NOT NULL DEFAULT false;`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

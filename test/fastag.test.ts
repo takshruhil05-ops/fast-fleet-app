@@ -144,3 +144,38 @@ test('an unfamiliar row costs nothing until a person says what it is', async t =
   const [plain] = (await owner.get('/api/trips/1/tolls')).json.filter((x: any) => x.kind === 'toll');
   await refused(owner.put(`/api/tolls/${plain.id}/kind`, { kind: 'ignored' }), /already says/);
 });
+
+test('a tag is added by hand, assigned, and taken over by the statement that names it', async t => {
+  const owner = await fleet(t), tags = async () => (await page(owner)).tags;
+  await refused(owner.post('/api/tags', { tag: 'short', belongs: 'none' }), /whole Tag ID/);
+  await refused(owner.post('/api/tags', { tag: 'TAG00000001', belongs: '' }), /Choose the truck/);
+  await ok(owner.post('/api/tags', { tag: 'tag 0000 0001', belongs: 'none' }));
+  await refused(owner.post('/api/tags', { tag: 'TAG00000001', belongs: '1' }), /already saved/);
+  const [free] = await tags();
+  assert.deepEqual([free.tag, free.truck_id, free.outside], ['TAG00000001', null, false]);
+  await ok(owner.put(`/api/tags/${free.id}`, { belongs: '1', version: free.version }));
+  await ok(owner.put(`/api/tags/${free.id}`, { belongs: 'none' }));
+  await ok(owner.put(`/api/tags/${free.id}`, { belongs: '1' }));
+  // The person's choice counts, even though the statement names another vehicle.
+  await upload(owner, statement(toll({ tag: 'TAG00000001', vehicle: OUTSIDE, at: '06-01-2026 10:00:00', id: '1', amount: 80 })));
+  assert.deepEqual((await tags()).map((x: any) => [x.vehicle, x.truck_id, x.count]), [[OUTSIDE, 1, 1]]);
+  assert.equal((await trip(owner, 1)).tolls, 80_00);
+  await refused(owner.put(`/api/tags/${free.id}`, { belongs: 'none' }), /has tolls/);
+});
+
+test('a deleted tag keeps its tolls, and comes back when restored or charged again', async t => {
+  const owner = await fleet(t), other = toll({ vehicle: OUTSIDE, at: '06-01-2026 10:00:00', id: '8', amount: 300 });
+  await upload(owner, statement(ON_TRIP, other));
+  const tag = async (vehicle: string) => (await page(owner)).tags.find((x: any) => x.vehicle === vehicle), mine = await tag('HR00T0001');
+  await refused(owner.put(`/api/tags/${(await tag(OUTSIDE)).id}/removed`, { removed: true }), /First choose its truck/);
+  await ok(owner.put(`/api/tags/${mine.id}/removed`, { removed: true, version: mine.version }));
+  assert.deepEqual([(await tag('HR00T0001')).removed, (await trip(owner, 1)).tolls], [true, 80_00]);
+  await refused(owner.post('/api/tags', { tag: mine.tag, belongs: '1' }), /Restore it there/);
+  await refused(owner.put(`/api/tags/${mine.id}/removed`, { removed: false, version: mine.version }), /has changed since/);
+  await ok(owner.put(`/api/tags/${mine.id}/removed`, { removed: false }));
+  await ok(owner.put(`/api/tags/${mine.id}/removed`, { removed: true }));
+  await upload(owner, statement(ON_TRIP));
+  assert.equal((await tag('HR00T0001')).removed, true); // nothing new was charged
+  await upload(owner, statement(NEAR));
+  assert.deepEqual([(await tag('HR00T0001')).removed, (await trip(owner, 1)).tolls], [false, 180_00]);
+});

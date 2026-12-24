@@ -21,6 +21,7 @@ const CLASHES: Record<string, string> = {
   refill_driver_exists: 'That driver was not found.',
   fuel_start_truck_exists: 'That truck was not found.',
   fastag_truck_exists: 'That truck was not found.',
+  fastag_tag_vehicle_key: 'This tag is already saved.',
   toll_truck_exists: 'That truck was not found.'
 };
 

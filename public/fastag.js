@@ -12,46 +12,53 @@ export function fastagCard(store) {
   const total = rows => rupees(rows.reduce((sum, r) => sum + (r.total ?? r.cost), 0));
   const days = tolls => [...new Set([tolls[0], tolls.at(-1)].map(t => shortDay(t.at)))].join(' to ');
   const lineTo = (name, small, figure, onclick, warning) => el('button', { className: 'line', onclick }, el('span', {}, name, el('small', {}, small), warning && warn(warning)), el('span', {}, figure));
-  const heldBy = tag => tag.outside ? 'Outside the business' : tag.truck_id ? truckName(tag.truck_id) : 'Not known';
+  const heldBy = tag => tag.outside ? 'Outside the business' : tag.truck_id ? truckName(tag.truck_id) : 'Available';
+
+  const tagName = tag => tag.vehicle || `Tag ending ${tag.tag.slice(-6)}`;
+  const unplaced = tag => !tag.truck_id && !tag.outside;
 
   async function refresh() {
     data = await api('GET', '/api/fastag');
-    upTo.textContent = data.statement ? `Uploaded up to ${dateTime(data.statement.covers_to)}.` : 'No statement uploaded yet.';
-    const fold = folder(list), trucks = data.trucks.map(t => ({ ...t, places: data.totals.filter(p => p.truck_id === t.id) })).filter(t => t.places.length);
-    const outside = data.tags.filter(t => t.outside), unknown = data.tags.filter(t => !t.outside && !t.truck_id), checks = checkRows(unknown);
-    list.replaceChildren(...(data.statement ? [
-      fold('check', 'To check', checks.length ? 'Tap one to settle it' : null, String(checks.length), checks.length ? checks : [el('p', { className: 'pad mute' }, 'Nothing to check.')]),
-      fold('trucks', 'Tolls by truck', null, total(data.totals), trucks.map(t => fold(`truck ${t.id}`, t.name, null, total(t.places), placeRows(t)))),
-      fold('outside', 'Outside the business', 'Not in any truck\'s profit', total(outside), outside.map(tag => lineTo(tag.vehicle, count(tag.count, 'toll'), rupees(tag.total), () => showTolls(tag.vehicle, `/api/tags/${tag.id}/tolls`)))),
-      fold('other', 'Top-ups', 'Money moved into FASTag, not a cost', rupees(data.topUps.total), [
-        el('p', { className: 'pad mute' }, `${count(data.topUps.count, 'top-up')}.`),
+    upTo.textContent = data.statement ? `Uploaded up to ${dateTime(data.statement.covers_to)}. Top-ups of ${rupees(data.topUps.total)} are not counted as a cost.` : 'No statement uploaded yet.';
+    const fold = folder(list), checks = checkRows(), tags = data.tags.filter(t => !t.removed), deleted = data.tags.filter(t => t.removed);
+    const asked = tags.filter(t => unplaced(t) && t.count), order = t => asked.includes(t) ? 0 : unplaced(t) ? 1 : t.outside ? 3 : 2;
+    const onTrips = data.trips.map(trip => ({ trip, tolls: data.totals.find(p => p.trip_id === trip.id) })).filter(x => x.tolls);
+    list.replaceChildren(
+      fold('trucks', 'FASTag for trucks', 'All tolls of each truck', total(data.totals), data.trucks.map(truckRow)),
+      fold('trips', 'FASTag for trips', checks.length ? warn(`${checks.length} to check`) : 'Tolls on each trip', total(onTrips.map(x => x.tolls)), [
+        ...checks,
+        ...onTrips.map(({ trip, tolls }) => lineTo(route(trip), `${truckName(trip.truck_id)}, ${shortDay(trip.started_at)}, ${count(tolls.count, 'toll')}`, rupees(tolls.total), () => showTolls(route(trip), `/api/trips/${trip.id}/tolls`))),
         ...data.notCosts.map(t => lineTo(t.wording, `${shortDay(t.at)}, not a cost`, rupees(t.amount), () => decide(t)))]),
-      fold('tags', 'Tags and trucks', null, String(data.tags.length), data.tags.map(tag => lineTo(tag.vehicle, `Tag ending ${tag.tag.slice(-6)}`, heldBy(tag), () => editTag(tag))))
-    ] : []));
+      fold('tags', 'Tags', asked.length ? warn(`${count(asked.length, 'tag')} to assign`) : 'Add, assign or delete tags', String(tags.length), [
+        el('div', { className: 'pad acts' }, el('button', { onclick: addTag }, 'Add tag')),
+        ...tags.sort((a, b) => order(a) - order(b) || (a.truck_id ?? 0) - (b.truck_id ?? 0)).map(tagRow),
+        ...(deleted.length ? [fold('deleted', 'Deleted tags', null, String(deleted.length), deleted.map(tag => lineTo(tagName(tag), heldBy(tag), 'Restore', () => restoreTag(tag))))] : [])])
+    );
   }
-  /** Everything a person has to settle. Tolls between the same two trips are one question. */
-  function checkRows(unknown) {
+  function truckRow(truck) {
+    const places = data.totals.filter(p => p.truck_id === truck.id), own = places.filter(p => p.trip_id === null), tagged = data.tags.some(t => t.truck_id === truck.id && !t.removed);
+    const small = [count(places.reduce((sum, p) => sum + p.count, 0), 'toll'), own.length && `${total(own)} not on a trip`, !tagged && 'no tag yet'].filter(Boolean).join(', ');
+    return lineTo(truck.name, small, total(places), () => showTolls(truck.name, `/api/trucks/${truck.id}/tolls`, true));
+  }
+  const tagRow = tag => lineTo(tagName(tag), [tag.vehicle && `Tag ending ${tag.tag.slice(-6)}`, tag.count ? `${count(tag.count, 'toll')}, ${rupees(tag.total)}` : 'no tolls yet'].filter(Boolean).join(', '),
+    heldBy(tag), () => editTag(tag), unplaced(tag) && tag.count && 'Whose tag is this?');
+  /** The tolls a person has to settle. Those between the same two trips are one question. */
+  function checkRows() {
     const open = data.toCheck.filter(t => t.kind !== 'unclear'), near = open.filter(t => t.to_check === 'change');
     const tripBefore = toll => data.trips.find(t => t.truck_id === toll.truck_id && t.started_at <= toll.at); // trips come newest first
     const together = Map.groupBy(open.filter(t => t.to_check !== 'change'), t => [t.to_check, t.truck_id, ...(t.to_check === 'none' ? [tripBefore(t)?.id] : [t.trip_id, t.auto_trip_id])].join(' '));
     return [
-      ...unknown.map(tag => row(tag.vehicle, [warn('Is this one of your trucks?'), count(tag.count, 'toll')], rupees(tag.total), () => editTag(tag))),
       ...data.toCheck.filter(t => t.kind === 'unclear').map(t => row(t.wording, [warn('What is this?'), `${tagOf(t.fastag_id)?.vehicle ?? 'No vehicle'}, ${dateTime(t.at)}`], rupees(t.amount), () => decide(t))),
       ...near.map(t => row(t.plaza ?? KIND[t.kind], [warn(CHECK.change), `${truckName(t.truck_id)}, ${dateTime(t.at)}`], rupees(t.cost), () => place([t]))),
       ...[...together.values()].map(tolls => row(`${truckName(tolls[0].truck_id)}, ${days(tolls)}`, [warn(CHECK[tolls[0].to_check]), count(tolls.length, 'toll')], total(tolls), () => place(tolls)))
     ];
   }
-  const placeRows = truck => truck.places
-    .map(p => ({ ...p, trip: tripOf(p.trip_id) })).sort((a, b) => (b.trip?.started_at ?? '').localeCompare(a.trip?.started_at ?? '')) // tolls without a trip come last
-    .map(p => lineTo(p.trip ? route(p.trip) : 'Not on a trip', `${p.trip ? `${shortDay(p.trip.started_at)}, ` : ''}${count(p.count, 'toll')}`, rupees(p.total),
-      () => showTolls(`${truck.name}: ${p.trip ? route(p.trip) : 'not on a trip'}`, p.trip ? `/api/trips/${p.trip_id}/tolls` : `/api/trucks/${truck.id}/tolls`)));
-
-  const tollLine = (t, onclick) => el(onclick ? 'button' : 'div', { className: 'line', ...(onclick && { type: 'button', onclick }) }, el('span', {}, t.plaza ?? t.wording,
-    el('small', {}, `${dateTime(t.at)}${t.kind === 'toll' ? '' : `, ${KIND[t.kind].toLowerCase()}`}`), t.to_check ? warn(CHECK[t.to_check]) : null), el('span', {}, rupees(t.cost)));
-  async function showTolls(title, path) {
+  const tollLine = (t, onclick, withTrip) => el(onclick ? 'button' : 'div', { className: 'line', ...(onclick && { type: 'button', onclick }) }, el('span', {}, t.plaza ?? t.wording,
+    el('small', {}, `${dateTime(t.at)}${t.kind === 'toll' ? '' : `, ${KIND[t.kind].toLowerCase()}`}${withTrip ? `, ${t.trip_id === null ? 'not on a trip' : route(tripOf(t.trip_id))}` : ''}`), t.to_check ? warn(CHECK[t.to_check]) : null), el('span', {}, rupees(t.cost)));
+  async function showTolls(title, path, withTrip) {
     const lines = el('div', {}, el('p', { className: 'pad mute' }, 'Loading.'));
     openDetails(title, lines);
-    try { lines.replaceChildren(...firstFew((await api('GET', path)).map(t => tollLine(t, t.truck_id ? () => place([t]) : t.unfamiliar ? () => decide(t) : null)))); }
+    try { const tolls = await api('GET', path); lines.replaceChildren(...(tolls.length ? firstFew(tolls.map(t => tollLine(t, t.truck_id ? () => place([t]) : t.unfamiliar ? () => decide(t) : null, withTrip))) : [el('p', { className: 'pad mute' }, 'No tolls yet.')])); }
     catch (e) { lines.replaceChildren(el('p', { className: 'pad error' }, e.message)); }
   }
 
@@ -93,16 +100,46 @@ export function fastagCard(store) {
     });
   }
 
+  const ownerField = (first, value) => selectField('Who does it belong to?', 'belongs', [first, ...data.trucks.map(t => [t.id, t.name]), ['outside', 'Outside the business']], value);
+  const FREE = ['none', 'Available: not on a truck'];
+
+  function addTag() {
+    openForm({
+      title: 'Add tag',
+      fields: [textField('Tag ID', 'tag'), el('p', { className: 'mute' }, 'Tags in a statement are added by themselves. Add one here only if it has no tolls yet. Copy its Tag ID from the bank\'s website.'), ownerField(FREE, 'none')],
+      save: values => store('POST', '/api/tags', values, 'Tag added.')
+    });
+  }
+
   function editTag(tag) {
     openForm({
-      title: tag.vehicle,
+      title: tagName(tag),
       fields: [
         el('p', { className: 'mute' }, `Tag ending ${tag.tag.slice(-6)}, ${count(tag.count, 'toll')}, ${rupees(tag.total)}.`),
-        selectField('Who does it belong to?', 'belongs', [['', 'Choose'], ...data.trucks.map(t => [t.id, t.name]), ['outside', 'Outside the business']], tag.outside ? 'outside' : tag.truck_id),
-        el('p', { className: 'mute' }, 'All its tolls move with it.'), reasonField()
+        ownerField(tag.count ? ['', 'Choose'] : FREE, tag.outside ? 'outside' : tag.truck_id ?? (tag.count ? '' : 'none')),
+        tag.count > 0 && el('p', { className: 'mute' }, 'All its tolls, old ones too, move with it.'), reasonField()
       ],
-      extra: historyOf(`/api/tags/${tag.id}`, tag, (key, value) => ({ truck_id: ['Truck', truckName(value)], outside: ['Outside the business', value ? 'yes' : 'no'] })[key]),
-      save: values => store('PUT', `/api/tags/${tag.id}`, { ...values, version: tag.version }, `Saved: ${tag.vehicle}.`)
+      extra: el('div', { className: 'fields' },
+        el('div', { className: 'acts' }, tag.count > 0 && el('button', { type: 'button', onclick: () => showTolls(tagName(tag), `/api/tags/${tag.id}/tolls`) }, 'See its tolls'), el('button', { type: 'button', onclick: () => deleteTag(tag) }, 'Delete tag')),
+        tagHistory(tag)),
+      save: values => store('PUT', `/api/tags/${tag.id}`, { ...values, version: tag.version }, `Saved: ${tagName(tag)}.`)
+    });
+  }
+  const tagHistory = tag => historyOf(`/api/tags/${tag.id}`, tag, (key, value) => (
+    { truck_id: ['Truck', truckName(value)], outside: ['Outside the business', value ? 'yes' : 'no'], removed: ['Deleted', value ? 'yes' : 'no'], vehicle: ['Vehicle', value || 'not known'], tag: ['Tag ID', value] })[key]);
+  const setRemoved = (tag, removed, message) => () => store('PUT', `/api/tags/${tag.id}/removed`, { removed, version: tag.version }, message);
+  function deleteTag(tag) {
+    openForm({
+      title: 'Delete this tag?', action: 'Delete tag',
+      fields: [el('p', {}, `${tagName(tag)}. ${tag.count ? 'Its tolls stay counted where they are now. ' : ''}You can restore it from Deleted tags. If a statement has new tolls on it, it comes back by itself.`)],
+      save: setRemoved(tag, true, `Deleted: ${tagName(tag)}.`)
+    });
+  }
+  function restoreTag(tag) {
+    openForm({
+      title: tagName(tag), action: 'Restore tag',
+      fields: [el('p', { className: 'mute' }, `Tag ending ${tag.tag.slice(-6)}, ${count(tag.count, 'toll')}, ${rupees(tag.total)}. ${heldBy(tag)}.`)],
+      extra: tagHistory(tag), save: setRemoved(tag, false, `Restored: ${tagName(tag)}.`)
     });
   }
 
@@ -121,5 +158,5 @@ export function fastagCard(store) {
     });
   }
 
-  return { refresh, upload, card: el('section', { className: 'card' }, el('h2', {}, 'FASTag tolls'), upTo, list) };
+  return { refresh, upload, card: el('section', { className: 'card' }, el('h2', {}, 'FASTag'), upTo, list) };
 }

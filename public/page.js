@@ -46,8 +46,8 @@ export const openDetails = (title, ...content) => show(el('div', {}, formTop(tit
 
 /** Opens a form in a window over the page. `save` gets the typed values; its error, if any, is shown in the form.
  * If something looks wrong but may be right, the form asks, and the second answer saves again with that question's key. */
-export function openForm({ title, fields, extra, save }) {
-  const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: 'go' }, 'Save'), ask = el('div', { className: 'ask' });
+export function openForm({ title, fields, extra, save, action = 'Save' }) {
+  const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: 'go' }, action), ask = el('div', { className: 'ask' });
   let agreed = {}; // the questions already answered for this entry
   const form = el('form', { noValidate: true },
     formTop(title),
@@ -158,7 +158,7 @@ export function paidByFields(drivers, value, driverId, usual) {
 export function folder(parent) {
   const open = new Set([...parent.querySelectorAll('details[open]')].map(d => d.dataset.key));
   return (key, name, small, figure, rows) => {
-    const node = el('details', { className: 'group', open: open.has(key) }, el('summary', {}, el('span', {}, name, small && el('small', {}, small)), el('span', { className: 'figure' }, figure)),
+    const node = el('details', { className: 'group', open: open.has(key) }, el('summary', {}, el('span', {}, name, small instanceof Node ? small : small && el('small', {}, small)), el('span', { className: 'figure' }, figure)),
       ...(rows.length ? firstFew(rows) : [el('p', { className: 'pad mute' }, 'Nothing here yet.')]));
     node.dataset.key = key;
     return node;

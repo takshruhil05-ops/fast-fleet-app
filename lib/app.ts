@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
 import { expensesPage, saveExpense, savePayment } from './expenses.ts';
-import { fastagPage, listTolls, placeTolls, saveTag, saveTollKind, uploadStatement } from './fastag.ts';
+import { addTag, fastagPage, listTolls, placeTolls, removeTag, saveTag, saveTollKind, uploadStatement } from './fastag.ts';
 import { fuelPage, saveRefill, saveStart, startHistory } from './fuel.ts';
 import { history } from './records.ts';
 import type { Input } from './read.ts';
@@ -75,7 +75,9 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
     { method: 'POST', path: /^\/api\/statements$/, needs: 'expenses', maxBytes: 10_000_000, run: ({ person, input }) => uploadStatement(db, person, input) },
     { method: 'POST', path: /^\/api\/tolls\/place$/, needs: 'expenses', run: ({ person, input }) => placeTolls(db, person, input) },
     { method: 'PUT', path: /^\/api\/tolls\/(\d{1,9})\/kind$/, needs: 'expenses', run: ({ person, id, input }) => saveTollKind(db, person, id, input) },
+    { method: 'POST', path: /^\/api\/tags$/, needs: 'expenses', run: ({ person, input }) => addTag(db, person, input) },
     { method: 'PUT', path: /^\/api\/tags\/(\d{1,9})$/, needs: 'expenses', run: ({ person, id, input }) => saveTag(db, person, id, input) },
+    { method: 'PUT', path: /^\/api\/tags\/(\d{1,9})\/removed$/, needs: 'expenses', run: ({ person, id, input }) => removeTag(db, person, id, input) },
     ...([['tolls', 'toll'], ['tags', 'fastag']] as const).map(([name, record]): Route => (
       { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'expenses', run: ({ id }) => history(db, record, id) })),
     ...(['trip', 'truck', 'tag'] as const).map((owner): Route => (
