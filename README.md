@@ -1,0 +1,21 @@
+# Fast Fleet
+
+Trip and truck profit for one trucking business. What it does is decided in `../02-Build Spec.md`; how it is built in `../docs/how-to-build.md`.
+
+## Start
+Double-click `start.command` and keep its window open. The page opens at http://localhost:4320. The first time, it asks you to create the owner login.
+
+The older fuel app in `../fuel-app` keeps running on port 4310. The two share nothing.
+
+## Data
+Everything is in `data/`, which never goes into git. Nothing is backed up yet, so do not rely on it for real records until hosting and backups are built. There is no "forgot password" screen yet.
+
+## For builders
+- `npm test` checks types and runs every test. A new machine first needs `npm ci` and `npx playwright install chromium --only-shell`.
+- Turn on the commit check in a new copy: `git config core.hooksPath .githooks`. It blocks private data, then runs `npm test`. Made-up truck numbers use district 00, such as `HR00T0001`.
+- `test/screens.ts` is the shared script for screens: `screenTest(name, ...)` runs once at phone and once at computer size, and `look('name')` saves a picture in `screenshots/`.
+- `lib/records.ts` is the only place that changes a saved record, because it also writes the change history.
+- `lib/db.ts` holds the tables. Add a new step at the end; never edit one that has been used.
+- `lib/people.ts` says what each kind of login may do. Every web request names the permission it needs.
+
+Settings: `PORT`, `FAST_FLEET_DATA` (database folder), `FAST_FLEET_SETUP=1` (lets the first visitor create the owner login; only for this Mac).

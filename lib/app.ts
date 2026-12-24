@@ -1,0 +1,101 @@
+import http, { type IncomingMessage } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { Bad } from './bad.ts';
+import type { Db } from './db.ts';
+import { history, save } from './records.ts';
+import { readDriver, readReason, readTruck, settings } from './settings.ts';
+import { can, People, SESSION_DAYS, type Permission, type Person } from './people.ts';
+
+const PUBLIC = new URL('../public/', import.meta.url);
+const COOKIE = 'fast_fleet';
+type File = [name: string, type: string];
+const LOGIN_FILES: Record<string, File> = {
+  '/login': ['login.html', 'text/html'], '/login.js': ['login.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
+  '/icon.svg': ['icon.svg', 'image/svg+xml']
+};
+const PAGE: File = ['index.html', 'text/html'];
+const PAGES: Record<string, File> = { '/': PAGE, '/trips': PAGE, '/fuel': PAGE, '/expenses': PAGE, '/settings': PAGE };
+const FILES: Record<string, File> = {
+  ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript']
+};
+
+type Input = Record<string, unknown>;
+type Request = { person: Person; id: number; input: Input };
+type Route = { method: string; path: RegExp; needs: Permission; run: (r: Request) => Promise<unknown> };
+
+async function readInput(req: IncomingMessage): Promise<Input> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of req) { if ((size += part.length) > 100_000) throw new Bad('That entry is too large.'); parts.push(part); }
+  let input: unknown;
+  try { input = JSON.parse(Buffer.concat(parts).toString() || '{}'); } catch { /* answered below */ }
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Bad('The entry could not be read.');
+  return input as Input;
+}
+const readToken = (req: IncomingMessage) =>
+  req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1) ?? '';
+const onThisComputer = (req: IncomingMessage) => /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '');
+
+/** `allowSetup` lets the first visitor create the owner login. Leave it off anywhere others can reach. */
+export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boolean }) {
+  const people = new People(db);
+  const routes: Route[] = [
+    { method: 'GET', path: /^\/api\/settings$/, needs: 'settings', run: () => settings(db) },
+    ...([['truck', readTruck], ['driver', readDriver]] as const).flatMap(([record, read]): Route[] => [
+      { method: 'POST', path: new RegExp(`^/api/${record}s$`), needs: 'settings', run: ({ person, input }) => save(db, { record, values: read(input), person }) },
+      { method: 'PUT', path: new RegExp(`^/api/${record}s/(\\d{1,9})$`), needs: 'settings', run: ({ person, id, input }) => save(db, { record, id, values: read(input), reason: readReason(input), person }) },
+      { method: 'GET', path: new RegExp(`^/api/${record}s/(\\d{1,9})/history$`), needs: 'settings', run: ({ id }) => history(db, record, id) }
+    ])
+  ];
+
+  return http.createServer(async (req, res) => {
+    const send = (status: number, body: string | Buffer, type: string, headers: Record<string, string> = {}) => {
+      res.writeHead(status, {
+        'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'", ...headers
+      });
+      res.end(body);
+    };
+    const json = (status: number, data: unknown, headers?: Record<string, string>) => send(status, JSON.stringify(data), 'application/json', headers);
+    const file = async ([name, type]: File) => send(200, await readFile(new URL(name, PUBLIC)), type);
+    const cookie = (token: string, seconds: number) => ({ 'Set-Cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}` });
+    const loggedIn = (token: string) => json(200, { ok: true }, cookie(token, SESSION_DAYS * 86400));
+
+    try {
+      const path = new URL(req.url ?? '/', 'http://x').pathname, method = req.method ?? 'GET';
+      // Other websites cannot send this header, so they cannot change records here.
+      if (method !== 'GET' && req.headers['x-fast-fleet'] !== '1') return json(403, { error: 'Blocked.' });
+
+      // Open to anyone: only what is needed to log in.
+      if (method === 'GET' && Object.hasOwn(LOGIN_FILES, path)) return await file(LOGIN_FILES[path]!);
+      const setup = async () => allowSetup && onThisComputer(req) && !await people.anyone();
+      if (method === 'GET' && path === '/api/login') return json(200, { setup: await setup() });
+      if (method === 'POST' && path === '/api/login') return loggedIn(await people.login(await readInput(req), req.socket.remoteAddress ?? ''));
+      if (method === 'POST' && path === '/api/setup') {
+        if (!await setup()) throw new Bad('A login cannot be created here.');
+        return loggedIn(await people.createOwner(await readInput(req)));
+      }
+
+      // Everything below needs a login.
+      const token = readToken(req), person = await people.fromToken(token);
+      if (!person) {
+        if (method === 'GET' && Object.hasOwn(PAGES, path)) return send(302, '', 'text/plain', { Location: '/login' });
+        return json(401, { error: 'Log in first.' });
+      }
+      if (method === 'GET' && Object.hasOwn(FILES, path)) return await file(FILES[path]!);
+      if (method === 'POST' && path === '/api/logout') { await people.signOut(token); return json(200, { ok: true }, cookie('', 0)); }
+      for (const route of routes) {
+        const hit = route.method === method && path.match(route.path);
+        if (!hit) continue;
+        if (!can(person, route.needs)) return json(403, { error: 'Your login does not allow this.' });
+        return json(200, await route.run({ person, id: Number(hit[1]), input: method === 'GET' ? {} : await readInput(req) }));
+      }
+      json(404, { error: 'Not found.' });
+    } catch (e) {
+      if (res.headersSent) return void res.destroy();
+      if (e instanceof Bad) return json(400, { error: e.message });
+      console.error(e);
+      json(500, { error: 'Something went wrong. Nothing was saved.' });
+    }
+  });
+}

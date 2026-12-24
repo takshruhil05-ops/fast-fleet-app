@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fast Fleet</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/icon.svg">
+<script type="module" src="/login.js"></script>
+</head>
+<body class="login">
+<main>
+  <p class="brand">Fast Fleet</p>
+  <form class="card pad" hidden>
+    <h1></h1>
+    <p id="intro" class="mute" hidden>You will use this name and password each time. Keep them private.</p>
+    <label>Name<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="60" required></label>
+    <label>Password<input name="password" type="password" maxlength="200" required></label>
+    <label id="again" hidden>Password again<input name="again" type="password" maxlength="200" autocomplete="new-password"></label>
+    <p class="error" role="alert"></p>
+    <button class="go"></button>
+  </form>
+</main>
+</body>
+</html>

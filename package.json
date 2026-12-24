@@ -1,0 +1,21 @@
+{
+  "name": "fast-fleet",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.ts",
+    "typecheck": "tsc",
+    "test": "tsc && node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "playwright": "^1.66.1",
+    "typescript": "^7.1.2"
+  }
+}
