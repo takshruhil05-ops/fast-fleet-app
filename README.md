@@ -18,7 +18,7 @@ Everything is in `data/`, which never goes into git (`data/db-photos`, if it is 
 - `lib/db.ts` holds the tables. Add a new step at the end; never edit one that has been used.
 - `lib/trip-money.js` works out the platform fee, still due and due date, with no database or page code. The pages use the same file. `lib/trips.ts` checks and saves trips, receipts, extras and deductions.
 - `lib/expense-rules.js` works out what is left on a bill, the three expense groups and which trip a date belongs to. The pages use the same file.
-- `lib/expenses.ts` saves expenses and the payments made for them. The full bill is the cost; a payment never is. `counts_in` is the group: `trip`, `truck` or `other`. An expense with a trip takes its truck from the trip. A diary total is a trip expense with `diary` set.
+- `lib/expenses.ts` saves expenses and the payments made for them. The full bill is the cost; a payment never is. `counts_in` is the group: `trip`, `truck` or `other`. A trip expense takes its truck from the trip; a truck expense has its own, and its trip only notes where the truck was. A diary total is a trip expense with `diary` set.
 - The tables named `old_…` hold trial diary lines and a photo from before the owner simplified expenses. Nothing reads them.
 - `lib/read.ts` reads typed amounts, dates and times. Money is in paise; times are saved in UTC and typed in Indian time.
 - `lib/people.ts` says what each kind of login may do. Every web request names the permission it needs.

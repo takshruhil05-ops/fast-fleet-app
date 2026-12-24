@@ -80,7 +80,7 @@ export async function expensesPage() {
   /** The driver's name, filled in from `usual` until someone chooses another. */
   function driverField(driverId, usual) {
     const field = selectField('Which driver paid?', 'driverId', [['', 'Choose'], ...data.drivers.map(d => [d.id, d.name])], driverId);
-    let own = driverId != null;
+    let own = driverId != null && driverId !== usual(); // the usual driver changes along with the trip or truck
     field.addEventListener('input', () => { own = true; });
     return { field, update: () => { if (!own) box(field, 'driverId').value = usual() ?? ''; } };
   }
@@ -91,14 +91,14 @@ export async function expensesPage() {
   function editDiary(e) {
     const trip = selectField('Trip', 'tripId', [['', 'Choose'], ...tripChoices()], e?.trip_id), chosen = () => tripOf(Number(box(trip, 'tripId').value));
     const spentOn = dayField('Date', 'spentOn', e?.spent_on ?? today()), driver = driverField(e?.payments[0]?.driver_id, () => driverOf(chosen()?.truck_id, chosen()?.id));
-    let ownDay = Boolean(e);
+    let ownDay = e ? e.spent_on !== endDay(tripOf(e.trip_id)) : false;
     spentOn.addEventListener('input', () => { ownDay = true; });
     trip.addEventListener('input', () => { driver.update(); if (!ownDay) box(spentOn, 'spentOn').value = endDay(chosen()); });
     openForm({
       title: e ? 'Edit diary total' : 'Diary total',
       fields: [
         trip, moneyField('Total from the diary', 'amount', e ? String(e.amount / 100) : ''),
-        el('p', { className: 'mute' }, 'Leave out fuel, freight the driver received and money you sent. The whole total lowers this trip\'s profit.'),
+        el('p', { className: 'mute' }, 'Leave out fuel, FASTag tolls, bhatta, freight the driver received and money you sent. The whole total lowers this trip\'s profit.'),
         spentOn, driver.field, e && takeOut(), e && reasonField()
       ],
       save: values => store(e ? 'PUT' : 'POST', `/api/expenses${e ? `/${e.id}` : ''}`, { ...values, diary: true, version: e?.version }, `${e ? 'Diary total changed' : 'Diary total saved'}: ${tripName(Number(values.tripId))}.`)
@@ -134,7 +134,7 @@ export async function expensesPage() {
     openForm({
       title: e ? 'Edit expense' : 'Add expense',
       fields: [
-        group, trip, truck, textField('What was it for?', 'what', e?.what ?? '', { maxLength: 300, placeholder: 'Such as clutch repair or parking' }), amount,
+        group, trip, truck, textField('What was it for?', 'what', e?.what ?? '', { maxLength: 400, placeholder: 'Such as clutch repair or parking' }), amount,
         ...(several ? [el('p', { className: 'mute' }, `${count(e.payments.length, 'payment')} were made on this bill, ${rupees(sum(e.payments))} in all. Change them one by one from the bill.`)] : [...paid.fields, part, now]),
         info, e && takeOut(), moreFields(spentOn, e && reasonField())
       ],

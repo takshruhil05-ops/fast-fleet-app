@@ -82,7 +82,7 @@ export const saveExpense = (db: Db, person: Person, input: Input, id?: number) =
   if (!countsIn) throw new Bad('Choose a trip expense, a truck expense or other.');
   const { trip, truckId, spentOn } = readPlace(input, await loadTripList(tx), countsIn,
     trip => readDay(input.spentOn, 'of the expense') ?? old?.spent_on ?? (trip?.ended_at ? dayInIndia(trip.ended_at) : today()));
-  const what = diary ? 'Diary total' : text(input.what).slice(0, 300);
+  const what = diary ? 'Diary total' : text(input.what).slice(0, 400);
   if (!what) throw new Bad('Enter what it was for.');
   // Lowering a saved expense to zero is how a wrong one is taken out until records can be deleted.
   const name = diary ? 'the diary total' : 'the full amount', amount = old ? readMoney(input.amount, name) : needMoney(input.amount, name);
@@ -112,7 +112,7 @@ export const saveExpense = (db: Db, person: Person, input: Input, id?: number) =
 
   const reason = readReason(input);
   const saved = await save({ record: 'expense', id, reason, values: {
-    what, diary, counts_in: countsIn, trip_id: trip?.id ?? null, truck_id: trip ? null : truckId, amount, spent_on: spentOn
+    what, diary, counts_in: countsIn, trip_id: trip?.id ?? null, truck_id: countsIn === 'truck' ? truckId : null, amount, spent_on: spentOn
   } });
   const payment = old?.payments[0];
   if (paid && (paid.amount || payment)) await save({ record: 'payment', id: payment?.id, reason, values: {

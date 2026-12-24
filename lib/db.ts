@@ -183,10 +183,11 @@ const STEPS = [
    UPDATE expense e SET what = (SELECT name FROM category c WHERE c.id = e.category_id)
      || coalesce(': ' || nullif(coalesce((SELECT words FROM diary_line l WHERE l.expense_id = e.id), e.note), ''), '');
    ALTER TABLE expense DROP CONSTRAINT expense_check, DROP CONSTRAINT expense_check1, DROP CONSTRAINT expense_counts_in_check,
-     DROP COLUMN category_id, DROP COLUMN note, DROP COLUMN no_receipt, ALTER COLUMN what SET NOT NULL, ALTER COLUMN diary DROP DEFAULT,
-     ADD CONSTRAINT expense_belongs CHECK (CASE counts_in
+     DROP COLUMN category_id, DROP COLUMN note, DROP COLUMN no_receipt, ALTER COLUMN what SET NOT NULL, ALTER COLUMN diary DROP DEFAULT;
+   UPDATE expense e SET truck_id = t.truck_id FROM trip t WHERE t.id = e.trip_id AND e.counts_in = 'truck';
+   ALTER TABLE expense ADD CONSTRAINT expense_belongs CHECK (CASE counts_in
        WHEN 'trip' THEN trip_id IS NOT NULL AND truck_id IS NULL
-       WHEN 'truck' THEN (trip_id IS NULL) <> (truck_id IS NULL)
+       WHEN 'truck' THEN truck_id IS NOT NULL -- its trip, if any, only notes where the truck was
        WHEN 'other' THEN trip_id IS NULL AND truck_id IS NULL
        ELSE false END), -- 'other' belongs to the whole business
      ADD CONSTRAINT expense_diary CHECK (NOT diary OR counts_in = 'trip');
@@ -206,6 +207,14 @@ const STEPS = [
            'The lines of the diary page were added into one total', (SELECT person_id FROM change WHERE record = 'expense' AND record_id = e.id ORDER BY id DESC LIMIT 1)
          FROM expense e WHERE e.id = page.keep;
        UPDATE expense SET what = 'Diary total', amount = page.total, diary = true WHERE id = page.keep;
+       INSERT INTO change (record, record_id, old_values, new_values, reason, person_id)
+         SELECT 'payment', p.id, jsonb_build_object('amount', p.amount), jsonb_build_object('amount', CASE WHEN p.expense_id = page.keep THEN page.total ELSE 0 END),
+           'The lines of the diary page were added into one total', (SELECT person_id FROM change WHERE record = 'payment' AND record_id = p.id ORDER BY id DESC LIMIT 1)
+         FROM payment p WHERE p.expense_id = ANY(page.ids);
+       INSERT INTO change (record, record_id, old_values, new_values, reason, person_id)
+         SELECT 'expense', e.id, jsonb_build_object('amount', e.amount), jsonb_build_object('amount', 0),
+           'Added into the diary total, expense ' || page.keep, (SELECT person_id FROM change WHERE record = 'expense' AND record_id = e.id ORDER BY id DESC LIMIT 1)
+         FROM expense e WHERE e.id = ANY(page.ids) AND e.id <> page.keep;
        UPDATE payment SET amount = page.total WHERE expense_id = page.keep;
        DELETE FROM payment WHERE expense_id = ANY(page.ids) AND expense_id <> page.keep;
        DELETE FROM expense WHERE id = ANY(page.ids) AND id <> page.keep;

@@ -159,3 +159,12 @@ test('an expense form opened before a payment was made cannot wipe the payment',
   assert.equal(saved.left, 17900_00);
   await ok(owner.put('/api/payments/1', { amount: '500', paidBy: 'business', version: saved.version }));
 });
+
+test('a truck expense stays with its truck when the trip it happened on is moved to another truck', async t => {
+  const owner = await fleet(t);
+  await ok(owner.post('/api/expenses', REPAIR));
+  await ok(owner.put('/api/trips/1', { ...LOAD, truckId: '2', endedAt: '2026-01-07T18:30' }));
+  const [saved] = await expenses(owner);
+  assert.deepEqual([saved.counts_in, saved.truck_id], ['truck', 1]);
+  assert.deepEqual((await trip(owner, 1)).expenses, []);
+});

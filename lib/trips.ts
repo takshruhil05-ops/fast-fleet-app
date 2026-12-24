@@ -31,7 +31,7 @@ async function loadTrips(q: Queryable, id: number | null = null) {
   const expenses = Map.groupBy((await loadExpenses(q)).filter(e => e.trip_id !== null).reverse(), e => e.trip_id);
   return trips.map(t => {
     const paid = receipts.get(t.id) ?? [], more = lines.get(t.id) ?? [], cancelled = t.cancel_place !== null;
-    const spent = expenses.get(t.id) ?? [], costs = sum(spent.filter(e => e.counts_in === 'trip'));
+    const spent = (expenses.get(t.id) ?? []).filter(e => e.truck_id === t.truck_id), costs = sum(spent.filter(e => e.counts_in === 'trip'));
     const of = (kind: Line['kind']) => sum(more.filter(l => l.kind === kind));
     const { due, fee, result } = tripMoney({
       freight: t.freight, fee: t.platform_fee, feeKept: t.fee_kept, extras: of('extra'), deductions: of('deduction'), gst: t.gst, tds: t.tds,

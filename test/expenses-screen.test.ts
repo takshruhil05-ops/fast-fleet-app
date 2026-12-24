@@ -100,3 +100,20 @@ screenTest('an other expense needs no truck or trip', async ({ page, url }) => {
   await page.locator('summary', { hasText: 'Other expenses' }).click();
   await page.getByRole('button', { name: /Stationery.*₹900/ }).waitFor();
 });
+
+screenTest('a diary total moved to another truck\'s trip takes that trip\'s driver and date', async ({ page, url }) => {
+  const { form, save } = await openExpenses(page, url), send = (path: string, data: object) => page.request.post(url + path, { data, headers: { 'x-fast-fleet': '1' } });
+  await send('/api/drivers', { name: 'Driver B', truckId: '2' });
+  await send('/api/trips', { truckId: '2', from: 'Town X', to: 'Town Y', source: 'FR8', freight: '32000', startedAt: '2026-01-02T08:00' });
+  await send('/api/unloading', { truckId: '2', endedAt: '2026-01-04T18:30' });
+  await send('/api/expenses', { diary: true, tripId: '1', amount: '500' });
+  await page.reload();
+  await page.locator('summary', { hasText: 'Trip expenses' }).click();
+  await page.locator('summary', { hasText: 'Town A to Town B' }).click();
+  await page.getByRole('button', { name: /Diary total.*paid by Driver A/ }).click();
+  await form.getByRole('button', { name: 'Edit diary total' }).click();
+  await form.locator('[name=tripId]').selectOption({ label: 'Truck 2: Town X to Town Y, 2 Jan 2026' });
+  await save.click();
+  await page.locator('summary', { hasText: 'Town X to Town Y' }).click();
+  await page.getByRole('button', { name: /Diary total.*4 Jan 2026, paid by Driver B/ }).waitFor();
+});
