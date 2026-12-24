@@ -1,10 +1,11 @@
 import { settingsPage } from './settings.js';
 import { el } from './page.js';
+import { tripsPage } from './trips.js';
 
 const soon = (title, text) => el('section', { className: 'card' }, el('h2', {}, title), el('p', { className: 'pad mute' }, text));
 const PAGES = {
   '/': ['Home', () => [soon('Profit per truck', 'Profit will show here once trips are entered.'), soon('Needs review', 'Anything you need to check will show here.')]],
-  '/trips': ['Trips', () => [soon('Trips', 'No trips yet.')]],
+  '/trips': ['Trips', tripsPage],
   '/fuel': ['Fuel', () => [soon('Refills', 'No refills yet.')]],
   '/expenses': ['Expenses', () => [soon('Expenses', 'No expenses yet.')]],
   '/settings': ['Settings', settingsPage]

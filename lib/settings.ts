@@ -1,10 +1,9 @@
 // Trucks and drivers: checks what was typed and turns it into the values that are saved.
 import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
+import { text, type Input } from './read.ts';
 import type { Values } from './records.ts';
 
-type Input = Record<string, unknown>;
-const text = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
 
 function readName(input: Input, whose: string) {
   const name = text(input.name);
@@ -30,10 +29,8 @@ export function readDriver(input: Input): Values {
 export async function askIfSameDriver(db: Db, name: unknown) {
   const same = (await db.query<{ name: string; truck: string | null }>(
     'SELECT d.name, t.name AS truck FROM driver d LEFT JOIN truck t ON t.id = d.truck_id WHERE lower(d.name) = lower($1) LIMIT 1', [name])).rows[0];
-  if (same) throw new Ask(`${same.name} is already saved${same.truck ? ` and drives ${same.truck}` : ', with no truck now'}. Is this the same one?`);
+  if (same) throw new Ask(`${same.name} is already saved${same.truck ? ` and drives ${same.truck}` : ', with no truck now'}. Is this the same one?`, 'notSame', ['Yes, do not add', 'No, add it']);
 }
-
-export const readReason = (input: Input) => text(input.reason).slice(0, 300) || null;
 
 export const settings = async (db: Db) => ({
   trucks: (await db.query('SELECT id, name, registration, fuel, full_tank_milli FROM truck ORDER BY id')).rows,

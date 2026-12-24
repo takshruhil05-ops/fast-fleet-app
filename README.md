@@ -16,6 +16,8 @@ Everything is in `data/`, which never goes into git. Nothing is backed up yet, s
 - `test/screens.ts` is the shared script for screens: `screenTest(name, ...)` runs once at phone and once at computer size, and `look('name')` saves a picture in `screenshots/`.
 - `lib/records.ts` is the only place that changes a saved record, because it also writes the change history.
 - `lib/db.ts` holds the tables. Add a new step at the end; never edit one that has been used.
+- `lib/trip-money.ts` works out the platform fee, still due and due date, with no database or page code. `lib/trips.ts` checks and saves trips, receipts, extras and deductions.
+- `lib/read.ts` reads typed amounts, dates and times. Money is in paise; times are saved in UTC and typed in Indian time.
 - `lib/people.ts` says what each kind of login may do. Every web request names the permission it needs.
 
 Settings: `PORT`, `FAST_FLEET_DATA` (database folder), `FAST_FLEET_SETUP=1` (lets the first visitor create the owner login; only for this Mac).

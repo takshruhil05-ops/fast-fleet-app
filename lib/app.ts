@@ -3,7 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
 import { history, save } from './records.ts';
-import { askIfSameDriver, readDriver, readReason, readTruck, settings } from './settings.ts';
+import { readReason, type Input } from './read.ts';
+import { askIfSameDriver, readDriver, readTruck, settings } from './settings.ts';
+import { addTrip, cancelTrip, changeTrip, saveLine, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
 import { can, People, SESSION_DAYS, type Permission, type Person } from './people.ts';
 
 const PUBLIC = new URL('../public/', import.meta.url);
@@ -16,10 +18,10 @@ const LOGIN_FILES: Record<string, File> = {
 const PAGE: File = ['index.html', 'text/html'];
 const PAGES: Record<string, File> = { '/': PAGE, '/trips': PAGE, '/fuel': PAGE, '/expenses': PAGE, '/settings': PAGE };
 const FILES: Record<string, File> = {
-  ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript']
+  ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
+  '/trips.js': ['trips.js', 'text/javascript']
 };
 
-type Input = Record<string, unknown>;
 type Request = { person: Person; id: number; input: Input };
 type Route = { method: string; path: RegExp; needs: Permission; run: (r: Request) => Promise<unknown> };
 
@@ -49,7 +51,19 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
       } },
       { method: 'PUT', path: new RegExp(`^/api/${record}s/(\\d{1,9})$`), needs: 'settings', run: ({ person, id, input }) => save(db, { record, id, values: read(input), reason: readReason(input), person }) },
       { method: 'GET', path: new RegExp(`^/api/${record}s/(\\d{1,9})/history$`), needs: 'settings', run: ({ id }) => history(db, record, id) }
-    ])
+    ]),
+    { method: 'GET', path: /^\/api\/trips$/, needs: 'trips', run: () => tripsPage(db) },
+    { method: 'POST', path: /^\/api\/trips$/, needs: 'trips', run: ({ person, input }) => addTrip(db, person, input) },
+    { method: 'PUT', path: /^\/api\/trips\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => changeTrip(db, person, id, input) },
+    { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/cancel$/, needs: 'trips', run: ({ person, id, input }) => cancelTrip(db, person, id, input) },
+    { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/write-off$/, needs: 'trips', run: ({ person, id, input }) => writeOff(db, person, id, input) },
+    { method: 'POST', path: /^\/api\/unloading$/, needs: 'trips', run: ({ person, input }) => unload(db, person, input) },
+    { method: 'POST', path: /^\/api\/receipts$/, needs: 'trips', run: ({ person, input }) => saveReceipt(db, person, input) },
+    { method: 'PUT', path: /^\/api\/receipts\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => saveReceipt(db, person, input, id) },
+    { method: 'POST', path: /^\/api\/lines$/, needs: 'trips', run: ({ person, input }) => saveLine(db, person, input) },
+    { method: 'PUT', path: /^\/api\/lines\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => saveLine(db, person, input, id) },
+    ...([['trips', 'trip'], ['receipts', 'freight_receipt'], ['lines', 'trip_line']] as const).map(([name, record]): Route => (
+      { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'trips', run: ({ id }) => history(db, record, id) }))
   ];
 
   return http.createServer(async (req, res) => {
@@ -97,7 +111,7 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
       json(404, { error: 'Not found.' });
     } catch (e) {
       if (res.headersSent) return void res.destroy();
-      if (e instanceof Ask) return json(409, { question: e.message });
+      if (e instanceof Ask) return json(409, { question: e.message, key: e.key, answers: e.answers });
       if (e instanceof Bad) return json(400, { error: e.message });
       console.error(e);
       json(500, { error: 'Something went wrong. Nothing was saved.' });

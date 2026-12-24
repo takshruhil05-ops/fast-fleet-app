@@ -3,51 +3,90 @@
 /** Makes an element. Text is always added as text, so nothing a person typed can run as code. */
 export function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
-  node.append(...children.filter(c => c != null));
+  node.append(...children.filter(c => c != null && c !== false));
   return node;
 }
 
-/** Sends a request and returns the answer. Throws an Error whose message can be shown to the person; `asks` marks a "same one?" question. */
+/** Sends a request and returns the answer. Throws an Error whose message can be shown to the person; a question to answer first comes as `asks`, with its `key` and two `answers`. */
 export async function api(method, path, body) {
   let res;
   try { res = await fetch(path, { method, headers: { 'x-fast-fleet': '1' }, body: body && JSON.stringify(body) }); }
   catch { throw new Error(method === 'GET' ? 'Fast Fleet could not be reached. Check that it is running, then reload this page.' : 'Fast Fleet could not be reached. Nothing was saved.'); }
   if (res.status === 401) { location.replace('/login'); return new Promise(() => {}); }
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(data.error ?? data.question), { asks: res.status === 409 });
+  if (!res.ok) throw Object.assign(new Error(data.error ?? data.question), { asks: res.status === 409 && data });
   return data;
 }
 
 export const dateTime = value => new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
+const dialog = document.querySelector('dialog');
+function show(content) {
+  dialog.replaceChildren(content);
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+const formTop = title => el('div', { className: 'form-top' }, el('h2', { id: 'form-title' }, title), el('button', { type: 'button', onclick: () => dialog.close() }, 'Close'));
+
+/** Opens a window to look at one record. */
+export const openDetails = (title, ...content) => show(el('div', {}, formTop(title), ...content));
+
 /** Opens a form in a window over the page. `save` gets the typed values; its error, if any, is shown in the form.
- * If the entry may already be saved, the form asks, and "No, add it" saves again with `notSame`. */
+ * If something looks wrong but may be right, the form asks, and the second answer saves again with that question's key. */
 export function openForm({ title, fields, extra, save }) {
-  const dialog = document.querySelector('dialog');
   const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: 'go' }, 'Save'), ask = el('div', { className: 'ask' });
+  let agreed = {}; // the questions already answered for this entry
   const form = el('form', { noValidate: true },
-    el('div', { className: 'form-top' }, el('h2', { id: 'form-title' }, title), el('button', { type: 'button', onclick: () => dialog.close() }, 'Close')),
+    formTop(title),
     el('div', { className: 'pad fields' }, ...fields, extra),
     el('div', { className: 'form-end' }, error, ask, button));
-  async function submit(more) {
+  async function submit() {
     error.textContent = '';
     ask.replaceChildren();
     button.disabled = true;
-    try { await save({ ...Object.fromEntries(new FormData(form)), ...more }); dialog.close(); }
+    try { await save({ ...Object.fromEntries(new FormData(form)), ...agreed }); dialog.close(); }
     catch (e) {
       error.textContent = e.message;
-      if (e.asks) ask.append(el('button', { type: 'button', onclick: () => dialog.close() }, 'Yes, do not add'),
-        el('button', { type: 'button', onclick: () => submit({ notSame: true }) }, 'No, add it'));
+      if (e.asks) ask.append(el('button', { type: 'button', onclick: e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
+        el('button', { type: 'button', onclick: () => { agreed[e.asks.key] = true; submit(); } }, e.asks.answers[1]));
     }
     button.hidden = ask.hasChildNodes();
     button.disabled = false;
   }
   form.addEventListener('submit', event => { event.preventDefault(); if (!ask.hasChildNodes()) submit(); });
-  // Changing the entry withdraws the question.
-  form.addEventListener('input', () => { if (ask.hasChildNodes()) { ask.replaceChildren(); error.textContent = ''; button.hidden = false; } });
-  dialog.replaceChildren(form);
-  dialog.showModal();
+  // Changing the entry withdraws the question, and any answer given for the old figures.
+  function withdraw() { agreed = {}; if (ask.hasChildNodes()) { ask.replaceChildren(); error.textContent = ''; button.hidden = false; } }
+  form.addEventListener('input', withdraw);
+  show(form);
 }
 
 export const textField = (label, name, value = '', props = {}) =>
   el('label', {}, label, el('input', { name, value, autocomplete: 'off', maxLength: 60, ...props }));
+
+export const selectField = (label, name, options, value, props = {}) => el('label', {}, label, el('select', { name, ...props },
+  ...options.map(([id, text]) => el('option', { value: id, selected: String(id) === String(value ?? '') }, text))));
+export const choiceField = (label, name, options, value) => el('fieldset', {}, el('legend', {}, label),
+  el('div', { className: 'choices' }, ...options.map(([id, text]) => el('label', {}, el('input', { type: 'radio', name, value: id, checked: id === value }), text))));
+export const tickField = (label, name, checked, props = {}) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', name, checked, ...props }), label);
+
+/** A folded list of every change to the record at `path`. `show` turns a saved field into its label and readable value, given the whole record as it was then. */
+export function historyOf(path, record, show) {
+  const list = el('div'), box = el('details', {}, el('summary', {}, 'Change history'), list);
+  box.addEventListener('toggle', async () => {
+    try {
+      const changes = await api('GET', path + '/history');
+      let after = record; // newest first, so each step back undoes one change
+      list.replaceChildren(...changes.map(c => {
+        const before = { ...after, ...c.old_values };
+        const lines = c.old_values ? Object.keys(c.new_values).map(key => {
+          const [label, old] = show(key, before[key], before), [, now] = show(key, c.new_values[key], after);
+          return `${label}: ${old} → ${now}`;
+        }) : ['Added'];
+        after = before;
+        return el('div', { className: 'change' }, el('small', {}, `${dateTime(c.at)}, ${c.person}`),
+          ...lines.map(line => el('div', {}, line)), c.reason && el('div', { className: 'mute' }, `Reason: ${c.reason}`));
+      }));
+    } catch (e) { list.textContent = e.message; }
+  }, { once: true });
+  return box;
+}

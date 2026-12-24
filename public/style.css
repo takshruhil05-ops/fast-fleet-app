@@ -41,3 +41,13 @@ dialog{width:min(560px,100vw);max-width:none;max-height:88dvh;padding:0;border:0
 
 .login{padding:0}.login main{display:block;max-width:400px;padding:10vh 16px 24px}.login form{display:grid;gap:16px}.brand{font-size:26px;font-weight:700;color:var(--green);margin-bottom:14px}
 .ask{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ask:empty{display:none}
+
+.wide,main>.done{grid-column:1/-1}.done{color:var(--green);font-weight:600}.done:empty{display:none}.acts{display:flex;flex-wrap:wrap;gap:8px}
+@media(max-width:600px){.acts button{flex:1 1 45%}.acts.wide .go{flex-basis:100%}}
+.split{display:flex;justify-content:space-between;gap:12px}.figure{font-weight:700;white-space:nowrap}.row small.warn,small.warn{color:var(--red);font-weight:600}
+.group>summary{padding:0 16px;border-bottom:1px solid var(--line);background:var(--bg)}.count{margin-left:auto;color:var(--mute)}
+.line{display:flex;justify-content:space-between;align-items:center;gap:14px;width:100%;padding:9px 16px;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0}
+.line>:first-child{min-width:0;overflow-wrap:anywhere}.line>:last-child{white-space:nowrap}.line small{display:block;font-size:14px;color:var(--mute)}.line.total{font-weight:700;background:var(--green-bg)}.line.total small{font-weight:400}
+button.line:focus-visible{outline-offset:-3px}
+.tick{display:flex;align-items:center;gap:10px;min-height:44px}input[type=checkbox]{flex:none;width:22px;height:22px;min-height:0;margin:0;accent-color:var(--green)}
+details>.fields{padding-top:8px}
