@@ -38,14 +38,14 @@ export async function tripsPage() {
   const lastOf = truckId => trips.find(t => t.truck_id === truckId);
   function parkedRow(truck) {
     const { idle } = truck, last = lastOf(truck.id), where = last && `At ${last.cancel_place ?? last.to_place} since ${shortDay(last.ended_at)}`;
-    return row(truck.name, [where, idle && `Idle since ${shortDay(idle.started_at)}${idle.ended_at ? `, until ${shortDay(idle.ended_at)}` : ''}`, truck.suggest_idle && warn('Not moved for 3 days. Idle?')],
-      el('span', { className: 'edit' }, idle && !idle.ended_at ? 'Edit' : 'Mark idle'), () => markIdle(truck, last));
+    return row(truck.name, [idle ? `Idle ${idle.ended_at ? `from ${shortDay(idle.started_at)} to ${shortDay(idle.ended_at)}` : `since ${shortDay(idle.started_at)}`}` : where, truck.suggest_idle && !idle && warn('Not moving. Idle?')],
+      el('span', { className: 'edit' }, idle ? 'Edit' : 'Mark idle'), () => markIdle(truck, last));
   }
   function markIdle(truck, last) {
-    const idle = truck.idle?.ended_at ? null : truck.idle;
+    const { idle } = truck;
     openForm({
       title: `${idle ? 'Edit idle time' : 'Mark idle'}, ${truck.name}`,
-      fields: [time('Idle since', 'startedAt', localTime(idle?.started_at ?? truck.idle?.ended_at ?? last?.ended_at ?? Date.now())), idle && time('Idle until (blank if still idle)', 'endedAt', ''),
+      fields: [time('Idle since', 'startedAt', localTime(idle?.started_at ?? last?.ended_at ?? Date.now())), idle && time('Idle until (blank if still idle)', 'endedAt', idle.ended_at ? localTime(idle.ended_at) : ''),
         idle && tickField('It was not idle: remove', 'remove', false), idle && reason()],
       extra: idle && historyOf(`/api/idle/${idle.id}`, idle, (key, value) => ({ truck_id: ['Truck', truckName(value)], started_at: ['Idle since', dateTime(value ?? Date.now())], ended_at: ['Idle until', value ? dateTime(value) : 'still idle'] })[key]),
       save: values => store(idle ? 'PUT' : 'POST', `/api/idle${idle ? `/${idle.id}` : ''}`, { ...values, truckId: String(truck.id) }, `${idle ? 'Idle time changed' : 'Marked idle'}: ${truck.name}.`)

@@ -93,7 +93,7 @@ screenTest('a truck that stood still is marked idle, and the next trip begins af
   await send('/api/trips', { truckId: '1', from: 'Town A', to: 'Town B', source: 'FR8', freight: '32000', startedAt: `${day(-8)}T08:00` });
   await send('/api/unloading', { truckId: '1', endedAt: `${day(-5)}T18:00` });
   await page.goto(url + '/trips');
-  await page.getByText('Not moved for 3 days. Idle?').waitFor();
+  await page.getByText('Not moving. Idle?').waitFor();
   await look('trips-idle');
   await page.getByRole('button', { name: /Truck 1.*Mark idle/ }).click();
   assert.equal(await form.getByLabel('Idle since').inputValue(), `${day(-5)}T18:00`);

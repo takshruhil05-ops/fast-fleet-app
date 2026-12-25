@@ -1,4 +1,4 @@
-import { addDays, KINDS, perMonth, usualEvery } from './cost-rules.js';
+import { addDays, countsOn, KINDS, perMonth, usualEvery } from './cost-rules.js';
 import { box, choiceField, count, dayField, el, folder, historyOf, moneyField, openForm, paiseIn, reasonField, row, rupees, selectField, shortDay, textField, today } from './page.js';
 
 /** The Monthly tab of the Expenses page. `store` saves an entry and reloads the page. */
@@ -6,14 +6,13 @@ export function costsCard(store) {
   const list = el('div');
   let costs = [], trucks = [];
   const owner = id => id === null ? 'All trucks' : trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
-  const goesOn = c => c.starts_on.slice(0, c.every === 'month' ? 7 : 10) <= today() && (!c.ends_on || (c.every === 'month' ? c.ends_on.slice(0, 7) >= today().slice(0, 7) : c.ends_on >= today()));
   const whenOf = c => c.every === 'period' ? `${shortDay(c.starts_on)} to ${shortDay(c.ends_on)}` : `Every month${c.ends_on ? ` until ${shortDay(c.ends_on)}` : c.starts_on > today() ? ` from ${shortDay(c.starts_on)}` : ''}`;
 
   function refresh(data) {
     ({ costs, trucks } = data);
     const fold = folder(list), group = (id, name, salary) => {
-      const own = costs.filter(c => c.truck_id === id), total = own.filter(goesOn).reduce((sum, c) => sum + c.per_month, salary ?? 0);
-      const rows = own.map(c => row(c.name, [whenOf(c), !goesOn(c) && c.starts_on <= today() && 'Ended'], rupees(c.per_month), () => edit(c)));
+      const own = costs.filter(c => c.truck_id === id), total = own.filter(c => countsOn(c, today())).reduce((sum, c) => sum + c.per_month, salary ?? 0);
+      const rows = own.map(c => row(c.name, [whenOf(c), !countsOn(c, today()) && c.starts_on <= today() && 'Ended'], rupees(c.per_month), () => edit(c)));
       if (salary) rows.push(row('Driver salary', ['Set in Settings'], rupees(salary), () => { location.href = '/settings'; }));
       return fold(`costs-${id}`, name, count(rows.length, 'cost'), rupees(total), rows);
     };
@@ -47,7 +46,7 @@ export function costsCard(store) {
     update();
     openForm({
       title: c ? 'Edit monthly cost' : 'Monthly or yearly cost',
-      fields: [belongs, kind, what, amount, every, from, to, info, c && el('p', { className: 'mute' }, 'To remove it, enter 0.'), c && reasonField()],
+      fields: [belongs, kind, what, amount, every, from, to, info, c?.every === 'month' && el('p', { className: 'mute' }, 'New amount from now on? End this one and add another.'), c && el('p', { className: 'mute' }, 'To remove it, enter 0.'), c && reasonField()],
       extra: c && historyOf(`/api/costs/${c.id}`, c, (key, now) => ({
         truck_id: () => ['For', owner(now)], kind: () => ['What', KINDS[now]], what: () => ['What for', now ?? 'none'], every: () => ['How often', now === 'month' ? 'every month' : 'for a period'],
         amount: () => ['Amount', rupees(now)], starts_on: () => ['From', shortDay(now)], ends_on: () => ['Until', now ? shortDay(now) : 'goes on']

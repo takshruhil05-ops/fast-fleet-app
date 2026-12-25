@@ -10,20 +10,25 @@ import { transact, type Save } from './records.ts';
 const STILL_DAYS = 3;
 type Idle = { id: number; truck_id: number; started_at: string; ended_at: string | null };
 
-/** A truck's idle time since its last trip, if any. */
+/** A truck's idle time since its last trip, if any. It begins no earlier than that trip ended, also when the unloading was corrected later. */
 const sinceLastTrip = async (q: Queryable, truckId: number) => (await q.query<Idle>(
-  `SELECT i.* FROM idle_period i WHERE i.truck_id = $1 AND i.ended_at IS DISTINCT FROM i.started_at
-     AND NOT EXISTS (SELECT 1 FROM trip t WHERE t.truck_id = $1 AND (t.ended_at IS NULL OR t.ended_at > i.started_at)) ORDER BY i.started_at DESC LIMIT 1`, [truckId])).rows[0] ?? null;
+  `SELECT i.id, i.truck_id, greatest(i.started_at, l.ended_at) AS started_at, i.ended_at FROM idle_period i, (SELECT max(ended_at) AS ended_at, bool_or(ended_at IS NULL) AS running FROM trip WHERE truck_id = $1) l
+   WHERE i.truck_id = $1 AND i.ended_at IS DISTINCT FROM i.started_at AND l.running IS NOT TRUE AND (i.ended_at IS NULL OR l.ended_at IS NULL OR i.ended_at > l.ended_at) ORDER BY i.started_at DESC LIMIT 1`, [truckId])).rows[0] ?? null;
 
 /** When the next trip begins because of idle time, or null when there was none. */
 export async function afterIdle(q: Queryable, truckId: number) {
   const idle = await sinceLastTrip(q, truckId);
   return idle && (idle.ended_at ?? thisMinute());
 }
-/** Ends a truck's idle time where a running trip begins. */
+/** Ends a truck's idle time where a trip begins. Idle time from after that may still follow the trip, which only its end can tell. */
 export async function cutIdle(tx: Queryable, save: Save, truckId: number, at: string) {
-  for (const { id, started_at } of (await tx.query<Idle>('SELECT * FROM idle_period WHERE truck_id = $1 AND (ended_at IS NULL OR ended_at > $2)', [truckId, at])).rows)
-    await save({ record: 'idle_period', id, values: { ended_at: at > started_at ? at : started_at }, reason: 'A trip began' });
+  for (const { id } of (await tx.query<Idle>('SELECT id FROM idle_period WHERE truck_id = $1 AND started_at < $2 AND (ended_at IS NULL OR ended_at > $2)', [truckId, at])).rows)
+    await save({ record: 'idle_period', id, values: { ended_at: at }, reason: 'A trip began' });
+}
+/** Takes out idle time that began during a trip which has just ended. */
+export async function dropIdle(tx: Queryable, save: Save, truckId: number, from: string, to: string) {
+  for (const { id, started_at } of (await tx.query<Idle>('SELECT id, started_at FROM idle_period WHERE truck_id = $1 AND started_at >= $2 AND started_at < $3 AND ended_at IS DISTINCT FROM started_at', [truckId, from, to])).rows)
+    await save({ record: 'idle_period', id, values: { ended_at: started_at }, reason: 'The truck was on a trip' });
 }
 
 type Truck = { id: number; name: string; fuel: 'CNG' | 'Diesel'; bhatta: number | null; tata: boolean; ended_at: string | null; running: boolean; moved_at: string | null };

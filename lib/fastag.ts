@@ -55,9 +55,10 @@ export async function updateTolls(tx: Queryable, save: Save, truckId: number, ca
   await updateTotals(tx, save, truckId, cause);
 }
 
-/** Each toll that is a truck's own cost, because it was on no trip. */
+/** Each toll that is a truck's own cost, because it was on no trip. One from before the truck's first trip is not counted, unless a person or idle time says it is the truck's. */
 export const idleTolls = async (q: Queryable) => (await q.query<{ truck_id: number; at: string; cost: number }>(
-  `SELECT truck_id, at, ${COST} AS cost FROM toll WHERE truck_id IS NOT NULL AND trip_id IS NULL AND ${COUNTS}`)).rows;
+  `SELECT truck_id, at, ${COST} AS cost FROM toll WHERE truck_id IS NOT NULL AND trip_id IS NULL AND ${COUNTS}
+     AND (to_check IS NULL OR EXISTS (SELECT 1 FROM trip t WHERE t.truck_id = toll.truck_id AND t.started_at <= toll.at))`)).rows;
 
 /** Tolls on each trip: how many, and how many still need a check. */
 export const tollsByTrip = async (q: Queryable) => new Map((await q.query<{ trip_id: number; count: number; to_check: number }>(

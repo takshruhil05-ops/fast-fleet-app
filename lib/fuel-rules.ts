@@ -64,12 +64,11 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
     state: t.started_at < start.at ? 'before' : t.tata && !t.tata.estimated ? 'real' : 'estimated'
   });
   const byId = new Map(trips.map(t => [t.id, t])), perTrip = new Map(trips.map(t => [t.id, fresh(t)])), estimated = new Set<number>();
-  const outside: Used = { km: 0, quantity: 0, cost: 0 };
+  const outside: Used = { km: 0, quantity: 0, cost: 0 }, idle: { at: string; cost: number }[] = [];
   let current = trips.find(t => t.started_at < start.at && (!t.ended_at || t.ended_at >= start.at))?.id ?? null;
   let quantity = start.quantity_milli, value = quantity / 1000 * start.price, price = start.price, lowest = quantity;
   let at = start.odometer_km;
   // Since the last reading: a trip ended, or a refill was made, at a distance that is not known.
-  const idle: { at: string; cost: number }[] = [];
   let unsureTrip = false, unsureRefill = false;
   let cheapest = price, dearest = price, part = 0;
 

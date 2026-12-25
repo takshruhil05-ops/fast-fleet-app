@@ -201,7 +201,8 @@ export async function fuelPage(db: Db) {
           silent: Boolean(last?.ignition && answered && Date.parse(answered) - last.at > LIMITS.silentHours * 3_600_000)
         } : null
       },
-      idle: (result?.idle ?? []).map(part => ({ ...part, truck_id: truck.id })),
+      // Not from the live figures: those end a running trip at Tata's last reading, so what came after would look idle.
+      idle: (ledgerOf(records)?.idle ?? []).map(part => ({ ...part, truck_id: truck.id })),
       found: foundRefills(records).filter(f => !start || f.at > start.at).map(f => ({ truck_id: truck.id, at: f.at, quantity_milli: f.quantity_milli, odometer_km: f.odometer_km })),
       moving: (gauge?.moving ?? []).map(e => ({ truck_id: truck.id, at: new Date(e.after.at).toISOString(), rise_milli: gauge!.scaleAt(e.after.at) === null ? null : Math.round(e.percent * gauge!.scaleAt(e.after.at)!) })),
       // Only a reading lower than an earlier one: a higher one is reported by the later entry that shows it.

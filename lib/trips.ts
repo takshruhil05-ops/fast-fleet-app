@@ -5,7 +5,7 @@ import { sum } from './expense-rules.js';
 import { loadExpenses } from './expenses.ts';
 import { tollsByTrip, updateTolls } from './fastag.ts';
 import { coversTrip, type Statement } from './fastag-rules.ts';
-import { afterIdle, cutIdle, parkedTrucks } from './idle.ts';
+import { afterIdle, cutIdle, dropIdle, parkedTrucks } from './idle.ts';
 import { askAboutOdometer, fuelSoFar, updateFuel } from './fuel.ts';
 import type { FuelState } from './fuel-rules.ts';
 import type { Person } from './people.ts';
@@ -201,6 +201,7 @@ export const unload = (db: Db, person: Person, input: Input) => transact(db, per
   const odometer_km = readOdometer(input);
   await askAboutOdometer(tx, input, truckId, ended_at, odometer_km, trip.id);
   const saved = await save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km, bhatta: input.bhatta === undefined ? trip.usual_bhatta : readBhatta(input) } });
+  await dropIdle(tx, save, truckId, trip.started_at, ended_at);
   await updateCosts(tx, save, truckId, `${route(trip)} was unloaded`);
   return saved;
 });
@@ -213,6 +214,7 @@ export const cancelTrip = (db: Db, person: Person, id: number, input: Input) => 
   const cancelled = readCancelled(input), odometer_km = readOdometer(input);
   await askAboutOdometer(tx, input, trip.truck_id, ended_at, odometer_km, id);
   const saved = await save({ record: 'trip', id, values: { ended_at, odometer_km, ...cancelled, ...NO_WRITE_OFF }, reason: readReason(input) });
+  await dropIdle(tx, save, trip.truck_id, trip.started_at, ended_at);
   await updateCosts(tx, save, trip.truck_id, `${route(trip)} was cancelled`);
   return saved;
 });

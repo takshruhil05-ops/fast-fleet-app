@@ -341,3 +341,12 @@ test('details set on the server must use https', async t => {
   assert.equal(now.connected, false);
   assert.match(now.error!, /https/);
 });
+
+test('a refill typed in ahead of Tata\'s last reading does not make a running trip look idle', async t => {
+  const { owner, connect, send } = await fleet(t);
+  await ok(connect());
+  await ok(owner.post('/api/trips', LOAD));
+  await send(...parked('2026-01-05T08:00', 80, 1000), ...parked('2026-01-06T10:00', 30, 1400));
+  await ok(owner.post('/api/refills', { ...BILL, filledAt: '2026-01-07T10:00', odometer: '1720' }));
+  assert.deepEqual((await ok(owner.get('/api/home?from=2026-01-01&to=2026-01-31'))).trucks[0].lines, []);
+});

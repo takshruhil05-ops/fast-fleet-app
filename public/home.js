@@ -2,7 +2,7 @@ import { addDays, firstDayOf, lastDayOf } from './cost-rules.js';
 import { api, closeDialog, count, dateTime, dayField, el, folder, openDetails, route, row, rupees, shortDay, today, warn } from './page.js';
 import { MISSING } from './trip-money.js';
 
-const whole = paise => rupees(Math.round(paise / 100) * 100);
+const inRupees = paise => rupees(Math.round(paise / 100) * 100);
 /** The date choices. The usual one, this month, needs nothing in the address. */
 const DATES = {
   month: ['This month', () => [firstDayOf(today()), today()]],
@@ -58,14 +58,14 @@ export async function homePage() {
   }
   const costLine = (l, trucks) => ({
     idle: () => line('Idle: fuel and tolls', -l.amount, `Fuel ${rupees(l.fuel)}, tolls ${rupees(l.tolls)}`), expense: () => line(l.what, -l.amount, shortDay(l.on)), cost: () => line(l.what, -l.amount),
-    salary: () => line('Driver salary', -l.amount, l.what), shared: () => line('Shared costs', -l.amount, `${rupees(l.whole)} split by ${count(trucks, 'truck')}`)
+    salary: () => line('Driver salary', -l.amount, l.what), shared: () => line('Shared costs', -l.amount, `${rupees(l.split)} split by ${count(trucks, 'truck')}`)
   })[l.kind]();
   function details(k, page) {
     const fold = folder(el('div')), { key, name } = chosen();
     openDetails(`${k.name}, ${key ? name.toLowerCase() : range(page)}`,
       fold('trips', 'Trip profit', count(k.trips.length, 'trip'), rupees(k.trip_profit), k.trips.map(t => tripFold(fold, t))),
       fold('costs', 'Expenses', null, rupees(k.profit - k.trip_profit), [...k.lines.map(l => costLine(l, page.trucks.length)),
-        k.month && k.month.full !== k.month.so_far && el('p', { className: 'pad mute' }, `Monthly costs so far ${whole(k.month.so_far)} of ${whole(k.month.full)}.`)].filter(Boolean)),
+        k.month && k.month.full !== k.month.so_far && el('p', { className: 'pad mute' }, `Monthly costs so far ${inRupees(k.month.so_far)} of ${inRupees(k.month.full)}.`)].filter(Boolean)),
       line('Truck profit', k.profit, null, true),
       k.salary_missing ? el('p', { className: 'pad' }, warn('Driver salary not set in Settings')) : null);
   }
@@ -88,15 +88,15 @@ export async function homePage() {
     const folds = [folder(profitCard), folder(checkCard)];
     const state = `${page.final ? 'Final' : 'Provisional'}${page.estimated ? ', estimated' : ''}`;
     profitCard.replaceChildren(folds[0]('profit', 'Profit per truck', el('small', {}, state), String(page.trucks.length), page.trucks.map(k =>
-      row(k.name, [whereIs(k), k.last && count(k.trips.length, 'trip')], el('span', { className: k.profit < 0 ? 'loss' : '' }, whole(k.profit)), () => details(k, page))), 5, 'Add your trucks in Settings first.'));
+      row(k.name, [whereIs(k), k.last && count(k.trips.length, 'trip')], el('span', { className: k.profit < 0 ? 'loss' : '' }, inRupees(k.profit)), () => details(k, page))), 5, 'Add your trucks in Settings first.'));
     checkCard.replaceChildren(folds[1]('review', 'Needs review', null, String(waiting), Object.entries(page.to_check).filter(([, n]) => n).map(([key, n]) =>
       row(CHECKS[key][0], [], String(n), () => { location.href = CHECKS[key][1]; })), 5, 'Nothing to check.'));
 
     const box = (tag, colour, label, figure, props, small) => el(tag, { className: `box ${colour}`, ...props }, el('span', {}, label), ' ', el('b', {}, figure), small && el('small', {}, small));
     const open = card => ({ onclick: () => { card.querySelector('details').open = true; card.scrollIntoView({ block: 'nearest' }); } });
     boxes.replaceChildren(
-      box('button', page.profit < 0 ? 'main red' : 'main green', page.profit < 0 ? 'Loss' : 'Profit', whole(page.profit), open(profitCard), page.checking && 'Still being checked'),
-      box('a', 'blue', 'Trips done', String(page.trips_done), { href: '/trips' }), box('a', 'amber', `Still due${now}`, whole(page.due), { href: '/trips#due' }),
+      box('button', page.profit < 0 ? 'main red' : 'main green', page.profit < 0 ? 'Loss' : 'Profit', inRupees(page.profit), open(profitCard), page.checking && 'Still being checked'),
+      box('a', 'blue', 'Trips done', String(page.trips_done), { href: '/trips' }), box('a', 'amber', `Still due${now}`, inRupees(page.due), { href: '/trips#due' }),
       box('button', 'red', `To review${now}`, String(waiting), open(checkCard)));
   }
 

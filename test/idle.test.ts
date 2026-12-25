@@ -72,3 +72,30 @@ test('idle time that cannot be right is refused', async t => {
   await ok(owner.post('/api/trips', LOAD));
   await refused(owner.post('/api/idle', IDLE), /on a trip/);
 });
+
+test('idle time stays when the unloading before it is corrected', async t => {
+  const owner = await unloaded(t);
+  await ok(owner.post('/api/idle', IDLE));
+  await ok(owner.put('/api/trips/1', { ...LOAD, startedAt: '2026-01-05T08:00', endedAt: '2026-01-07T18:30' }));
+  assert.equal((await parked(owner)).idle.started_at, '2026-01-07T13:00:00.000Z');
+  await ok(owner.post('/api/trips', LOAD));
+  assert.equal((await page(owner)).trips[0].started_at, '2026-01-12T06:00:00.000Z');
+});
+
+test('a missed trip entered later keeps the idle time after it, and a trip that covers idle time ends it', async t => {
+  const owner = await unloaded(t);
+  await ok(owner.post('/api/idle', { ...IDLE, startedAt: '2026-01-09T18:00' }));
+  await ok(owner.post('/api/trips', { ...LOAD, startedAt: '2026-01-07T18:00' }));
+  assert.equal((await parked(owner)).idle, null);
+  await ok(owner.post('/api/unloading', { truckId: '1', endedAt: '2026-01-09T18:00' }));
+  assert.equal((await parked(owner)).idle.started_at, '2026-01-09T12:30:00.000Z');
+  await ok(owner.post('/api/trips', { ...LOAD, startedAt: '2026-01-09T18:00' }));
+  await ok(owner.post('/api/unloading', { truckId: '1', endedAt: '2026-01-11T18:00' }));
+  assert.equal((await parked(owner)).idle, null);
+});
+
+test('tolls from before a truck\'s first trip are not a loss', async t => {
+  const owner = await unloaded(t);
+  await ok(owner.post('/api/statements', { csv: statement(toll({ at: '02-01-2026 10:00:00', id: '1', amount: 5000 }), toll({ at: '08-01-2026 10:00:00', id: '2', amount: 128 })) }));
+  assert.equal((await ok(owner.get('/api/home'))).trucks[0].lines[0].amount, 128_00);
+});

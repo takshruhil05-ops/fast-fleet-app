@@ -43,6 +43,7 @@ test('an insurance refund lowers the cost of the months that are left', () => {
 test('the cost per month is shown while it is typed', () => {
   assert.equal(perMonth(yearly(60000)), rs(5000));
   assert.equal(perMonth(monthly(28000)), rs(28000));
+  assert.equal(perMonth({ every: 'period', amount: rs(3000), starts_on: '2026-01-01', ends_on: '2026-01-10' }), rs(3000));
 });
 
 test('shared costs are split equally, and the shares add up', () => {

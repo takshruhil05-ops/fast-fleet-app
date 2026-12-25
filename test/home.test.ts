@@ -113,15 +113,23 @@ test('a cost that cannot be right is refused with a plain reason', async t => {
 
 test('a month is final once it has ended, its trips are closed and its tolls uploaded', async t => {
   const owner = await fleet(t, '2026-01-31T06:00:00Z'), final = async () => (await home(owner, '2026-01-01', '2026-01-31')).final;
-  const upload = (id: string, last: string) => ok(owner.post('/api/statements', { csv: statement(topUp(`${id}1`, '31-12-2025 09:00:00', 100), topUp(`${id}2`, last, 100)) }));
+  const upload = (id: string, last: string) => ok(owner.post('/api/statements', { csv: statement(topUp(`${id}1`, '01-01-2026 09:00:00', 100), topUp(`${id}2`, last, 100)) }));
   await ok(owner.post('/api/trips', { ...LOAD, freight: '20000', startedAt: '2026-01-10T08:00' }));
   assert.equal(await final(), false);
   await goTo(t, owner, '2026-02-04T06:00:00Z');
   assert.equal(await final(), false);
   await upload('a', '03-02-2026 09:00:00');
-  assert.equal(await final(), true); // the running trip belongs to a later month
+  assert.equal(await final(), true); // the first entry came during the first day, and the running trip belongs to a later month
   await ok(owner.post('/api/unloading', { truckId: '1', endedAt: '2026-01-31T20:00' }));
   assert.equal(await final(), false);
+});
+
+test('a cancelled trip whose fuel is not known keeps the month provisional', async t => {
+  const owner = await fleet(t, '2026-02-04T06:00:00Z');
+  await ok(owner.post('/api/statements', { csv: statement(topUp('1', '01-01-2026 09:00:00', 100), topUp('2', '03-02-2026 09:00:00', 100)) }));
+  await ok(owner.post('/api/trips', { ...LOAD, freight: '20000', startedAt: '2026-01-10T08:00' }));
+  await ok(owner.post('/api/trips/1/cancel', { endedAt: '2026-01-11T08:00', place: 'Town C', compensation: '1000' }));
+  assert.equal((await home(owner, '2026-01-01', '2026-01-31')).final, false);
 });
 
 test('a closed trip corrected in a later month shows when it changed and the old profit', async t => {
