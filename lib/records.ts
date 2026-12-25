@@ -5,7 +5,7 @@ import type { Person } from './people.ts';
 import { updateProfits } from './profit.ts';
 
 /** Table names. They go straight into SQL, so they never come from what a person typed. */
-export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start' | 'statement' | 'top_up' | 'fastag' | 'toll';
+export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start' | 'statement' | 'top_up' | 'fastag' | 'toll' | 'salary' | 'driver_money';
 type Value = string | number | boolean | null;
 export type Values = Record<string, Value>;
 
@@ -18,6 +18,7 @@ const CLASHES: Record<string, string> = {
   trip_driver_exists: 'That driver was not found.',
   expense_truck_exists: 'That truck was not found.',
   payment_driver_exists: 'That driver was not found.',
+  driver_money_driver_exists: 'That driver was not found.',
   refill_truck_exists: 'That truck was not found.',
   refill_driver_exists: 'That driver was not found.',
   fuel_start_truck_exists: 'That truck was not found.',
@@ -56,8 +57,6 @@ export async function transact<T>(db: Db, person: Person | null, run: (tx: Query
 }
 
 /** Adds a record, or changes one when `id` is given. The keys of `values` are column names set by our own code. */
-export const save = (db: Db, { person, ...change }: Change & { person: Person }) => transact(db, person, (_tx, save) => save(change));
-
 async function write(tx: Queryable, person: Person | null, { record, id, values, reason = null }: Change) {
   const columns = Object.keys(values), names = columns.map(c => `"${c}"`), marks = columns.map((_, i) => `$${i + 1}`);
   const log = (recordId: number, old: Values | null, now: Values) => tx.query(

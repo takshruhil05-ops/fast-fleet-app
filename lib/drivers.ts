@@ -1,0 +1,69 @@
+// What is owed to each driver: salaries, money sent to them, and the balance with every line that makes it up.
+import { Ask, Bad } from './bad.ts';
+import type { Db, Queryable } from './db.ts';
+import { runningBalance, salaryFor, workedMonths, type Entry } from './driver-rules.ts';
+import type { Person } from './people.ts';
+import { needMoney, readDay, readId, readMoney, readReason, rupees, today, type Input } from './read.ts';
+import { transact, type Save } from './records.ts';
+
+type Line = Entry & {
+  /** Of the record the line comes from; for something the driver paid for, the expense. */
+  id: number;
+  driver_id: number | null; trip_id: number | null; truck: string | null; route: string | null; what: string | null;
+};
+
+/** Adds the salary of every month that has ended and has none yet. It gives the same result whenever it runs, so it runs before anything reads a balance,
+ * and before Settings change, so that a finished month keeps the salary it had. A truck without a salary waits until one is entered. */
+export async function addSalaries(tx: Queryable, save: Save) {
+  const moves = (await tx.query<{ driver_id: number; at: string; truck_id: number | null }>(
+    `SELECT record_id AS driver_id, at, (new_values->>'truck_id')::int AS truck_id FROM change WHERE record = 'driver' AND new_values ? 'truck_id' ORDER BY id`)).rows;
+  const salaries = new Map((await tx.query<{ id: number; salary: number }>('SELECT id, salary FROM truck WHERE salary IS NOT NULL')).rows.map(t => [t.id, t.salary]));
+  const key = (s: { driver_id: number; truck_id: number; earned_on: string }) => `${s.driver_id} ${s.truck_id} ${s.earned_on}`;
+  const added = new Set((await tx.query<{ driver_id: number; truck_id: number; earned_on: string }>('SELECT driver_id, truck_id, earned_on FROM salary')).rows.map(key));
+  for (const [driver_id, history] of Map.groupBy(moves, m => m.driver_id)) for (const month of workedMonths(history, today())) {
+    const values = { driver_id, truck_id: month.truck_id, earned_on: month.on }, monthly = salaries.get(month.truck_id);
+    if (monthly !== undefined && !added.has(key(values))) await save({ record: 'salary', values: { ...values, amount: salaryFor(monthly, month) } });
+  }
+}
+
+export const driverBalances = (db: Db) => transact(db, null, async (tx, save) => {
+  await addSalaries(tx, save);
+  const lines = Map.groupBy((await tx.query<Line>(
+    `SELECT l.*, k.name AS truck, t.from_place || ' to ' || t.to_place AS route FROM (
+       SELECT 1 AS place, 'salary' AS kind, id, driver_id, earned_on AS "on", amount, truck_id, NULL::int AS trip_id, NULL AS what FROM salary
+       UNION ALL SELECT 2, 'bhatta', id, driver_id, (ended_at AT TIME ZONE 'Asia/Kolkata')::date, bhatta, truck_id, id, NULL FROM trip WHERE ended_at IS NOT NULL AND bhatta > 0
+       UNION ALL SELECT 3, 'expense', e.id, p.driver_id, p.paid_on, p.amount, e.truck_id, e.trip_id, e.what FROM payment p JOIN expense e ON e.id = p.expense_id WHERE p.paid_by = 'driver' AND p.amount > 0
+       UNION ALL SELECT 4, 'refill', id, driver_id, (filled_at AT TIME ZONE 'Asia/Kolkata')::date, paid_amount, truck_id, NULL, NULL FROM refill WHERE paid_by = 'driver' AND paid_amount > 0
+       UNION ALL SELECT 5, 'sent', id, driver_id, sent_on, amount, NULL, NULL, NULL FROM driver_money WHERE amount > 0
+       UNION ALL SELECT 6, 'freight', r.id, t.driver_id, r.received_on, r.amount, t.truck_id, t.id, NULL FROM freight_receipt r JOIN trip t ON t.id = r.trip_id WHERE r.received_by = 'driver' AND r.amount > 0
+     ) l LEFT JOIN trip t ON t.id = l.trip_id LEFT JOIN truck k ON k.id = coalesce(l.truck_id, t.truck_id) ORDER BY l."on", l.place, l.id`)).rows, l => l.driver_id);
+  const drivers = (await tx.query<{ id: number; name: string; truck_id: number | null; truck: string | null; salary_missing: boolean }>(
+    `SELECT d.id, d.name, d.truck_id, k.name AS truck, k.id IS NOT NULL AND k.salary IS NULL AS salary_missing
+     FROM driver d LEFT JOIN truck k ON k.id = d.truck_id ORDER BY d.truck_id NULLS LAST, d.name, d.id`)).rows;
+  return {
+    drivers: drivers.map(d => { const own = runningBalance(lines.get(d.id) ?? []); return { ...d, lines: own, balance: own.at(-1)?.balance ?? 0 }; }),
+    // From trips that name no driver.
+    nobody: runningBalance(lines.get(null) ?? [])
+  };
+});
+
+export const saveDriverMoney = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+  const driver_id = readId(input.driverId, 'That driver was not found.');
+  if (!driver_id) throw new Bad('Choose the driver.');
+  // Lowering saved money to zero is how a wrong entry is taken out until records can be deleted.
+  const amount = id === undefined ? needMoney(input.amount, 'the amount sent') : readMoney(input.amount, 'the amount sent');
+  if (amount === null) throw new Bad('Enter the amount sent. Use 0 if it was never sent.');
+  const old = (await tx.query<{ driver_id: number; amount: number; sent_on: string }>('SELECT driver_id, amount, sent_on FROM driver_money WHERE id = $1', [id])).rows[0];
+  const sent_on = readDay(input.sentOn, 'the money was sent') ?? old?.sent_on ?? today(), values = { driver_id, amount, sent_on };
+  const unchanged = old && old.driver_id === driver_id && old.amount === amount && old.sent_on === sent_on;
+  if (amount && !unchanged && input.notSame !== true
+    && (await tx.query('SELECT 1 FROM driver_money WHERE driver_id = $1 AND amount = $2 AND sent_on = $3 AND id IS DISTINCT FROM $4', [driver_id, amount, sent_on, id ?? null])).rows.length)
+    throw new Ask(`${rupees(amount)} on this date is already saved for this driver. Is this the same one?`, 'notSame', ['Yes, do not add', 'No, add it']);
+  return save({ record: 'driver_money', id, values, reason: readReason(input) });
+});
+
+export const changeSalary = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (_tx, save) => {
+  const amount = readMoney(input.amount, 'the salary');
+  if (amount === null) throw new Bad('Enter the salary. Use 0 if there was none.');
+  return save({ record: 'salary', id, values: { amount }, reason: readReason(input) });
+});

@@ -63,7 +63,7 @@ async function oneTrip(q: Queryable, id: number) {
 
 export const tripsPage = async (db: Db) => ({
   trips: await loadTrips(db, null, true),
-  trucks: (await db.query('SELECT id, name, fuel, tata_from IS NOT NULL AND tata_until IS NULL AS tata FROM truck ORDER BY id')).rows,
+  trucks: (await db.query('SELECT id, name, fuel, bhatta, tata_from IS NOT NULL AND tata_until IS NULL AS tata FROM truck ORDER BY id')).rows,
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
 
@@ -181,13 +181,14 @@ function readWhy(input: Input) {
 export const unload = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
   const truckId = readId(input.truckId, NO_TRUCK);
   if (!truckId) throw new Bad('Choose the truck.');
-  const trip = (await tx.query<TripRow>('SELECT * FROM trip WHERE truck_id = $1 AND ended_at IS NULL', [truckId])).rows[0];
+  const trip = (await tx.query<TripRow & { usual_bhatta: number | null }>(
+    'SELECT t.*, k.bhatta AS usual_bhatta FROM trip t JOIN truck k ON k.id = t.truck_id WHERE t.truck_id = $1 AND t.ended_at IS NULL', [truckId])).rows[0];
   if (!trip) throw new Bad('This truck has no running trip.');
   const ended_at = readTime(input.endedAt, 'of unloading') ?? thisMinute();
   if (ended_at < trip.started_at) throw new Bad('Unloading cannot be before the trip began.');
   const odometer_km = readOdometer(input);
   await askAboutOdometer(tx, input, truckId, ended_at, odometer_km, trip.id);
-  const saved = await save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km, bhatta: readBhatta(input) } });
+  const saved = await save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km, bhatta: input.bhatta === undefined ? trip.usual_bhatta : readBhatta(input) } });
   await updateCosts(tx, save, truckId, `${route(trip)} was unloaded`);
   return saved;
 });

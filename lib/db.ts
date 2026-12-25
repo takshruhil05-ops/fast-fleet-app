@@ -323,7 +323,24 @@ const STEPS = [
      ADD COLUMN fuel_by text CHECK (fuel_by IN ('tata', 'mileage')); -- what the fuel figure was worked out from
    UPDATE trip SET fuel_by = 'mileage' WHERE fuel_milli IS NOT NULL;
    ALTER TABLE change ALTER COLUMN person_id DROP NOT NULL; -- empty when the app did it by itself`,
-  `ALTER TABLE truck ADD COLUMN tata_until timestamptz; -- when Tata was turned off again; empty while it is on. What it saw before then still counts`
+  `ALTER TABLE truck ADD COLUMN tata_until timestamptz; -- when Tata was turned off again; empty while it is on. What it saw before then still counts`,
+  `ALTER TABLE truck ADD COLUMN bhatta integer CHECK (bhatta >= 0), -- driver pay for each trip and each month; empty until someone enters it, and 0 means none
+     ADD COLUMN salary integer CHECK (salary >= 0);
+   CREATE TABLE salary ( -- one driver's salary for a month on one truck; it lowers that truck's monthly profit
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     driver_id integer NOT NULL REFERENCES driver,
+     truck_id integer NOT NULL REFERENCES truck,
+     earned_on date NOT NULL, -- the last day of the month
+     amount integer NOT NULL CHECK (amount >= 0),
+     UNIQUE (driver_id, truck_id, earned_on)
+   );
+   CREATE TABLE driver_money ( -- money the owner sent a driver; never a cost
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     driver_id integer NOT NULL CONSTRAINT driver_money_driver_exists REFERENCES driver,
+     amount integer NOT NULL CHECK (amount >= 0),
+     sent_on date NOT NULL
+   );
+   CREATE INDEX driver_money_driver ON driver_money (driver_id);`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

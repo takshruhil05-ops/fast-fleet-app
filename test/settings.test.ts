@@ -9,7 +9,7 @@ test('a truck is saved with its number tidied and its tank in whole grams', asyn
   const made = await owner.post('/api/trucks', { ...TRUCK, name: ' Truck 1 ', registration: 'hr 00-t 0001' });
   assert.equal(made.status, 200);
   assert.deepEqual((await owner.get('/api/settings')).json.trucks,
-    [{ id: made.json.id, name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', full_tank_milli: 75500, tata_from: null, tata_until: null, tata: false }]);
+    [{ id: made.json.id, name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', full_tank_milli: 75500, bhatta: null, salary: null, tata_from: null, tata_until: null, tata: false }]);
 });
 
 test('editing a truck keeps the old values, with the reason, date and person', async t => {

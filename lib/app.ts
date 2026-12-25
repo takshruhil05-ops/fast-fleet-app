@@ -2,6 +2,7 @@ import http, { type IncomingMessage } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
+import { changeSalary, driverBalances, saveDriverMoney } from './drivers.ts';
 import { expensesPage, saveExpense, savePayment } from './expenses.ts';
 import { addTag, fastagPage, listTolls, placeTolls, removeTag, saveTag, saveTollKind, uploadStatement } from './fastag.ts';
 import { fuelPage, saveRefill, saveStart, startHistory } from './fuel.ts';
@@ -25,7 +26,7 @@ const FILES: Record<string, File> = {
   ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
   '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript'],
   '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript'],
-  '/fuel.js': ['fuel.js', 'text/javascript'], '/fastag.js': ['fastag.js', 'text/javascript']
+  '/drivers.js': ['drivers.js', 'text/javascript'], '/fuel.js': ['fuel.js', 'text/javascript'], '/fastag.js': ['fastag.js', 'text/javascript']
 };
 
 type Request = { person: Person; id: number; input: Input };
@@ -84,6 +85,12 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
       { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'expenses', run: ({ id }) => history(db, record, id) })),
     ...(['trip', 'truck', 'tag'] as const).map((owner): Route => (
       { method: 'GET', path: new RegExp(`^/api/${owner}s/(\\d{1,9})/tolls$`), needs: 'expenses', run: ({ id }) => listTolls(db, owner, id) })),
+    { method: 'GET', path: /^\/api\/driver-balances$/, needs: 'drivers', run: () => driverBalances(db) },
+    { method: 'POST', path: /^\/api\/driver-money$/, needs: 'drivers', run: ({ person, input }) => saveDriverMoney(db, person, input) },
+    { method: 'PUT', path: /^\/api\/driver-money\/(\d{1,9})$/, needs: 'drivers', run: ({ person, id, input }) => saveDriverMoney(db, person, input, id) },
+    { method: 'PUT', path: /^\/api\/salaries\/(\d{1,9})$/, needs: 'drivers', run: ({ person, id, input }) => changeSalary(db, person, id, input) },
+    ...([['driver-money', 'driver_money'], ['salaries', 'salary']] as const).map(([name, record]): Route => (
+      { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'drivers', run: ({ id }) => history(db, record, id) })),
     { method: 'GET', path: /^\/api\/fuel$/, needs: 'fuel', run: () => fuelPage(db) },
     { method: 'POST', path: /^\/api\/refills$/, needs: 'fuel', run: ({ person, input }) => saveRefill(db, person, input) },
     { method: 'PUT', path: /^\/api\/refills\/(\d{1,9})$/, needs: 'fuel', run: ({ person, id, input }) => saveRefill(db, person, input, id) },

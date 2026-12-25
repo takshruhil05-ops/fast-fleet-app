@@ -1,0 +1,68 @@
+import { api, box, dayField, el, historyOf, moneyField, openDetails, openForm, paiseIn, reasonField, row, rupees, selectField, shortDay, today, typed, warn } from './page.js';
+
+const KIND = { salary: 'Salary', bhatta: 'Bhatta', refill: 'Fuel paid by driver', sent: 'Money sent', freight: 'Freight collected' };
+
+/** The driver part of the Expenses page. `store` saves an entry and reloads the page; `openExpense` shows one expense. */
+export function driversCard(store, openExpense) {
+  const list = el('div');
+  let drivers = [], nobody = [];
+  const owed = balance => balance < 0 ? 'Driver owes you' : 'Owed to driver';
+  const titleOf = d => d.truck ? `${d.name}, ${d.truck}` : d.name;
+
+  async function refresh() {
+    ({ drivers, nobody } = await api('GET', '/api/driver-balances'));
+    // A driver who has left stays in the list only while there is something to see.
+    const shown = drivers.filter(d => d.truck_id !== null || d.lines.length);
+    list.replaceChildren(
+      ...shown.map(d => row(d.name, [d.truck ?? 'No truck now', d.salary_missing && warn('Salary not set in Settings')],
+        el('span', {}, rupees(Math.abs(d.balance)), el('small', {}, owed(d.balance))), () => details(d))),
+      ...(nobody.length ? [row('No driver', [warn('Choose the driver on these trips')], String(nobody.length), () => openDetails('No driver', ...nobody.map(l => lineOf(l))))] : []));
+    if (!shown.length && !nobody.length) list.append(el('p', { className: 'pad mute' }, 'Add your drivers in Settings first.'));
+  }
+
+  /** One line of a balance. Tapping it opens the record it comes from. */
+  function lineOf(l, driver) {
+    const open = {
+      salary: () => editSalary(l, driver), sent: () => sendMoney(driver, l), expense: () => openExpense(l.id),
+      bhatta: () => { location.href = `/trips?trip=${l.trip_id}`; }, freight: () => { location.href = `/trips?trip=${l.trip_id}`; }, refill: () => { location.href = '/fuel'; }
+    }[l.kind];
+    return el('button', { className: 'line', onclick: open }, el('span', {}, l.what ?? KIND[l.kind], el('small', {}, [shortDay(l.on), l.route ?? l.truck].filter(Boolean).join(', '))),
+      el('span', { className: 'fuel-sum' }, rupees(l.change), driver && el('small', {}, `Balance ${rupees(l.balance)}`)));
+  }
+  function details(d) {
+    openDetails(titleOf(d),
+      el('div', { className: 'line total' }, el('span', {}, owed(d.balance)), el('span', {}, rupees(Math.abs(d.balance)))),
+      el('div', { className: 'pad' }, el('button', { className: 'go full', onclick: () => sendMoney(d) }, 'Money to driver')),
+      ...(d.lines.length ? d.lines.toReversed().map(l => lineOf(l, d)) : [el('p', { className: 'pad mute' }, 'Nothing here yet.')]));
+  }
+
+  function sendMoney(driver, sent) {
+    const pick = selectField('Driver', 'driverId', [['', 'Choose'], ...drivers.map(d => [d.id, titleOf(d)])], driver?.id);
+    const amount = moneyField('Amount sent', 'amount', sent ? String(sent.amount / 100) : ''), info = el('p', { className: 'mute' });
+    const update = () => {
+      const chosen = drivers.find(d => d.id === Number(box(pick, 'driverId').value));
+      const before = chosen && chosen.balance + (sent && chosen.id === driver.id ? sent.amount : 0), after = before - paiseIn(box(amount, 'amount'));
+      info.textContent = chosen ? `${owed(before)} now ${rupees(Math.abs(before))}. After this: ${after < 0 === before < 0 ? '' : `${owed(after).toLowerCase()} `}${rupees(Math.abs(after))}.` : '';
+    };
+    for (const field of [pick, amount]) field.addEventListener('input', update);
+    update();
+    openForm({
+      title: sent ? 'Edit money to driver' : 'Money to driver',
+      fields: [pick, amount, info, dayField('Sent on', 'sentOn', sent?.on ?? today()), sent && el('p', { className: 'mute' }, 'To remove it, enter 0.'), sent && reasonField()],
+      extra: sent && historyOf(`/api/driver-money/${sent.id}`, { driver_id: driver.id, amount: sent.amount, sent_on: sent.on }, (key, value) => ({
+        driver_id: () => ['Driver', drivers.find(d => d.id === value)?.name ?? 'unknown'], amount: () => ['Amount', rupees(value)], sent_on: () => ['Sent on', shortDay(value)]
+      })[key]()),
+      save: values => store(sent ? 'PUT' : 'POST', `/api/driver-money${sent ? `/${sent.id}` : ''}`, values, sent ? 'Money to driver changed.' : `Money to driver saved: ${drivers.find(d => String(d.id) === values.driverId)?.name}.`)
+    });
+  }
+  function editSalary(line, driver) {
+    openForm({
+      title: `Salary, ${driver.name}`,
+      fields: [moneyField(`Salary to ${shortDay(line.on)}`, 'amount', typed(line.amount) || '0'), reasonField()],
+      extra: historyOf(`/api/salaries/${line.id}`, { amount: line.amount }, (key, value) => ({ amount: ['Salary', rupees(value)] })[key]),
+      save: values => store('PUT', `/api/salaries/${line.id}`, values, 'Salary changed.')
+    });
+  }
+
+  return { refresh, sendMoney: () => sendMoney(), card: el('section', { className: 'card' }, el('h2', {}, 'Driver balances'), list) };
+}

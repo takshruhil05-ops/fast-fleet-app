@@ -1,11 +1,12 @@
 import { dayInIndia, groupExpenses, leftToPay, leftWithout, sum } from './expense-rules.js';
+import { driversCard } from './drivers.js';
 import { fastagCard } from './fastag.js';
 import { api, box, choiceField, count, dayField, driverField, el, firstFew, folder, historyOf, moneyField, moreFields, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
 
 const GROUP = { trip: 'Trip expenses', truck: 'Truck expenses', other: 'Other expenses' };
 
 export async function expensesPage() {
-  const { notice, done, store } = saver(refresh), fastag = fastagCard(store);
+  const { notice, done, store } = saver(refresh), fastag = fastagCard(store), driverMoney = driversCard(store, id => details(data.expenses.find(e => e.id === id)));
   const groupsBox = el('div'), billsBox = el('div'), billsTotal = el('b');
   let data = { expenses: [], trips: [], trucks: [], drivers: [] };
   const nameOf = (list, id, none) => id == null ? none : list.find(x => x.id === id)?.name ?? 'unknown';
@@ -16,7 +17,7 @@ export async function expensesPage() {
   const place = e => e.counts_in === 'trip' ? tripName(e.trip_id) : e.counts_in === 'truck' ? truckName(e.truck_id) : 'Other';
 
   async function refresh() {
-    [data] = await Promise.all([api('GET', '/api/expenses'), fastag.refresh()]);
+    [data] = await Promise.all([api('GET', '/api/expenses'), fastag.refresh(), driverMoney.refresh()]);
     const bills = data.expenses.filter(e => e.left > 0);
     billsTotal.textContent = rupees(sum(bills.map(e => ({ amount: e.left }))));
     billsBox.replaceChildren(...firstFew(bills.map(e => row(e.what, [`${place(e)}, ${shortDay(e.spent_on)}`, `Full bill ${rupees(e.amount)}`], rupees(e.left), () => details(e)))));
@@ -138,9 +139,9 @@ export async function expensesPage() {
   if (wanted) { history.replaceState(null, '', '/expenses'); editExpense(undefined, wanted); }
   return [
     notice, done,
-    el('div', { className: 'acts wide' }, el('button', { className: 'go', onclick: () => editExpense() }, 'Add expense'), el('button', { onclick: () => editDiary() }, 'Diary total'), el('button', { onclick: fastag.upload }, 'Upload FASTag statement')),
+    el('div', { className: 'acts wide' }, el('button', { className: 'go', onclick: () => editExpense() }, 'Add expense'), el('button', { onclick: () => editDiary() }, 'Diary total'), el('button', { onclick: driverMoney.sendMoney }, 'Money to driver'), el('button', { onclick: fastag.upload }, 'Upload FASTag statement')),
     el('section', { className: 'card' }, el('h2', {}, 'Expenses'), groupsBox),
     el('section', { className: 'card' }, el('h2', { className: 'split' }, 'Bills left to pay ', billsTotal), billsBox),
-    fastag.card
+    driverMoney.card, fastag.card
   ];
 }

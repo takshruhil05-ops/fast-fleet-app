@@ -1,4 +1,4 @@
-import { api, dateTime, el, historyOf, openForm, saver, textField, tickField, units, warn } from './page.js';
+import { api, dateTime, el, historyOf, moneyField, openForm, rupees, saver, textField, tickField, units, warn } from './page.js';
 
 const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${units(fuel)}`;
 
@@ -48,6 +48,7 @@ export async function settingsPage() {
   const store = (kind, record, values) => send(record ? 'PUT' : 'POST', `/api/${kind}s${record ? `/${record.id}` : ''}`, values, 'Saved.');
   const reason = record => record && textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
 
+  const pay = paise => paise == null ? '' : String(paise / 100), payWas = paise => paise == null ? 'not set' : rupees(paise);
   function editTruck(truck) {
     const tankUnit = el('span', {}, units(truck?.fuel));
     const fuel = name => el('label', {}, el('input', { type: 'radio', name: 'fuel', value: name, checked: truck?.fuel === name, onchange: () => { tankUnit.textContent = units(name); } }), name);
@@ -59,11 +60,11 @@ export async function settingsPage() {
         textField('Name', 'name', truck?.name ?? `Truck ${trucks.length + 1}`),
         textField('Truck number', 'registration', truck?.registration, { autocapitalize: 'characters', maxLength: 20 }),
         el('fieldset', {}, el('legend', {}, 'Fuel'), el('div', { className: 'choices' }, fuel('CNG'), fuel('Diesel'))),
-        tankBox, tickField('Uses Tata', 'tata', truck?.tata ?? false),
+        tankBox, moneyField('Driver bhatta per trip', 'bhatta', pay(truck?.bhatta)), moneyField('Driver salary per month', 'salary', pay(truck?.salary)), tickField('Uses Tata', 'tata', truck?.tata ?? false),
         el('p', { className: 'mute' }, 'Tata changes apply from the next trip.'), reason(truck)
       ],
       extra: truck && historyOf(`/api/trucks/${truck.id}`, truck, (key, value, then) => ({
-        name: ['Name', value], registration: ['Truck number', value], fuel: ['Fuel', value], full_tank_milli: ['Full tank', tank(value, then.fuel)], tata_from: ['Uses Tata since', value ? dateTime(value) : 'never'], tata_until: ['Tata turned off', value ? dateTime(value) : 'no']
+        name: ['Name', value], registration: ['Truck number', value], fuel: ['Fuel', value], full_tank_milli: ['Full tank', tank(value, then.fuel)], bhatta: ['Bhatta per trip', payWas(value)], salary: ['Salary per month', payWas(value)], tata_from: ['Uses Tata since', value ? dateTime(value) : 'never'], tata_until: ['Tata turned off', value ? dateTime(value) : 'no']
       })[key]),
       save: values => store('truck', truck, values)
     });

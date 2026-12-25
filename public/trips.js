@@ -138,7 +138,7 @@ export async function tripsPage() {
   })[key]();
 
   const odometerLabel = truckId => trucks.find(t => t.id === truckId)?.tata ? 'Odometer in km (blank uses Tata)' : 'Odometer in km, if known';
-  const bhattaField = value => money('Driver bhatta, if known', 'bhatta', value == null ? '' : String(value / 100));
+  const bhattaField = value => money('Driver bhatta', 'bhatta', value == null ? '' : String(value / 100));
   function editTrip(trip) {
     const cancelled = trip?.stage === 'cancelled', rule = (source, freight) => source ? platformFee(source, freight) : 0;
     const truck = selectField('Truck', 'truckId', [['', 'Choose'], ...trucks.map(t => [t.id, !trip && runningOn(t.id) ? `${t.name} (still on ${route(runningOn(t.id))})` : t.name])], trip?.truck_id);
@@ -192,11 +192,19 @@ export async function tripsPage() {
   function unloading(truckId) {
     const running = trips.filter(t => t.stage === 'running');
     const chosen = truckId ?? (running.length === 1 ? running[0].truck_id : ''), odometer = odometerField(null, odometerLabel(chosen));
+    const usual = id => trucks.find(t => t.id === id)?.bhatta, bhatta = bhattaField(usual(chosen));
+    let own = false;
+    bhatta.addEventListener('input', () => { own = true; });
+    const follow = e => {
+      const id = Number(e.target.value), pay = usual(id);
+      odometer.firstChild.textContent = odometerLabel(id);
+      if (!own) box(bhatta, 'bhatta').value = pay == null ? '' : String(pay / 100);
+    };
     openForm({
       title: 'Unloading complete',
       fields: [
-        selectField('Truck', 'truckId', [['', 'Choose'], ...trucks.map(t => [t.id, `${t.name}: ${runningOn(t.id) ? route(runningOn(t.id)) : 'no running trip'}`])], chosen, { onchange: e => { odometer.firstChild.textContent = odometerLabel(Number(e.target.value)); } }),
-        time('Unloaded on', 'endedAt', localTime(Date.now())), odometer, bhattaField()
+        selectField('Truck', 'truckId', [['', 'Choose'], ...trucks.map(t => [t.id, `${t.name}: ${runningOn(t.id) ? route(runningOn(t.id)) : 'no running trip'}`])], chosen, { onchange: follow }),
+        time('Unloaded on', 'endedAt', localTime(Date.now())), odometer, bhatta
       ],
       save: values => store('POST', '/api/unloading', values, `Unloaded: ${route(runningOn(Number(values.truckId)) ?? { from_place: '', to_place: '' })}.`)
     });
@@ -275,6 +283,8 @@ export async function tripsPage() {
   }
 
   await refresh();
+  const wanted = trips.find(t => String(t.id) === new URLSearchParams(location.search).get('trip'));
+  if (wanted) { history.replaceState(null, '', '/trips'); details(wanted); }
   return [
     notice, done,
     el('div', { className: 'acts wide' }, el('button', { className: 'go', onclick: () => editTrip() }, 'New trip'), el('button', { onclick: () => unloading() }, 'Unloading complete'), el('button', { onclick: () => receiveFreight() }, 'Freight received')),
