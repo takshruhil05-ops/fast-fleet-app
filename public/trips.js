@@ -1,4 +1,4 @@
-import { amountOf, api, box, choiceField, count, dateTime, dayField as day, el, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, time, today, typed, warn } from './page.js';
+import { amountOf, api, box, choiceField, count, dateTime, dayField as day, el, facts, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, today, typed, warn } from './page.js';
 import { MISSING, platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
 const daysSince = day => Math.round((Date.parse(today()) - Date.parse(day)) / 86_400_000);
@@ -10,7 +10,7 @@ const LINE = { extra: 'Extra', deduction: 'Deduction' };
 
 export async function tripsPage() {
   const { notice, done, store } = saver(refresh);
-  const tripsBox = el('div'), dueBox = el('div'), dueTotal = el('b');
+  const runningBox = el('section', { className: 'tiles' }), tripsBox = el('div'), dueBox = el('div'), dueTotal = el('b');
   let trips = [], trucks = [], drivers = [];
   const truckName = id => trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
   const fuelOf = id => trucks.find(t => t.id === id)?.fuel;
@@ -23,18 +23,24 @@ export async function tripsPage() {
       const list = trips.filter(t => t.stage === stage);
       return list.length ? el('details', { className: 'group', open }, el('summary', {}, title, el('span', { className: 'count' }, String(list.length))), ...list.map(tripRow)) : null;
     };
-    tripsBox.replaceChildren(...[group('running', 'Running', true), group('delivered', 'Provisional', true), group('closed', 'Closed', false), group('cancelled', 'Cancelled', false)].filter(Boolean));
-    if (!trips.length) tripsBox.append(el('p', { className: 'pad mute' }, trucks.length ? 'No trips yet.' : 'Add your trucks in Settings first.'));
+    tripsBox.replaceChildren(...[group('delivered', 'Provisional', true), group('closed', 'Closed', false), group('cancelled', 'Cancelled', false)].filter(Boolean));
+    const running = trips.filter(t => t.stage === 'running');
+    runningBox.replaceChildren(...(running.length ? [el('h2', {}, 'Running now'), ...running.map(runningTile)] : []));
+    if (running.length === trips.length) tripsBox.append(el('p', { className: 'pad mute' }, !trucks.length ? 'Add your trucks in Settings first.' : trips.length ? 'None yet.' : 'No trips yet.'));
     const due = trips.filter(t => t.stage !== 'running' && t.due > 0).sort((a, b) => (a.due_on ?? '9').localeCompare(b.due_on ?? '9') || a.ended_at.localeCompare(b.ended_at));
     dueTotal.textContent = rupees(due.reduce((sum, t) => sum + t.due, 0));
     dueBox.replaceChildren(...due.map(t => row(route(t), [`${truckName(t.truck_id)}, ${t.source}`, dueText(t), lateProof(t)], rupees(t.due), () => details(t))));
     if (!due.length) dueBox.append(el('p', { className: 'pad mute' }, 'Nothing due.'));
   }
+  const dueFact = t => t.due < 0 ? [overText(t).replace(/^./, c => c.toUpperCase()), rupees(-t.due)] : ['Still due', rupees(t.due)];
+  const fuelFact = t => [t.stage === 'running' ? 'Fuel so far' : 'Fuel used', t.fuel_milli === null || (t.stage === 'running' && !t.fuel_milli) ? '–' : amountOf(Math.round(t.fuel_milli / 100) * 100, fuelOf(t.truck_id))];
+  const runningTile = t => tile(() => details(t), el('span', { className: 'about' }, el('strong', {}, route(t)), ' ', el('small', {}, `${truckName(t.truck_id)}, since ${shortDay(t.started_at)}`)),
+    facts(fuelFact(t), ['Costs so far', rupees(Math.round(t.spent / 100) * 100)], dueFact(t)));
   const tripRow = t => row(route(t), [
-    `${truckName(t.truck_id)}, ${t.stage === 'running' ? 'since' : t.stage === 'cancelled' ? 'cancelled' : 'unloaded'} ${shortDay(t.ended_at ?? t.started_at)}`,
+    `${truckName(t.truck_id)}, ${t.stage === 'cancelled' ? 'cancelled' : 'unloaded'} ${shortDay(t.ended_at ?? t.started_at)}`,
     t.due > 0 ? `${rupees(t.due)} still due` : t.due < 0 ? `${rupees(-t.due)} ${overText(t)}` : 'Fully settled',
     lateProof(t), ...(t.stage === 'closed' ? t.missing.filter(name => name !== 'freight').map(name => warn(MISSING[name])) : []), t.can_close && el('small', { className: 'ready' }, 'Ready to close')
-  ], t.stage === 'running' ? '›' : el('span', {}, rupees(t.profit), el('small', {}, labelsFor(t).join(', '))), () => details(t));
+  ], el('span', {}, rupees(t.profit), el('small', {}, labelsFor(t).join(', '))), () => details(t));
 
   /** The words beside a profit. A closed trip can still be estimated. */
   const labelsFor = t => [t.stage === 'delivered' && 'Provisional', t.stage === 'closed' && 'Closed', t.stage === 'cancelled' && (t.missing.length ? 'Result so far' : 'Result'), t.estimated && 'Estimated'].filter(Boolean);
@@ -69,6 +75,7 @@ export async function tripsPage() {
     const total = (label, amount, ...small) => el('div', { className: 'line total' }, el('span', {}, label, ...small), el('span', {}, rupees(amount)));
     const heading = text => el('h3', { className: 'pad' }, text), running = t.stage === 'running', ofTrip = e => e.counts_in === 'trip';
     openDetails(route(t),
+      el('div', { className: 'pad' }, facts([running ? 'Costs so far' : cancelled ? 'Result' : 'Profit', rupees(running ? t.spent : t.profit), !running && t.estimated && 'estimated'], dueFact(t), fuelFact(t))),
       el('p', { className: 'pad mute' }, `${truckName(t.truck_id)}, driver ${driverName(t.driver_id)}, ${t.source}. ${STAGE[t.stage]}${cancelled ? ` at ${t.cancel_place}` : ''}. `,
         `Began ${dateTime(t.started_at)}${t.ended_at ? `, ended ${dateTime(t.ended_at)}` : ''}.${t.closed_at ? ` Closed ${dateTime(t.closed_at)}.` : ''}${t.stops ? ` Stops: ${t.stops}.` : ''}`),
       labelsOf(t),
@@ -271,7 +278,8 @@ export async function tripsPage() {
   return [
     notice, done,
     el('div', { className: 'acts wide' }, el('button', { className: 'go', onclick: () => editTrip() }, 'New trip'), el('button', { onclick: () => unloading() }, 'Unloading complete'), el('button', { onclick: () => receiveFreight() }, 'Freight received')),
-    el('section', { className: 'card' }, el('h2', {}, 'Trips'), tripsBox),
+    runningBox,
+    el('section', { className: 'card' }, el('h2', {}, 'Finished trips'), tripsBox),
     el('section', { className: 'card' }, el('h2', { className: 'split' }, 'Money still due ', dueTotal), dueBox)
   ];
 }

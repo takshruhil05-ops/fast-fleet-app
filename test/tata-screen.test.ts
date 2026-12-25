@@ -35,7 +35,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
       await tata.save([v], Date.parse(`${String(v.eventDateTime).slice(0, 19)}Z`) + 60_000);
 
     await page.getByRole('link', { name: 'Fuel' }).click();
-    await page.getByRole('button', { name: /Truck 1.*40%, 36 kg/ }).waitFor();
+    await page.getByRole('button', { name: /Truck 1.*36 kg.*40%/ }).waitFor();
     await look('fuel-tata');
     await page.getByRole('button', { name: /54 kg refill found/ }).click();
     assert.equal(await form.getByLabel('Odometer in km').inputValue(), '1400');

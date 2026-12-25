@@ -34,7 +34,7 @@ screenTest('starting fuel and a full refill are entered, and the trip shows its 
   await form.getByLabel('Rough mileage in km per kg').fill('8');
   await look('fuel-start');
   await save.click();
-  await page.getByRole('button', { name: /Truck 1.*8 km per kg.*50 kg/ }).waitFor();
+  await page.getByRole('button', { name: /Truck 1.*50 kg.*in the tank.*8 km per kg/ }).waitFor();
 
   await page.getByRole('button', { name: 'Add refill' }).click();
   await form.locator('[name=truckId]').selectOption('Truck 1');
@@ -52,7 +52,7 @@ screenTest('starting fuel and a full refill are entered, and the trip shows its 
   await page.getByText('Refill saved: 55 kg for Truck 1.').waitFor();
   await look('fuel');
 
-  await page.getByRole('button', { name: /Truck 1.*7\.27 km per kg.*in the tank/ }).click();
+  await page.getByRole('button', { name: /Truck 1.*in the tank.*7\.27 km per kg/ }).click();
   await form.getByText('₹92.75 per kg').waitFor();
   await form.getByText('Left in the tank').waitFor();
   await look('fuel-balance');

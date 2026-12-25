@@ -1,4 +1,4 @@
-import { amountOf, api, box, dateTime, el, firstFew, historyOf, kilometres, localTime, mileageOf as mileage, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, time, typed, unit, units, warn } from './page.js';
+import { amountOf, api, box, dateTime, el, facts, firstFew, fuelMeter, historyOf, kilometres, localTime, mileageOf as mileage, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, typed, unit, units, warn } from './page.js';
 
 const plain = milli => String(milli / 1000);
 const quantityField = (label, name, value) => textField(label, name, value, { inputMode: 'decimal', maxLength: 9 });
@@ -6,23 +6,31 @@ const relabel = (field, text) => { field.firstChild.textContent = text; };
 
 export async function fuelPage() {
   const { notice, done, store } = saver(refresh);
-  const trucksBox = el('div'), checksBox = el('div'), checksCount = el('b'), refillsBox = el('div');
+  const trucksBox = el('div', { className: 'tiles' }), checksBox = el('div'), checksCount = el('b'), refillsBox = el('div');
   let trucks = [], found = [], moving = [], refills = [], trips = [], drivers = [];
   const truckOf = id => trucks.find(t => t.id === id), driverName = id => id == null ? 'none' : drivers.find(d => d.id === id)?.name ?? 'an unknown driver';
   const percent = value => `${Math.round(value)}%`;
-  /** What Tata says about a truck now, in small lines. */
-  const tataLines = ({ tata, fuel }) => !tata ? [] : [
-    tata.live ? `${mileage(tata.live.mileage, fuel)} live${tata.live.estimated ? ', estimated' : ''}` : 'Mileage shows after 100 km',
-    tata.silent && warn('No Tata data for 2 hours. Possible cause: tracker unplugged or no network')];
-  const levelOf = ({ tata, fuel }) => el('span', {}, tata.quantity_milli === null ? percent(tata.percent) : `${percent(tata.percent)}, ${amountOf(Math.round(tata.quantity_milli / 100) * 100, fuel)}`, el('small', {}, `Tata, ${dateTime(tata.at)}`));
+  const round = milli => Math.round(milli / 100) * 100;
+  const silent = truck => truck.tata?.silent && warn('No Tata data for 2 hours. Possible cause: tracker unplugged or no network');
+  const estimated = truck => truck.tata?.live ? truck.tata.live.estimated && 'estimated' : !truck.learned && 'rough';
+  /** The fuel in a truck now: from Tata if it reads the truck, else from the fuel balance. */
+  function fuelNow({ tata, start, balance, fuel, full_tank_milli: tank }) {
+    if (tata?.at) return { percent: tata.percent, amount: tata.quantity_milli === null ? percent(tata.percent) : amountOf(round(tata.quantity_milli), fuel), note: `${tata.quantity_milli === null ? '' : `${percent(tata.percent)}, `}${dateTime(tata.at)}` };
+    if (!start) return null;
+    const left = Math.max(0, balance.left.quantity);
+    return { percent: tank ? left / tank * 100 : null, amount: amountOf(left, fuel), note: 'in the tank' };
+  }
+  function truckTile(t) {
+    const now = fuelNow(t);
+    return tile(() => details(t), now?.percent != null && fuelMeter(now.percent),
+      el('span', { className: 'about' }, el('strong', {}, t.name), ' ', now && el('b', { className: 'big' }, now.amount), ' ', now && el('small', {}, now.note), ' ', !t.start && warn('Starting fuel missing'), ' ', silent(t)),
+      (t.start || t.tata?.live) && facts(['Mileage', mileage(t.tata?.live?.mileage ?? t.average, t.fuel), estimated(t)], t.start && [`Price per ${unit(t.fuel)}`, rupees(t.price)]));
+  }
 
   async function refresh() {
     ({ trucks, found, moving, refills, trips, drivers } = await api('GET', '/api/fuel'));
-    trucksBox.replaceChildren(...trucks.map(t => t.start
-      ? row(t.name, [...(t.tata ? tataLines(t) : []), (!t.tata || t.learned > 0) && `${mileage(t.average, t.fuel)}, ${t.learned ? 'from full refills' : 'rough'}`, `${rupees(t.price)} per ${unit(t.fuel)}`],
-        t.tata?.at ? levelOf(t) : el('span', {}, amountOf(Math.max(0, t.balance.left.quantity), t.fuel), el('small', {}, 'in the tank')), () => details(t))
-      : row(t.name, [...tataLines(t), warn('Starting fuel missing')], t.tata?.at ? levelOf(t) : '›', () => details(t))));
-    if (!trucks.length) trucksBox.append(el('p', { className: 'pad mute' }, 'Add your trucks in Settings first.'));
+    trucksBox.replaceChildren(...trucks.map(truckTile));
+    if (!trucks.length) trucksBox.append(el('p', { className: 'mute' }, 'Add your trucks in Settings first.'));
 
     const checks = [
       ...found.map(f => row(`${truckOf(f.truck_id).name}, ${dateTime(f.at)}`, [`${amountOf(Math.round(f.quantity_milli / 100) * 100, truckOf(f.truck_id).fuel)} refill found.`, 'Tap to enter the bill.'], '›', () => editRefill(null, f))),
@@ -51,8 +59,8 @@ export async function fuelPage() {
       el('span', { className: 'fuel-sum' }, rupees(sign * part.value), el('small', {}, `${sign < 0 && part.quantity ? '−' : ''}${amountOf(part.quantity, fuel)}`)));
     const own = trips.filter(t => t.truck_id === truck.id && t.fuel_milli !== null);
     openDetails(truck.name,
-      truck.tata && el('p', { className: 'pad mute' }, ...tataLines(truck).filter(Boolean).flatMap(line => [line, '. '])),
-      el('p', { className: 'pad mute' }, `${mileage(truck.average, fuel)}, ${truck.learned ? 'from full refills' : 'rough'}. Fuel in the tank: `, el('b', {}, `${rupees(truck.price)} per ${unit(fuel)}`), '.'),
+      el('div', { className: 'pad' }, facts(truck.tata?.live && ['Mileage now', mileage(truck.tata.live.mileage, fuel), truck.tata.live.estimated && 'live, estimated'],
+        [truck.learned ? 'Mileage by full refills' : 'Rough mileage', mileage(truck.average, fuel)], ['Price of fuel in the tank', `${rupees(truck.price)} per ${unit(fuel)}`]), silent(truck)),
       line('At the start', b.start, 1, dateTime(start.at)), line('Bought', b.bought, 1, found.some(f => f.truck_id === truck.id) && 'Includes refills without a bill'), line('Used by trips', b.trips, -1, own.reduce((sum, t) => sum + t.fuel_milli, 0) !== b.trips.quantity && 'Includes trips with no fuel figure'),
       line('Used outside trips', b.outside, -1), line('Left in the tank', b.left, 1, 'Up to the last odometer reading', true),
       el('details', { className: 'group' }, el('summary', {}, 'Fuel used by each trip', el('span', { className: 'count' }, String(own.length))),
@@ -128,7 +136,7 @@ export async function fuelPage() {
   return [
     notice, done,
     el('div', { className: 'acts wide' }, el('button', { className: 'go', onclick: () => editRefill() }, 'Add refill')),
-    el('section', { className: 'card' }, el('h2', {}, 'Trucks'), trucksBox),
+    trucksBox,
     el('section', { className: 'card' }, el('h2', { className: 'split' }, 'Fuel to check ', checksCount), checksBox),
     el('section', { className: 'card' }, el('h2', {}, 'Refills'), refillsBox)
   ];

@@ -70,7 +70,7 @@ screenTest('a trip is started, unloaded and paid, and what is still due is right
   await page.getByText('Nothing due').waitFor();
   await page.getByRole('button', { name: /Town A to Town B.*Fully settled/ }).click();
   await form.getByText('Written off').waitFor();
-  await form.getByText('Still due', { exact: true }).waitFor();
+  await form.getByText('Still due', { exact: true }).last().waitFor();
   await look('trips-details');
   await form.getByText('Change history').click();
   await form.getByText('Written off: ₹0 → ₹80').waitFor();
@@ -100,7 +100,7 @@ screenTest('a trip is cancelled with its compensation and costs', async ({ page,
   await page.getByText('Expense saved: Empty run.').waitFor();
   await page.getByRole('link', { name: 'Trips' }).click();
   await open();
-  await form.getByText('−₹168').waitFor();
+  await form.getByText('−₹168').last().waitFor();
   await look('trips-cancelled');
   await form.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'New trip' }).click();
@@ -124,7 +124,7 @@ screenTest('an entry that looks wrong is asked about, and a change asks again', 
   await save.click();
   await form.getByText('₹19,120 more than is due').waitFor();
   await form.getByRole('button', { name: 'Yes, save it' }).click();
-  await page.getByRole('button', { name: /₹19,120 extra received/ }).waitFor();
+  await page.getByRole('button', { name: /Extra received ₹19,120/ }).waitFor();
 
   await page.getByRole('button', { name: 'New trip' }).click();
   await form.getByLabel('Truck').selectOption('1');

@@ -96,6 +96,29 @@ export const row = (name, lines, figure, onclick) => el('button', { className: '
   el('span', {}, el('b', {}, name), ' ', ...lines.filter(Boolean).flatMap(line => [line instanceof Node ? line : el('small', {}, line), ' '])), el('span', { className: 'figure' }, figure));
 export const warn = text => el('small', { className: 'warn' }, text);
 
+/** Figures side by side, each a small label over a large value. A part is [label, value, small note]; parts without a value are left out. */
+export const facts = (...parts) => el('span', { className: 'facts' }, ...parts.filter(p => p && p[1] != null).map(([label, value, note]) =>
+  el('span', {}, el('small', {}, label), ' ', el('b', {}, value), ' ', note && (note instanceof Node ? note : el('small', {}, note)), ' ')));
+/** A large button for one truck or running trip. */
+export const tile = (onclick, ...content) => el('button', { className: 'tile', onclick }, ...content.filter(Boolean).flatMap(part => [part, ' ']));
+
+const LOW = 15;
+/** A truck's fuel meter, from E to F. It is a picture only: the amount is always written beside it. */
+export function fuelMeter(percent) {
+  const level = Math.min(100, Math.max(0, percent)), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const draw = (tag, props, text) => { const node = document.createElementNS(svg.namespaceURI, tag); for (const key in props) node.setAttribute(key, props[key]); if (text) node.textContent = text; svg.append(node); };
+  const arc = (className, from, to) => draw('path', { d: 'M20 100A80 80 0 0 1 180 100', pathLength: 100, class: className, 'stroke-dasharray': `${to - from} 200`, 'stroke-dashoffset': -from });
+  svg.setAttribute('viewBox', '0 0 200 126');
+  svg.setAttribute('class', level < LOW ? 'meter low' : 'meter');
+  svg.setAttribute('aria-hidden', 'true');
+  arc('track', 0, 100); arc('reserve', 0, LOW); if (level) arc('level', 0, level);
+  for (const mark of [25, 50, 75]) draw('line', { x1: 32, y1: 100, x2: 42, y2: 100, class: 'mark', transform: `rotate(${mark * 1.8} 100 100)` });
+  draw('path', { d: 'M100 95 40 100l60 5z', class: 'needle', transform: `rotate(${level * 1.8} 100 100)` });
+  draw('circle', { cx: 100, cy: 100, r: 9, class: 'needle' });
+  draw('text', { x: 20, y: 124 }, 'E'); draw('text', { x: 180, y: 124 }, 'F');
+  return svg;
+}
+
 /** The messages at the top of a page, and `store`, which saves an entry and then reloads the page's lists with `refresh`. The message can be made from the answer. */
 export function saver(refresh) {
   const notice = el('p', { className: 'error', role: 'alert' }), done = el('p', { className: 'done', role: 'status' });
