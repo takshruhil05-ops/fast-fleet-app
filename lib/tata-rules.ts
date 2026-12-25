@@ -98,11 +98,12 @@ function pair(bills: Bill[], rises: Rise[]) {
   return { byBill, free: rises.filter(e => !taken.has(e)) };
 }
 
-/** `counts` says whether a rise at that time, with no bill, counts as a refill: only while the truck relies on Tata. */
-type Facts = { rows: Reading[]; bills: Bill[]; fuel: 'CNG' | 'Diesel'; fullTank: number | null; counts: (at: number) => boolean; limits?: Limits };
+/** `counts` says whether a rise at that time, with no bill, counts as a refill: only while the truck relies on Tata.
+ * `opened` holds the time of the last reading before each rise that was surely a closed cylinder being opened, so no fuel went in unless a bill says so. */
+type Facts = { rows: Reading[]; bills: Bill[]; fuel: 'CNG' | 'Diesel'; fullTank: number | null; counts: (at: number) => boolean; limits?: Limits; opened?: ReadonlySet<number> };
 
 /** Everything the readings of one truck say, next to the refills entered for it. `rows` and `bills` are in order of time. */
-export function watchGauge({ rows: sent, bills, fuel, fullTank, counts, limits = USUAL }: Facts) {
+export function watchGauge({ rows: sent, bills, fuel, fullTank, counts, limits = USUAL, opened }: Facts) {
   const rows = settleTimes(sent), gauge = steady(rows.filter((r): r is Timed & Gauged => r.percent !== null)), last = gauge.at(-1);
   const capacity = last?.capacity ?? null, rises = findRises(gauge, limits.refillRise), { byBill, free } = pair(bills, rises);
   // Until a real bill sets the scale: the full tank from Settings, or Tata's cylinder litres, which hold about 0.16 kg of CNG each.
@@ -132,8 +133,9 @@ export function watchGauge({ rows: sent, bills, fuel, fullTank, counts, limits =
   /** The fuel in 1% of the gauge at a time, so that a later bill does not change an earlier trip. */
   const scaleAt = (t: number) => latest(t) ?? learnedFrom[0]?.scale ?? guess;
 
-  const moving = free.filter(e => whileDriving(e) && counts(e.after.at));
-  const detected = free.filter(e => !whileDriving(e) && counts(e.after.at)).map(e => ({ rise: e, at: e.after.at, odometer_km: e.after.odometer_km ?? e.before.odometer_km, quantity_milli: Math.round(e.percent * (scaleAt(e.after.at) ?? 0)) }));
+  const noFuel = (e: Rise) => whileDriving(e) || Boolean(opened?.has(e.before.at));
+  const moving = free.filter(e => noFuel(e) && counts(e.after.at));
+  const detected = free.filter(e => !noFuel(e) && counts(e.after.at)).map(e => ({ rise: e, at: e.after.at, odometer_km: e.after.odometer_km ?? e.before.odometer_km, quantity_milli: Math.round(e.percent * (scaleAt(e.after.at) ?? 0)) }));
   // Every refill, and the time around it when the level is not to be read.
   const fillings = [
     ...bills.map(b => { const rise = byBill.get(b.id); return { at: b.at, quantity: b.quantity_milli, rise, detected: false, began: rise?.before.at ?? b.at - 20 * MIN, ended: rise?.after.at ?? b.at + 5 * MIN }; }),
@@ -186,17 +188,17 @@ export function watchGauge({ rows: sent, bills, fuel, fullTank, counts, limits =
   }
 
   /** Says how a bill disagrees with the gauge, or null when it does not. `more`: more was billed than went in. */
-  function check(b: Bill, unit: string): { more: boolean; text: string } | null {
+  function check(b: Bill, unit: string): { more: boolean; figures: number[]; text: string } | null {
     const kilos = (milli: number) => `${(milli / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} ${unit}`, known = before.get(b.id), scale = known ?? guess, rise = riseOf(b), quantity = billed(b);
     if (!scale) return null;
     if (rise !== null) {
-      const shown = rise * scale, off = (shown / quantity - 1) * 100, limit = known ? limits.billPercent : limits.firstBillPercent;
-      if (off < -limit) return { more: true, text: `${kilos(quantity)} billed, but only about ${kilos(shown)} went in. Possible cause: wrong bill or wrong entry.` };
-      return off > limit ? { more: false, text: `${kilos(quantity)} entered, but about ${kilos(shown)} went in. Possible cause: wrong entry or closed cylinder.` } : null;
+      const shown = rise * scale, off = (shown / quantity - 1) * 100, limit = known ? limits.billPercent : limits.firstBillPercent, figures = [quantity, Math.round(shown / 100)];
+      if (off < -limit) return { more: true, figures, text: `${kilos(quantity)} billed, but only about ${kilos(shown)} went in. Possible cause: wrong bill or wrong entry.` };
+      return off > limit ? { more: false, figures, text: `${kilos(quantity)} entered, but about ${kilos(shown)} went in. Possible cause: wrong entry or closed cylinder.` } : null;
     }
     const near = (r: Timed) => away(r, b.at) <= MATCH, seen = !byBill.has(b.id) && b.quantity_milli > scale * limits.refillRise * 2
       && gauge.some(r => r.at <= b.at && near(r)) && gauge.some(r => r.at > b.at && near(r)) && Math.max(last!.at, last!.until) >= b.at + MATCH;
-    return seen ? { more: true, text: `${kilos(b.quantity_milli)} entered, but fuel did not rise. Possible cause: wrong amount, time or bill.` } : null;
+    return seen ? { more: true, figures: [b.quantity_milli], text: `${kilos(b.quantity_milli)} entered, but fuel did not rise. Possible cause: wrong amount, time or bill.` } : null;
   }
 
   return {

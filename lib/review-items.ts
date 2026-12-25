@@ -40,8 +40,8 @@ export const reviewItem = ({ kind, key, figures = [], from, to = from, when, fix
   id: [kind, ...key].join(' '), figures: figures.join(' '), at: iso(from), until: iso(to), when: when ?? sayWhen(from, to), fix: fix ? { label: fix[0], href: fix[1] } : null
 });
 
-/** Leaves out the items a person has checked, as long as their figures are the same. */
+/** Leaves out the items a person has checked, as long as their figures are the same. Checked tolls are settled in their own record, so one that is listed was asked about again since. */
 export async function openItems(q: Queryable, items: Item[]) {
   const checked = new Set((await q.query<{ item: string; figures: string }>('SELECT item, figures FROM review_check')).rows.map(c => `${c.item}|${c.figures}`));
-  return items.filter(i => !checked.has(`${i.id}|${i.figures}`));
+  return items.filter(i => i.toll_ids.length || !checked.has(`${i.id}|${i.figures}`));
 }

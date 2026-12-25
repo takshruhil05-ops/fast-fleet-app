@@ -88,21 +88,21 @@ export function matchToll(at: string, trips: Span[], minutes = NEAR): { tripId: 
 /** Where a toll is. `autoTripId` is what the times alone say. `settled` is empty unless a person decided, and then notes what the trips looked like. */
 export type Place = { tripId: number | null; autoTripId: number | null; check: Check | null; settled: string | null };
 
-/** What a person's answer rested on: what the times said, and the end of the chosen trip that the toll lies beyond. */
-function basis(at: string, trips: Span[], tripId: number | null, minutes: number) {
-  const { tripId: auto, check } = matchToll(at, trips, minutes), chosen = tripId === null ? undefined : trips.find(t => t.id === tripId);
+/** What a person's answer rested on: what the times said, and the end of the chosen trip that the toll lies beyond. It goes by the usual limit, so changing the limit in Settings asks nothing again. */
+function basis(at: string, trips: Span[], tripId: number | null) {
+  const { tripId: auto, check } = matchToll(at, trips), chosen = tripId === null ? undefined : trips.find(t => t.id === tripId);
   const edge = !chosen ? null : at < chosen.started_at ? chosen.started_at : chosen.ended_at && at >= chosen.ended_at ? chosen.ended_at : null;
   return [auto, check, edge].map(part => part ?? '-').join(' ');
 }
 /** A person's answer: a trip, or none for the truck's own cost. */
-export const settle = (at: string, trips: Span[], tripId: number | null, minutes = NEAR): Place => (
-  { tripId, autoTripId: matchToll(at, trips, minutes).tripId, check: null, settled: basis(at, trips, tripId, minutes) });
+export const settle = (at: string, trips: Span[], tripId: number | null): Place => (
+  { tripId, autoTripId: matchToll(at, trips).tripId, check: null, settled: basis(at, trips, tripId) });
 
 /** Places a toll again after the trips changed. A person's answer is never replaced while its trip is on the truck; if the trips now say something new, it is asked about again. */
 export function updatePlace(at: string, trips: Span[], was?: Pick<Place, 'tripId' | 'settled'>, minutes = NEAR): Place {
   const { tripId, check } = matchToll(at, trips, minutes);
   if (!was?.settled || (was.tripId !== null && !trips.some(t => t.id === was.tripId))) return { tripId, autoTripId: tripId, check, settled: null };
-  const stands = tripId === was.tripId || basis(at, trips, was.tripId, minutes) === was.settled;
+  const stands = tripId === was.tripId || basis(at, trips, was.tripId) === was.settled;
   return { tripId: was.tripId, autoTripId: tripId, check: stands ? null : 'moved', settled: was.settled };
 }
 

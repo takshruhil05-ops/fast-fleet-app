@@ -88,8 +88,8 @@ test('the lines of the balance add up exactly in whole grams and paise', () => {
 });
 
 test('using exactly what was in the tank is not reported as using too much', () => {
-  for (let km = 1; km <= 800; km++) assert.equal(ledger(START, [refill(1, 5, 100, 9000, 1000 + km, true)], []).short, false, `${km} km`);
-  assert.equal(ledger(START, [], [trip(1, 0, 10, 1900)]).short, true);
+  for (let km = 1; km <= 800; km++) assert.equal(ledger(START, [refill(1, 5, 100, 9000, 1000 + km, true)], []).shortSince, null, `${km} km`);
+  assert.equal(ledger(START, [], [trip(1, 0, 10, 1900)]).shortSince, trip(1, 0, 10, 1900).ended_at);
 });
 
 test('an odometer that goes backwards never gives negative fuel', () => {

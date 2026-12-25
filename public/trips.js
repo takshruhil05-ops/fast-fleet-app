@@ -68,7 +68,7 @@ export async function tripsPage() {
     if (t.stage === 'running') return null;
     const need = name => ({ wait: `Late tolls can come until ${dateTime(t.tolls_until)}`, tolls: `FASTag statement for ${shortDay(t.started_at)} to ${shortDay(t.tolls_until)}` })[name] ?? MISSING[name];
     return el('div', { className: 'pad labels' }, el('div', { className: 'acts' }, ...labelsFor(t).map(text => el('span', { className: 'tag' }, text))),
-      t.missing.length ? el('div', {}, t.stage === 'delivered' ? 'Before closing:' : 'Still missing:', el('ul', {}, ...t.missing.flatMap(name => name === 'review' ? t.to_review.map(text => el('li', {}, 'Check on Home: ', text)) : [el('li', {}, need(name))]))) : null,
+      t.missing.length ? el('div', {}, t.stage === 'delivered' ? 'Before closing:' : 'Still missing:', el('ul', {}, ...t.missing.flatMap(name => name === 'review' ? [el('li', {}, 'Check on Home:', el('ul', {}, ...t.to_review.map(text => el('li', {}, text))))] : [el('li', {}, need(name))]))) : null,
       t.estimated ? el('div', { className: 'mute' }, `Fuel cost may change ${changesWhen(t)}.`) : null);
   }
 

@@ -48,15 +48,15 @@ test('a pump and payment that differ keep the trip open, until the note is writt
   const owner = await fleet(t);
   await ok(owner.post('/api/refills', { ...BILL, paid: '2750', gapOk: true }));
   const item = await find(owner, 'gapOk');
-  assert.deepEqual([item.group, item.title, item.when, item.text, item.fix.href], [1, 'Truck 1', '6 Jan, 10:20 am', 'Pump ₹2,700, paid ₹2,750.', '/fuel?refill=1']);
-  assert.deepEqual((await trip(owner)).to_review, ['Pump ₹2,700, paid ₹2,750.']);
+  assert.deepEqual([item.group, item.title, item.when, item.text, item.fix.href], [1, 'Truck 1', '6 Jan, 10:20 am', 'Pump ₹2,700, paid ₹2,750. Possible cause: tip or wrong entry.', '/fuel?refill=1']);
+  assert.deepEqual((await trip(owner)).to_review, ['Pump ₹2,700, paid ₹2,750. Possible cause: tip or wrong entry.']);
   await refused(owner.post('/api/trips/1/close'), /Pump ₹2,700, paid ₹2,750/);
 
   await refused(check(owner, item), /what you found/);
   await ok(check(owner, item, 'Tip to the pump boy'));
   assert.deepEqual([await kinds(owner), (await trip(owner)).to_review], [[], []]);
   const { checked } = await home(owner);
-  assert.deepEqual(checked.map((c: any) => [c.title, c.words, c.note]), [['Truck 1', '6 Jan, 10:20 am: Pump ₹2,700, paid ₹2,750.', 'Tip to the pump boy']]);
+  assert.deepEqual(checked.map((c: any) => [c.title, c.words, c.note]), [['Truck 1', '6 Jan, 10:20 am: Pump ₹2,700, paid ₹2,750. Possible cause: tip or wrong entry.', 'Tip to the pump boy']]);
 
   // Another change to the refill leaves it cleared. New figures bring it back, and the right ones take it away.
   await ok(owner.put('/api/refills/1', { ...BILL, paid: '2750', gapOk: true, odometer: '1101' }));
@@ -105,6 +105,29 @@ test('tolls near a trip change stop closing, tolls on no trip do not, and checki
   // The trip ended before the first toll after all, so its place is asked about again.
   await ok(owner.put('/api/trips/1', { ...LOAD, endedAt: '2026-01-07T17:00', odometer: '1240' }));
   assert.deepEqual(await kinds(owner), ['toll-moved']);
+  // Each later change of the dates asks again, also after an answer.
+  await ok(check(owner, (await items(owner))[0]));
+  assert.deepEqual(await kinds(owner), []);
+  await ok(owner.put('/api/trips/1', { ...LOAD, endedAt: '2026-01-07T12:00', odometer: '1240' }));
+  assert.deepEqual([await kinds(owner), (await trip(owner)).to_review.length], [['toll-moved'], 1]);
+});
+
+test('another limit for tolls asks nothing again about a toll a person placed', async t => {
+  const owner = await fleet(t);
+  await ok(owner.post('/api/statements', { csv: statement(toll({ at: '07-01-2026 18:10:00', id: '1', amount: 100 })) }));
+  await ok(owner.post('/api/tolls/place', { ids: [1], place: 'truck' }));
+  assert.deepEqual(await kinds(owner), []);
+  await ok(owner.put('/api/limits', { tollMinutes: '10' }));
+  assert.deepEqual([await kinds(owner), (await trip(owner)).tolls], [[], 0]);
+});
+
+test('freight far from usual and more freight than is due are listed without stopping a trip', async t => {
+  const owner = await fleet(t);
+  await ok(owner.put('/api/trips/1', { ...LOAD, freight: '4000', freightOk: true, endedAt: ENDED.endedAt, odometer: '1240' }));
+  await ok(owner.post('/api/receipts', { tripId: '1', amount: '4500', receivedBy: 'bank', receivedOn: '2026-01-08', moreOk: true }));
+  assert.deepEqual((await items(owner)).map(i => [i.kind, i.group, i.stops, i.text]), [
+    ['freight', 2, false, 'Town A to Town B: freight ₹4,000 is far from usual. Possible cause: wrong entry.'],
+    ['over', 2, false, 'Town A to Town B: ₹500 more received than due. Possible cause: extra payment or wrong entry.']]);
 });
 
 test('a toll charged twice within an hour, an unknown tag and an unfamiliar row are listed', async t => {
@@ -167,6 +190,42 @@ test('fuel gone from a parked truck stops closing, names the amount and times, a
   await ok(check(owner, item, 'Repair at the workshop'));
   await send(...parked('2026-01-08T09:00', 40, 1140));
   assert.equal(await find(owner, 'loss'), undefined);
+});
+
+test('an alert nobody has checked does not disappear when old readings are thinned', async t => {
+  const { app, owner, send } = await watched(t);
+  await send(...parked('2026-01-05T08:00', 80, 1000), ...parked('2026-01-06T10:00', 65, 1100), ...parked('2026-01-06T10:30', 45, 1100), ...parked('2026-01-07T18:30', 40, 1140));
+  await ok(owner.post('/api/unloading', ENDED));
+  const item = await find(owner, 'loss');
+  await app.tata.thin(Date.parse('2026-06-01'));
+  assert.deepEqual(await find(owner, 'loss'), item);
+  await ok(check(owner, item, 'Repair at the workshop'));
+  await app.tata.thin(Date.parse('2026-06-01'));
+  assert.equal(await find(owner, 'loss'), undefined);
+});
+
+test('a truck taken off Tata is not silent', async t => {
+  const { app, owner, send } = await watched(t);
+  await send(snapshot('2026-01-06T10:00', 80, 1000, { ignitionOn: true, speed: 50 }));
+  await app.db.query('INSERT INTO tata_call (at, status) VALUES ($1, 200)', [new Date('2026-01-06T13:01:00+05:30').toISOString()]);
+  assert.ok(await find(owner, 'silent'));
+  await ok(owner.put('/api/trucks/1', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', fullTank: '90' }));
+  assert.equal(await find(owner, 'silent'), undefined);
+});
+
+test('a closed cylinder that was opened is listed, and its fuel is not counted as bought', async t => {
+  const { owner, send } = await watched(t), rows: Record<string, unknown>[] = [];
+  let minutes = 0, km = 1000, percent = 100;
+  const log = (speed = 40) => rows.push(snapshot(new Date(Date.parse('2026-01-05T08:00:00Z') + minutes * 60_000).toISOString().slice(0, 16), percent, Math.round(km), { ignitionOn: true, speed }));
+  const drive = (far: number, open = 1) => { for (const end = km + far; km < end - 0.01;) { const d = Math.min(8, end - km); km += d; minutes += d * 1.5; percent -= d / 7.2 / open; log(); } };
+  const stop = (to: number) => { for (const wait of [6, 24, 6]) { minutes += wait; if (wait === 24) percent = to; log(0); } };
+  log(0);
+  for (let i = 0; i < 3; i++) { drive(360); stop(100); }
+  drive(144, 0.5); stop(80);
+  await send(...rows);
+  const rise = await find(owner, 'rise');
+  assert.match(rise?.text ?? '', /^Fuel rose \d+ kg without a refill\. Possible cause: closed cylinder opened\.$/);
+  assert.equal((await ok(owner.get('/api/fuel'))).found.length, 3);
 });
 
 test('a refill Tata found waits for its bill, and a bill for more than went in is a possible loss', async t => {

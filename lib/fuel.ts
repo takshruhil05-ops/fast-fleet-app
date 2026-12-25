@@ -4,7 +4,7 @@ import type { Db, Queryable } from './db.ts';
 import { readPaidBy, readPayer, type PaidBy, type Trip } from './expenses.ts';
 import { balanceOf, ledger, odometerCheck, priceOf, refillChecks, sayDay, type FuelState, type TripFuel, type Odometer, type Start } from './fuel-rules.ts';
 import type { Person } from './people.ts';
-import { gaugeAlerts, silences } from './fuel-alerts.ts';
+import { answersNeeded, cylindersOpened, extraFuel, gaugeAlerts, silences } from './fuel-alerts.ts';
 import { loadLimits } from './limits.ts';
 import { loadReadings, lastAnswer } from './readings.ts';
 import { openItems, reviewItem, type Item } from './review-items.ts';
@@ -13,10 +13,12 @@ import { needMoney, readId, readMoney, readOdometer, readQuantity, readReason, r
 import { history, latestChanges, refuseOldForm, transact, type Save } from './records.ts';
 
 const NO_TRUCK = 'That truck was not found.', SAME_WITHIN = 24 * 3_600_000;
-/** Tata was asked this often in a gap of half an hour or more, so the app was not off. */
-const ASKED_OFTEN = 5;
 /** Time enough to drive the distance a truck's own mileage is learned from. */
 const LEARN_FOR = 12 * 24 * 3_600_000;
+/** Items that rest on every reading, which thinning would take away. */
+const BY_GAUGE = ['loss', 'fast', 'rise', 'silence', 'mileage-trip'];
+/** What may be behind a doubtful refill. */
+const CAUSES: Record<string, string> = { gapOk: 'tip or wrong entry', priceOk: 'wrong amount or quantity', tankOk: 'wrong quantity', odometerOk: 'wrong entry' };
 type StartRow = Start & { id: number; truck_id: number };
 type Refill = {
   id: number; truck_id: number; filled_at: string; quantity_milli: number; pump_amount: number; paid_amount: number; full: boolean;
@@ -42,9 +44,13 @@ async function loadTruck(q: Queryable, id: number, moved?: number) {
   if (!truck.tata_from && !trips.some(t => t.tata)) return { truck, start, refills, trips, limits, gauge: null };
   const since = truck.tata_from ? Date.parse(truck.tata_from) : Infinity, until = truck.tata_until ? Date.parse(truck.tata_until) : Infinity;
   const all = await loadReadings(q, truck.registration), counts = (at: number) => (at >= since && at <= until) || trips.some(t => t.tata && at > Date.parse(t.started_at) && (!t.ended_at || at <= Date.parse(t.ended_at)));
-  const gauge = { all, counts, ...watchGauge({
-    rows: all, limits, counts, bills: refills.filter(r => r.id !== moved).map(billOf), fuel: truck.fuel, fullTank: truck.full_tank_milli
-  }) };
+  const facts = { rows: all, limits, counts, bills: refills.filter(r => r.id !== moved).map(billOf), fuel: truck.fuel, fullTank: truck.full_tank_milli };
+  let seen = watchGauge(facts);
+  const kmPerUnit = start ? start.rough_m_per_unit / 1000 : seen.live()?.mileage ?? null, alertFacts = { rows: seen.rows, fuel: truck.fuel, limits, scaleAt: seen.scaleAt, kmPerUnit };
+  // A closed cylinder that was opened lifts the gauge with no fuel bought, so it must not count as a refill.
+  const opened = seen.detected.length ? cylindersOpened(alertFacts) : new Set<number>();
+  if (opened.size) seen = watchGauge({ ...facts, opened });
+  const gauge = { all, counts, alertFacts, ...seen };
   for (const r of refills) { r.odometer_by_tata = r.odometer_km === null; r.odometer_km ??= gauge.odometerAt(Date.parse(r.filled_at)); }
   for (const t of trips) if (t.tata && t.ended_at) t.odometer_km ??= gauge.odometerAt(Date.parse(t.ended_at));
   return { truck, start, refills, trips, limits, gauge };
@@ -202,9 +208,9 @@ async function itemsOf(q: Queryable, records: Records, readAt: string | null): P
   const opened = truck.fuel === 'CNG' ? 'Possible cause: closed cylinder opened.' : 'Possible cause: refill missing.';
 
   if (!start) add({ kind: 'start', key: [truck_id], group: 2, stops: true, trip_ids: trips.slice(0, 1).map(t => t.id), from: trips[0]?.started_at ?? refills[0]?.filled_at ?? today(), when: '', text: 'Starting fuel and odometer missing.', fix: ['Enter starting fuel', `/fuel?start=${truck_id}`] });
-  else if (result && result.short) {
+  else if (result && result.shortSince) {
     const left = balanceOf(start, result).left.quantity;
-    add({ kind: 'short', key: [truck_id], figures: [refills.length], group: 2, from: start.at, when: '', text: `${left <= -100 ? `${said(-left)} more` : 'More'} fuel used than the tank had. Possible cause: refill missing or rough mileage too low.`, fix: ['Open Fuel', '/fuel'] });
+    add({ kind: 'short', key: [truck_id], figures: [result.shortSince], group: 2, from: start.at, when: '', text: `${left <= -100 ? `${said(-left)} more` : 'More'} fuel used than the tank had. Possible cause: refill missing or rough mileage too low.`, fix: ['Open Fuel', '/fuel'] });
   }
 
   const doubtful = new Set<number>(); // rises found as refills that are more likely a cylinder being opened
@@ -212,28 +218,27 @@ async function itemsOf(q: Queryable, records: Records, readAt: string | null): P
     const thinned = (await q.query<{ before: string }>('SELECT before FROM tata_thinned WHERE registration = $1', [truck.registration])).rows[0];
     // Old readings are thinned, so what they show is no longer certain. The days after that are only there to learn the truck's mileage from.
     const since = thinned ? Date.parse(thinned.before) + LEARN_FOR : -Infinity, judged = (at: number) => at >= since && gauge.counts(at);
-    const rough = start ? start.rough_m_per_unit / 1000 : gauge.live()?.mileage ?? null;
-    const alerts = gaugeAlerts({ rows: gauge.rows, fuel: truck.fuel, limits, scaleAt: gauge.scaleAt, kmPerUnit: rough }).filter(a => judged(a.from));
+    const alerts = gaugeAlerts(gauge.alertFacts).filter(a => judged(a.from));
     for (const a of alerts) {
       const base = { key: [truck_id, a.from], group: 1 as const, stops: true, from: a.from, to: a.to };
       if (a.kind === 'loss') add({ ...base, kind: 'loss', figures: [a.to, Math.round(a.percent), a.km], text: a.km < 1 ? `${said(a.milli)} fuel gone while parked. Possible cause: theft, engine left running${truck.fuel === 'CNG' ? ' or cylinder valve opened' : ' or leak'}.`
         : `${said(a.milli)} extra fuel used in ${a.km.toLocaleString('en-IN')} km. Possible cause: theft${truck.fuel === 'CNG' ? ', heavy load or cylinder valve opened' : ' or heavy load'}.` });
-      // This one grows with every reading, so it returns only once it is clearly worse.
-      if (a.kind === 'fast') add({ ...base, kind: 'fast', figures: [Math.floor(a.percent / 20)], text: `${said(a.milli)} used in ${a.km.toLocaleString('en-IN')} km, ${a.times.toLocaleString('en-IN', { maximumFractionDigits: 1 })} times the usual. Possible cause: closed cylinder or heavy load.` });
+      // This one grows with every reading, so a person's answer holds until the next refill, which begins a new one.
+      if (a.kind === 'fast') add({ ...base, kind: 'fast', text: `${said(a.milli)} used in ${a.km.toLocaleString('en-IN')} km, ${a.times.toLocaleString('en-IN', { maximumFractionDigits: 1 })} times the usual. Possible cause: closed cylinder or heavy load.` });
       if (a.kind !== 'rise') continue;
       const billed = refills.find(r => gauge.seen.get(r.id)?.before.at === a.from), rose = { ...base, kind: 'rise', figures: [Math.round(a.percent)], from: a.to, to: a.to, fix: enterBill(a.to) };
       if (billed) add({ ...rose, figures: [billed.quantity_milli], refill_id: billed.id, from: billed.filled_at, to: billed.filled_at, text: `${said(billed.quantity_milli)} billed, but no refill seen. Possible cause: wrong bill${truck.fuel === 'CNG' ? ' or closed cylinder opened' : ''}.`, fix: openRefill(billed.id) });
       else if (a.moving) add({ ...rose, text: `Fuel rose ${said(a.milli)} while driving. ${opened}` });
-      else if (a.percent < limits.refillRise) add({ ...rose, text: `Fuel rose ${said(a.milli)} without a refill. ${opened}` });
+      else if (a.sure) add({ ...rose, text: `Fuel rose ${said(a.milli)} without a refill. ${opened}` });
       else { doubtful.add(a.to); add({ ...rose, text: `${said(a.milli)} refill may not be real. ${opened}` }); }
     }
     for (const gap of silences(gauge.all, limits)) {
       if (!judged(gap.from)) continue;
       const { n } = (await q.query<{ n: number }>('SELECT count(*)::int AS n FROM tata_call WHERE status IN (200, 207) AND NOT login AND at > $1 AND at < $2', [new Date(gap.from + 5 * 60_000).toISOString(), new Date(gap.until - 60_000).toISOString()])).rows[0]!;
-      if (n >= ASKED_OFTEN) add({ kind: 'silence', key: [truck_id, gap.from], figures: [gap.to, gap.km], group: 1, stops: true, from: gap.from, to: gap.to, text: `No Tata data for ${gap.km.toLocaleString('en-IN')} km. Possible cause: tracker unplugged or no network.` });
+      if (n >= answersNeeded(gap)) add({ kind: 'silence', key: [truck_id, gap.from], figures: [gap.to, gap.km], group: 1, stops: true, from: gap.from, to: gap.to, text: `No Tata data for ${gap.km.toLocaleString('en-IN')} km. Possible cause: tracker unplugged or no network.` });
     }
     // A parked truck sends nothing new, so only one with its engine on can be silent.
-    if (isSilent(records, readAt)) add({ kind: 'silent', key: [truck_id], figures: [gauge.last!.at], group: 2, from: gauge.last!.at, text: `No Tata data for ${limits.silentHours} hours. Possible cause: tracker unplugged or no network.` });
+    if (isSilent(records, readAt)) add({ kind: 'silent', key: [truck_id], figures: [gauge.last!.at], group: 2, from: gauge.last!.at, text: `No Tata data for ${limits.silentHours} hour${limits.silentHours === 1 ? '' : 's'}. Possible cause: tracker unplugged or no network.` });
     for (const f of foundRefills(records)) if ((!start || f.at > start.at) && !doubtful.has(Date.parse(f.at)))
       add({ kind: 'found', key: [truck_id, Date.parse(f.at)], figures: [Math.round(f.percent)], group: 2, stops: true, from: f.at, text: `${said(f.quantity_milli)} refill found.`, fix: enterBill(f.at) });
     const lost = alerts.filter(a => a.kind === 'loss');
@@ -243,16 +248,19 @@ async function itemsOf(q: Queryable, records: Records, readAt: string | null): P
       const used = t.fuel_milli - lost.filter(l => l.from >= from && l.to <= to).reduce((sum, l) => sum + l.milli, 0);
       if (usual) lowMileage({ kind: 'mileage-trip', id: t.id, trip_ids: [t.id], from, to, km: t.fuel_km, quantity: used, usual, fix: openTrip(t.id) });
     }
-  } else for (const s of result?.stretches ?? []) if (s.usual) lowMileage({ kind: 'mileage-refill', id: s.refill, trip_ids: null, from: s.from, to: s.to, km: s.km, quantity: s.quantity, usual: s.usual, fix: openRefill(s.refill) });
+  }
+  // By full refills, wherever Tata's own figure does not already judge the trips.
+  const byTata = trips.filter(t => t.tata && t.fuel_by !== 'mileage');
+  for (const s of result?.stretches ?? []) if (s.usual && !byTata.some(t => t.started_at < s.to && (!t.ended_at || t.ended_at > s.from))) lowMileage({ kind: 'mileage-refill', id: s.refill, trip_ids: null, from: s.from, to: s.to, km: s.km, quantity: s.quantity, usual: s.usual, fix: openRefill(s.refill) });
   function lowMileage({ kind, id, trip_ids, from, to, km, quantity, usual, fix }: { kind: string; id: number; trip_ids: number[] | null; from: Item['at'] | number; to: Item['at'] | number; km: number; quantity: number; usual: number; fix: [string, string] }) {
-    if (quantity <= 0 || km / quantity * 1000 >= usual * (1 - limits.mileagePercent / 100)) return;
-    add({ kind, key: [id], figures: [Math.round(quantity / 1000), Math.round(km)], group: 2, trip_ids, from, to, text: `${said(quantity - km / usual * 1000)} extra fuel used in ${Math.round(km).toLocaleString('en-IN')} km. Possible cause: theft, heavy load or wrong entry.`, fix });
+    const extra = extraFuel({ km, milli: quantity, usual }, limits);
+    if (extra) add({ kind, key: [id], figures: [Math.round(quantity / 1000), Math.round(km)], group: 2, trip_ids, from, to, text: `${said(extra)} extra fuel used in ${Math.round(km).toLocaleString('en-IN')} km. Possible cause: theft, heavy load or wrong entry.`, fix });
   }
 
   for (const r of refills) {
     const about = { group: 2 as const, stops: true, from: r.filled_at, refill_id: r.id, fix: openRefill(r.id) }, against = gauge?.check(billOf(r), unit);
-    for (const c of checksOf(records, r)) add({ ...about, kind: c.key, key: ['refill', r.id], figures: [c.text], ...(c.key === 'gapOk' && { group: 1 as const }), text: c.text });
-    if (against) add({ ...about, kind: 'bill', key: [r.id], figures: [against.text], group: against.more ? 1 : 2, text: against.text });
+    for (const c of checksOf(records, r)) add({ ...about, kind: c.key, key: ['refill', r.id], figures: c.figures, stops: c.key !== 'priceOk', ...(c.key === 'gapOk' && { group: 1 as const }), text: `${c.text} Possible cause: ${CAUSES[c.key]}.` });
+    if (against) add({ ...about, kind: 'bill', key: [r.id], figures: against.figures, group: against.more ? 1 : 2, text: against.text });
     if (r.odometer_km === null) add({ ...about, kind: 'odometer', key: ['refill', r.id], text: 'Odometer missing.' });
     if (r.paid_by === 'unknown' && r.paid_amount) add({ ...about, kind: 'payer', key: ['refill', r.id], figures: [r.paid_amount], group: 4, stops: false, text: `${rupees(r.paid_amount)} refill: not known who paid.` });
   }
@@ -260,19 +268,25 @@ async function itemsOf(q: Queryable, records: Records, readAt: string | null): P
     const about = { kind: 'odometer', key: ['trip', t.id], group: 2 as const, stops: true, trip_ids: [t.id], from: t.ended_at, fix: openTrip(t.id) };
     // Only a reading lower than an earlier one: a higher one is reported by the later entry that shows it.
     const low = odometerCheck(odometers(records, { trip: t.id }).filter(o => o.at <= t.ended_at!), t.ended_at, t.odometer_km);
-    if (low) add({ ...about, figures: [low.text], text: low.text });
+    if (low) add({ ...about, figures: low.figures, text: `${low.text} Possible cause: ${CAUSES.odometerOk}.` });
     if (t.odometer_km === null) add({ ...about, text: 'Odometer missing.' });
   }
   return items;
 }
 const openRefill = (id: number): [string, string] => ['Open refill', `/fuel?refill=${id}`], openTrip = (id: number): [string, string] => ['Open trip', `/trips?trip=${id}`];
-const isSilent = ({ gauge, limits }: Records, readAt: string | null) => Boolean(gauge?.last?.ignition && readAt && Date.parse(readAt) - gauge.last.at > limits.silentHours * 3_600_000);
+const isSilent = ({ truck, gauge, limits }: Records, readAt: string | null) => Boolean(truck.tata_from && !truck.tata_until && gauge?.last?.ignition && readAt && Date.parse(readAt) - gauge.last.at > limits.silentHours * 3_600_000);
 
 /** Everything to look at about the fuel of these trucks. */
 export async function fuelItems(q: Queryable, truckIds: number[]) {
   const readAt = await lastAnswer(q), items: Item[] = [];
   for (const id of truckIds) items.push(...await itemsOf(q, await loadTruck(q, id), readAt));
   return items;
+}
+
+/** From when a truck's readings must all be kept, because something they show is still open. */
+export async function keepReadingsFrom(q: Queryable, truckId: number) {
+  const open = (await openItems(q, await itemsOf(q, await loadTruck(q, truckId), null))).filter(i => BY_GAUGE.includes(i.kind));
+  return Math.min(...open.map(i => Date.parse(i.at))) - LEARN_FOR - 24 * 3_600_000;
 }
 
 /** `items` is everything to look at, also what was checked already; `review` is what is still open. */
@@ -284,7 +298,7 @@ export async function fuelPage(db: Db) {
     return {
       truck: {
         ...truck, start: start ? { ...start, version: latest('fuel_start', start.id) } : null,
-        ...(start && result && { price: Math.round(result.tank.price), average: result.average, learned: result.learned, short: result.short, balance: balanceOf(start, result) }),
+        ...(start && result && { price: Math.round(result.tank.price), average: result.average, learned: result.learned, short: result.shortSince !== null, balance: balanceOf(start, result) }),
         tata: truck.tata_from && !truck.tata_until && gauge ? {
           at: gauge.level && new Date(gauge.level.at).toISOString(), percent: gauge.level?.percent ?? null, quantity_milli: gauge.level?.quantity_milli ?? null, learned: gauge.learned, live: gauge.live(),
           silent: isSilent(records, answered) && records.limits.silentHours

@@ -162,17 +162,16 @@ export const placeTolls = (db: Db, person: Person, input: Input) => transact(db,
   const trips = await tripsOf(tx, truckId);
   await refuseOld(tx, 'toll', ids, input.version);
   if (trip_id && !trips.some(t => t.id === trip_id)) throw new Bad('That trip was not found on this truck.');
-  const { tollMinutes } = await loadLimits(tx);
-  for (const toll of tolls) await save({ record: 'toll', id: toll.id, values: columnsOf(settle(toll.at, trips, trip_id, tollMinutes)), reason: readReason(input) });
+  for (const toll of tolls) await save({ record: 'toll', id: toll.id, values: columnsOf(settle(toll.at, trips, trip_id)), reason: readReason(input) });
   await updateTotals(tx, save, truckId, 'someone chose where a toll belongs');
   return { count: tolls.length };
 });
 
 /** A person checked tolls and left them where they are. They are asked about again only if the trips change. */
 export async function keepTolls(tx: Queryable, save: Save, ids: number[], reason: string | null) {
-  const { tollMinutes } = await loadLimits(tx), spans = await loadSpans(tx);
+  const spans = await loadSpans(tx);
   for (const toll of await tollsWhere(tx, `id = ANY($1::int[]) AND ${PLACE_OPEN}`, ids))
-    await save({ record: 'toll', id: toll.id, values: columnsOf(settle(toll.at, spans.filter(s => s.truck_id === toll.truck_id), toll.trip_id, tollMinutes)), reason });
+    await save({ record: 'toll', id: toll.id, values: columnsOf(settle(toll.at, spans.filter(s => s.truck_id === toll.truck_id), toll.trip_id)), reason });
 }
 
 /** A person says what a row with unfamiliar wording is. */

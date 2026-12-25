@@ -11,7 +11,7 @@ import { saveIdle } from './idle.ts';
 import { saveCost } from './costs.ts';
 import { history } from './records.ts';
 import type { Input } from './read.ts';
-import { saveDriver, saveLimits, saveTruck, settings } from './settings.ts';
+import { limitsHistory, saveDriver, saveLimits, saveTruck, settings } from './settings.ts';
 import { addTrip, cancelTrip, changeTrip, closeTrip, saveLine, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
 import { Tata } from './tata.ts';
 import { can, People, SESSION_DAYS, type Permission, type Person } from './people.ts';
@@ -56,7 +56,7 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
   const routes: Route[] = [
     { method: 'GET', path: /^\/api\/settings$/, needs: 'settings', run: () => settings(db) },
     { method: 'PUT', path: /^\/api\/limits$/, needs: 'settings', run: ({ person, input }) => saveLimits(db, person, input) },
-    { method: 'GET', path: /^\/api\/limits\/history$/, needs: 'settings', run: () => history(db, 'review_limits', 1) },
+    { method: 'GET', path: /^\/api\/limits\/history$/, needs: 'settings', run: () => limitsHistory(db) },
     ...([['truck', saveTruck], ['driver', saveDriver]] as const).flatMap(([record, store]): Route[] => [
       { method: 'POST', path: new RegExp(`^/api/${record}s$`), needs: 'settings', run: ({ person, input }) => store(db, person, input) },
       { method: 'PUT', path: new RegExp(`^/api/${record}s/(\\d{1,9})$`), needs: 'settings', run: ({ person, id, input }) => store(db, person, input, id) },

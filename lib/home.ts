@@ -16,7 +16,7 @@ import { readDay, rupees, text, today, type Input } from './read.ts';
 import { transact } from './records.ts';
 import { openItems, reviewItem, type Item } from './review-items.ts';
 import { recordItems } from './review.ts';
-import { tripsPage } from './trips.ts';
+import { isUnusual, tripsPage } from './trips.ts';
 import { endedWithin, steadyTotal, truckProfit } from './truck-profit.ts';
 
 /** The start of a day in India. */
@@ -38,6 +38,8 @@ function tripItems({ trips, trucks }: Trips, balances: Balances, limits: Limits,
   const items: Item[] = [], add = (item: Parameters<typeof reviewItem>[0]) => { items.push(reviewItem(item)); };
   for (const t of trips) {
     const about = { key: [t.id], truck_id: t.truck_id, fix: ['Open trip', `/trips?trip=${t.id}`] as [string, string] }, name = `${t.from_place} to ${t.to_place}`;
+    if (isUnusual(t.freight)) add({ ...about, kind: 'freight', figures: [t.freight], group: 2, from: t.started_at, text: `${name}: freight ${rupees(t.freight)} is far from usual. Possible cause: wrong entry.` });
+    if (t.due < 0 && t.receipts.some(r => r.amount)) add({ ...about, kind: 'over', figures: [t.due], group: 2, from: t.ended_at ?? t.started_at, text: `${name}: ${rupees(-t.due)} more received than due. Possible cause: extra payment or wrong entry.` });
     if (t.stage === 'running') {
       const days = daysSince(t.started_at);
       if (days >= limits.tripDays) add({ ...about, kind: 'long-trip', figures: [t.started_at], group: 4, from: t.started_at, text: `${name}: still running after ${days} days.` });
@@ -75,7 +77,8 @@ export async function checkItem(db: Db, person: Person, input: Input) {
   if (item.group === 1 && !note) throw new Bad('Write what you found.');
   return transact(db, person, async (tx, save) => {
     if (item.toll_ids.length) await keepTolls(tx, save, item.toll_ids, note);
-    return save({ record: 'review_check', reason: note, values: { item: item.id, figures: item.figures, title: item.title, words: [item.when, item.text].filter(Boolean).join(': '), note, checked_at: new Date().toISOString() } });
+    const again = (await tx.query<{ id: number }>('SELECT id FROM review_check WHERE item = $1 AND figures = $2', [item.id, item.figures])).rows[0];
+    return save({ record: 'review_check', id: again?.id, reason: note, values: { item: item.id, figures: item.figures, title: item.title, words: [item.when, item.text].filter(Boolean).join(': '), note, checked_at: new Date().toISOString() } });
   });
 }
 

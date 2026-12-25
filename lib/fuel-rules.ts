@@ -67,7 +67,7 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
   const byId = new Map(trips.map(t => [t.id, t])), perTrip = new Map(trips.map(t => [t.id, fresh(t)])), estimated = new Set<number>();
   const outside: Used = { km: 0, quantity: 0, cost: 0 }, idle: { at: string; cost: number }[] = [];
   let current = trips.find(t => t.started_at < start.at && (!t.ended_at || t.ended_at >= start.at))?.id ?? null;
-  let quantity = start.quantity_milli, value = quantity / 1000 * start.price, price = start.price, lowest = quantity;
+  let quantity = start.quantity_milli, value = quantity / 1000 * start.price, price = start.price, shortSince: string | null = null;
   let at = start.odometer_km;
   // Since the last reading: a trip ended, or a refill was made, at a distance that is not known.
   let unsureTrip = false, unsureRefill = false;
@@ -81,7 +81,8 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
     if (!trip && cost) idle.push({ at: e.at, cost });
     // Without the refill's place, how much was used at the old price is not known.
     if ((!settled(index) || unsureRefill) && km > 0 && current !== null) estimated.add(current);
-    quantity -= used; value -= cost; at = e.km; lowest = Math.min(lowest, quantity);
+    quantity -= used; value -= cost; at = e.km;
+    if (quantity < -1) shortSince ??= e.at;
     if (e.good) unsureTrip = unsureRefill = false;
 
     if (e.refill) {
@@ -108,8 +109,8 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
     /** The cost of the fuel used outside trips, each part at the time of the reading that showed it. */
     idle,
     tank: { quantity, value, price }, average, learned: last.length, odometer_km: at,
-    /** More was used than the tank held. Anything under a gram is only rounding. */
-    short: lowest < -1,
+    /** When more was first used than the tank held. Anything under a gram is only rounding. */
+    shortSince,
     bought: { quantity: counted.reduce((sum, r) => sum + r.quantity_milli, 0), value: counted.reduce((sum, r) => sum + r.amount, 0) },
     /** By refill: the mileage of the stretch that a full refill ended. */
     mileages: new Map(stretches.map(s => [placed[s.to]!.refill!.id, s.mileage])),
@@ -135,7 +136,7 @@ export const priceOf = (amount: number, milli: number) => amount / milli * 1000;
 
 export type Odometer = { at: string; km: number };
 /** Something about an entry that may be a mistake. `key` answers "save it anyway". */
-export type Check = { key: string; text: string };
+export type Check = { key: string; figures: number[]; text: string };
 const km = (value: number) => `${value.toLocaleString('en-IN')} km`;
 export const sayDay = (at: string) => new Date(at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -143,7 +144,7 @@ export const sayDay = (at: string) => new Date(at).toLocaleDateString('en-IN', {
 export function odometerCheck(others: Odometer[], at: string, reading: number | null): Check | null {
   if (reading === null) return null;
   const before = others.filter(o => o.at <= at).sort((a, b) => b.km - a.km)[0], after = others.filter(o => o.at > at).sort((a, b) => a.km - b.km)[0];
-  const say = (word: string, o: Odometer) => ({ key: 'odometerOk', text: `Odometer ${km(reading)} is ${word} than ${km(o.km)} on ${sayDay(o.at)}.` });
+  const say = (word: string, o: Odometer) => ({ key: 'odometerOk', figures: [reading, o.km], text: `Odometer ${km(reading)} is ${word} than ${km(o.km)} on ${sayDay(o.at)}.` });
   if (before && reading < before.km) return say('lower', before);
   return after && reading > after.km ? say('higher', after) : null;
 }
@@ -152,10 +153,10 @@ type Entered = { at: string; quantity_milli: number; pump_amount: number; paid_a
 /** `lastPrice` is the truck's last price for one kg or litre before this refill. `odometers` leaves out this refill's own. */
 export function refillChecks(r: Entered, known: { unit: string; fullTank: number | null; lastPrice: number | null; odometers: Odometer[]; limits: Pick<Limits, 'pumpGap' | 'pricePercent'> }): Check[] {
   const price = priceOf(r.pump_amount, r.quantity_milli), { unit, fullTank, lastPrice, limits } = known, found: (Check | null)[] = [];
-  if (Math.abs(r.pump_amount - r.paid_amount) > limits.pumpGap * 100) found.push({ key: 'gapOk', text: `Pump ${rupees(r.pump_amount)}, paid ${rupees(r.paid_amount)}.` });
+  if (Math.abs(r.pump_amount - r.paid_amount) > limits.pumpGap * 100) found.push({ key: 'gapOk', figures: [r.pump_amount, r.paid_amount], text: `Pump ${rupees(r.pump_amount)}, paid ${rupees(r.paid_amount)}.` });
   if (lastPrice && Math.abs(price - lastPrice) > lastPrice * limits.pricePercent / 100 + 1e-6)
-    found.push({ key: 'priceOk', text: `${rupees(Math.round(price))} per ${unit}, last time ${rupees(Math.round(lastPrice))}.` });
-  if (fullTank && r.quantity_milli > fullTank) found.push({ key: 'tankOk', text: `${r.quantity_milli / 1000} ${unit} is more than the full tank, ${fullTank / 1000} ${unit}.` });
+    found.push({ key: 'priceOk', figures: [Math.round(price), Math.round(lastPrice)], text: `${rupees(Math.round(price))} per ${unit}, last time ${rupees(Math.round(lastPrice))}.` });
+  if (fullTank && r.quantity_milli > fullTank) found.push({ key: 'tankOk', figures: [r.quantity_milli, fullTank], text: `${r.quantity_milli / 1000} ${unit} is more than the full tank, ${fullTank / 1000} ${unit}.` });
   found.push(odometerCheck(known.odometers, r.at, r.odometer_km));
   return found.filter(c => c !== null);
 }

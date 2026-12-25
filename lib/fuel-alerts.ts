@@ -7,8 +7,8 @@ const MIN = 60_000, HOUR = 60 * MIN;
 type Row = Gauged & { odometer_km: number };
 type Span = { from: number; to: number; km: number; milli: number; percent: number };
 /** `loss`: fell more than distance and idling explain; all that is gone from a parked truck, only the extra part from a driven one. `fast`: fell `times` as fast as usual since the last refill.
- * `rise`: went up with no fuel bought, while driving or at a stop. */
-export type GaugeAlert = Span & { kind: 'loss' | 'fast' | 'rise'; times: number; moving: boolean };
+ * `rise`: went up with no fuel bought, while driving or at a stop; `sure` when the truck's usual use is known well enough to say so. */
+export type GaugeAlert = Span & { kind: 'loss' | 'fast' | 'rise'; times: number; moving: boolean; sure: boolean };
 /** What an engine burns in an hour of standing, in thousandths. */
 const IDLING = 1500;
 /** Gas cools for an hour after filling, and the gauge sinks by itself by up to this much. */
@@ -110,21 +110,34 @@ function closedCylinders(rows: Row[], rises: Rise[], losses: Loss[], { roughAt, 
 /** `scaleAt` gives the fuel in 1% of the gauge at a time. `kmPerUnit` is the mileage to go by until the truck's own is known, or null. */
 type Facts = { rows: Gauged[]; fuel: 'CNG' | 'Diesel'; limits: Limits; scaleAt: (at: number) => number | null; kmPerUnit: number | null };
 
-/** Everything the gauge of one truck shows that may be a loss, oldest first. */
-export function gaugeAlerts({ rows: all, fuel, limits, scaleAt, kmPerUnit }: Facts): GaugeAlert[] {
+function judge({ rows: all, fuel, limits, scaleAt, kmPerUnit }: Facts) {
   const rows = all.filter((r): r is Row => r.odometer_km !== null), scale = (r: Gauged) => scaleAt(r.at) ?? 0;
-  if (!rows.length || !scale(rows[0]!)) return [];
+  if (!rows.length || !scale(rows[0]!)) return null;
   const pace: Pace = { least: limits.lossPercent, roughAt: r => (kmPerUnit ?? 0) * scale(r) / 1000, idleAt: r => IDLING / scale(r) };
   const rises = findRises(rows, LEAST_RISE), refills = rises.filter(e => e.percent >= limits.refillRise);
+  const cylinders = fuel === 'CNG' ? closedCylinders(rows, rises, findLosses(rows, rises, pace), pace, 1 + limits.fastPercent / 100) : { noRefill: new Map<number, boolean>(), fast: [] };
+  return { rows, scale, pace, rises, refills, ...cylinders };
+}
+
+/** The time of the last reading before each rise that was surely a closed cylinder being opened, and no refill. */
+export const cylindersOpened = (facts: Facts) => {
+  const judged = judge(facts);
+  return new Set(judged?.rises.filter(e => e.percent >= facts.limits.refillRise && judged.noRefill.get(e.before.id)).map(e => e.before.at));
+};
+
+/** Everything the gauge of one truck shows that may be a loss, oldest first. */
+export function gaugeAlerts(facts: Facts): GaugeAlert[] {
+  const judged = judge(facts), { limits } = facts;
+  if (!judged) return [];
+  const { rows, scale, pace, rises, refills, noRefill, fast } = judged;
   const span = (from: Gauged, to: Gauged, percent: number): Span => ({ from: from.at, to: to.at, percent, milli: Math.round(percent * scale(to)), km: kmOf(from as Row, to as Row) });
-  const { noRefill, fast } = fuel === 'CNG' ? closedCylinders(rows, rises, findLosses(rows, rises, pace), pace, 1 + limits.fastPercent / 100) : { noRefill: new Map<number, boolean>(), fast: [] };
-  const plain = { times: 0, moving: false };
+  const plain = { times: 0, moving: false, sure: true };
   return [
     ...findLosses(rows, refills, pace, ownMileage(rows)).map(l => ({ kind: 'loss' as const, ...plain, ...span(l.before, l.after, kmOf(l.before, l.after) < 1 ? l.drop : l.extra) })),
     ...fast.map(s => ({ kind: 'fast' as const, ...plain, times: s.times, ...span(s.start, s.end, s.drop) })),
     // A small rise is told only when the truck's usual use is known well enough.
     ...rises.filter(e => whileDriving(e) || (noRefill.has(e.before.id) && (e.percent >= limits.refillRise || noRefill.get(e.before.id))))
-      .map(e => ({ kind: 'rise' as const, ...plain, moving: whileDriving(e), ...span(e.before, e.after, e.percent) }))
+      .map(e => ({ kind: 'rise' as const, ...plain, moving: whileDriving(e), sure: whileDriving(e) || noRefill.get(e.before.id)!, ...span(e.before, e.after, e.percent) }))
   ].sort((a, b) => a.from - b.from);
 }
 
@@ -136,3 +149,11 @@ export function silences(sent: (Reading & Partial<Timed>)[], { silentKm, silentM
     return b.at - from >= silentMinutes * MIN && km > silentKm ? [{ from, to: b.at, until: b.received, km }] : [];
   });
 }
+
+/** The fuel used beyond the usual mileage, or null when the mileage is not far enough below it. */
+export function extraFuel({ km, milli, usual }: { km: number; milli: number; usual: number }, { mileagePercent }: Pick<Limits, 'mileagePercent'>) {
+  return milli > 0 && km / milli * 1000 < usual * (1 - mileagePercent / 100) ? milli - km / usual * 1000 : null;
+}
+
+/** Tata is asked every 2 to 5 minutes, so the app was running all through a gap if this many answers came in it. */
+export const answersNeeded = ({ from, until }: { from: number; until: number }) => Math.min(5, Math.max(1, Math.floor((until - from) / (6 * MIN)) - 1));

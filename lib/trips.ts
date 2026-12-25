@@ -100,8 +100,9 @@ function readTrip(input: Input) {
   };
 }
 
+export const isUnusual = (freight: number) => freight < USUAL_FREIGHT[0] || freight > USUAL_FREIGHT[1];
 function askAboutFreight(input: Input, freight: number) {
-  if (input.freightOk !== true && (freight < USUAL_FREIGHT[0] || freight > USUAL_FREIGHT[1]))
+  if (input.freightOk !== true && isUnusual(freight))
     throw new Ask(`Is ${rupees(freight)} right? It is far from usual.`, 'freightOk', ['No, change it', 'Yes, save it']);
 }
 
