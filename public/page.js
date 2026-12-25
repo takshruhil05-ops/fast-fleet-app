@@ -39,18 +39,18 @@ function show(content) {
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
 }
-const formTop = title => el('div', { className: 'form-top' }, el('h2', { id: 'form-title' }, title), el('button', { type: 'button', onclick: () => dialog.close() }, 'Close'));
+const formTop = (title, leave = 'Close') => el('div', { className: 'form-top' }, el('h2', { id: 'form-title' }, title), el('button', { type: 'button', onclick: () => dialog.close() }, leave));
 
 /** Opens a window to look at one record. */
 export const openDetails = (title, ...content) => show(el('div', {}, formTop(title), ...content));
 
 /** Opens a form in a window over the page. `save` gets the typed values; its error, if any, is shown in the form.
  * If something looks wrong but may be right, the form asks, and the second answer saves again with that question's key. */
-export function openForm({ title, fields, extra, save, action = 'Save' }) {
+export function openForm({ title, fields, extra, save, action = 'Save', leave }) {
   const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: 'go' }, action), ask = el('div', { className: 'ask' });
   let agreed = {}; // the questions already answered for this entry
   const form = el('form', { noValidate: true },
-    formTop(title),
+    formTop(title, leave),
     el('div', { className: 'pad fields' }, ...fields.filter(Boolean), extra),
     el('div', { className: 'form-end' }, error, ask, button));
   async function submit() {

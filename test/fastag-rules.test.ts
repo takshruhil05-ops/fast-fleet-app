@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchToll, readStatement, settle, updatePlace } from '../lib/fastag-rules.ts';
+import { coversTrip, matchToll, readStatement, settle, updatePlace } from '../lib/fastag-rules.ts';
 import { refund, statement, toll, topUp } from './statement.ts';
 
 const A = { id: 1, started_at: '2026-01-05T02:30:00.000Z', ended_at: '2026-01-07T13:00:00.000Z' };
@@ -59,4 +59,15 @@ test('a settled toll stays where a person put it, and is asked about again only 
   assert.deepEqual(updatePlace(at, [B], settled), { tripId: 2, autoTripId: 2, check: 'change', settled: null });
   // The times come round to the person's answer.
   assert.equal(updatePlace('2026-01-07T12:50:00.000Z', [{ ...A, ended_at: '2026-01-07T11:30:00.000Z' }], settle('2026-01-07T12:50:00.000Z', alone, null)).check, null);
+});
+
+test('statements cover a trip from its start until two days after it ended, with no missing week between them', () => {
+  const day = (d: number, hour = 0) => new Date(Date.UTC(2026, 0, d, hour)).toISOString();
+  const trip = [day(5), day(7)] as const, files = (...spans: [number, number][]) => spans.map(([from, to]) => ({ covers_from: day(from, 6), covers_to: day(to, 6) }));
+  assert.equal(coversTrip(...trip, []), false);
+  assert.equal(coversTrip(...trip, files([1, 9])), true);
+  assert.equal(coversTrip(...trip, files([1, 8])), false, 'late tolls may be missing');
+  assert.equal(coversTrip(...trip, files([7, 12])), false, 'the first days are missing');
+  assert.equal(coversTrip(...trip, files([6, 9], [1, 5])), true, 'two weekly files, in any order');
+  assert.equal(coversTrip(...trip, files([1, 5], [7, 12])), false, 'the days between the files are missing');
 });

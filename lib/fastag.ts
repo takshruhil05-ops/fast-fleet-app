@@ -4,6 +4,7 @@ import type { Db, Queryable } from './db.ts';
 import { loadTripList, type Trip } from './expenses.ts';
 import { COST_SIGN, readStatement, settle, updatePlace, type Check, type Place, type TollKind } from './fastag-rules.ts';
 import type { Person } from './people.ts';
+import { updateProfits } from './profit.ts';
 import { readId, readReason, text, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact, type Save, type Values } from './records.ts';
 
@@ -40,6 +41,7 @@ async function updateTotals(tx: Queryable, save: Save, truckId: number, cause: s
     `SELECT * FROM (SELECT t.id, t.tolls, (SELECT coalesce(sum(${COST}), 0)::int FROM toll WHERE trip_id = t.id) AS total FROM trip t WHERE t.truck_id = $1) x
      WHERE tolls <> total ORDER BY id`, [truckId])).rows;
   for (const { id, total } of changed) await save({ record: 'trip', id, values: { tolls: total }, reason: `Tolls were added up again: ${cause}` });
+  await updateProfits(tx, save, cause);
 }
 
 /** Matches a truck's tolls again after its trips changed. `updatePlace` says when a person's answer is asked about again. */

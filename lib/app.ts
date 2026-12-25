@@ -8,7 +8,7 @@ import { fuelPage, saveRefill, saveStart, startHistory } from './fuel.ts';
 import { history } from './records.ts';
 import type { Input } from './read.ts';
 import { saveDriver, saveTruck, settings } from './settings.ts';
-import { addTrip, cancelTrip, changeTrip, saveLine, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
+import { addTrip, cancelTrip, changeTrip, closeTrip, saveLine, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
 import { can, People, SESSION_DAYS, type Permission, type Person } from './people.ts';
 
 const PUBLIC = new URL('../public/', import.meta.url);
@@ -57,6 +57,7 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
     { method: 'POST', path: /^\/api\/trips$/, needs: 'trips', run: ({ person, input }) => addTrip(db, person, input) },
     { method: 'PUT', path: /^\/api\/trips\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => changeTrip(db, person, id, input) },
     { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/cancel$/, needs: 'trips', run: ({ person, id, input }) => cancelTrip(db, person, id, input) },
+    { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/close$/, needs: 'trips', run: ({ person, id }) => closeTrip(db, person, id) },
     { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/write-off$/, needs: 'trips', run: ({ person, id, input }) => writeOff(db, person, id, input) },
     { method: 'POST', path: /^\/api\/unloading$/, needs: 'trips', run: ({ person, input }) => unload(db, person, input) },
     { method: 'POST', path: /^\/api\/receipts$/, needs: 'trips', run: ({ person, input }) => saveReceipt(db, person, input) },

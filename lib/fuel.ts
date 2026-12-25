@@ -4,6 +4,7 @@ import type { Db, Queryable } from './db.ts';
 import { readPaidBy, readPayer, type PaidBy, type Trip } from './expenses.ts';
 import { balanceOf, ledger, odometerCheck, priceOf, refillChecks, sayDay, type FuelState, type Odometer, type Start } from './fuel-rules.ts';
 import type { Person } from './people.ts';
+import { updateProfits } from './profit.ts';
 import { needMoney, readId, readMoney, readOdometer, readQuantity, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
 import { history, latestChanges, refuseOldForm, transact, type Save } from './records.ts';
 
@@ -46,6 +47,7 @@ export async function updateFuel(tx: Queryable, save: Save, truckId: number, cau
     if ((Object.keys(values) as (keyof typeof values)[]).some(key => trip[key] !== values[key]))
       await save({ record: 'trip', id: trip.id, values, reason: `Fuel was worked out again: ${cause}` });
   }
+  await updateProfits(tx, save, cause);
 }
 
 /** Every odometer reading of a truck, without the record that is being checked. */

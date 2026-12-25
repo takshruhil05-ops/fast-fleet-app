@@ -294,7 +294,11 @@ const STEPS = [
    -- Worked out from the tolls, and saved so that the history keeps every earlier figure.
    ALTER TABLE trip ADD COLUMN tolls integer NOT NULL DEFAULT 0;`,
   `-- A tag typed in by a person has a blank vehicle until a statement names one. A removed tag keeps its tolls.
-   ALTER TABLE fastag ADD COLUMN removed boolean NOT NULL DEFAULT false;`
+   ALTER TABLE fastag ADD COLUMN removed boolean NOT NULL DEFAULT false;`,
+  `ALTER TABLE trip ADD COLUMN bhatta integer CHECK (bhatta >= 0), -- driver pay for the trip; empty until someone enters it
+     ADD COLUMN closed_at timestamptz,
+     ADD COLUMN profit integer, -- saved from closing on, so that the history keeps every earlier figure
+     ADD CONSTRAINT trip_closed CHECK (closed_at IS NULL OR (ended_at IS NOT NULL AND cancel_place IS NULL AND profit IS NOT NULL));`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

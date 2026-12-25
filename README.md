@@ -16,7 +16,10 @@ Everything is in `data/`, which never goes into git (`data/db-photos`, if it is 
 - `test/screens.ts` is the shared script for screens: `screenTest(name, ...)` runs once at phone and once at computer size, and `look('name')` saves a picture in `screenshots/`.
 - `lib/records.ts` is the only place that changes a saved record, because it also writes the change history. The one exception is a step in `lib/db.ts` that moves saved records to a new table; it writes the history itself.
 - `lib/db.ts` holds the tables. Add a new step at the end; never edit one that has been used.
-- `lib/trip-money.js` works out the platform fee, still due and due date, with no database or page code. The pages use the same file. `lib/trips.ts` checks and saves trips, receipts, extras and deductions.
+- `lib/trip-money.js` works out the platform fee, still due, due date, profit and what a trip still needs before it can close, with no database or page code. The pages use the same file. `lib/trips.ts` checks and saves trips, receipts, extras and deductions.
+- An amount nobody has entered is never guessed: it is left out of the profit, and `missing` names it. Closing is a button, offered only when `missing` is empty. Checks that stop closing belong in `stillMissing`.
+- `lib/profit.ts` saves `trip.profit` when a trip closes, and `updateProfits` works it out again after any change to what it is made of, so the history keeps the old figure. A new kind of trip cost must call it too. A closed trip never goes back to running.
+- `bhatta` on a trip is its driver pay; blank means not entered and 0 means none.
 - `lib/expense-rules.js` works out what is left on a bill, the three expense groups and which trip a date belongs to. The pages use the same file.
 - `lib/expenses.ts` saves expenses and the payments made for them. The full bill is the cost; a payment never is. `counts_in` is the group: `trip`, `truck` or `other`. A trip expense takes its truck from the trip; a truck expense has its own, and its trip only notes where the truck was. A diary total is a trip expense with `diary` set.
 - `lib/fuel-rules.ts` works out fuel by mileage, the average price in the tank and the checks on a refill, with no database or page code. Fuel is in thousandths (grams or millilitres), money in paise.

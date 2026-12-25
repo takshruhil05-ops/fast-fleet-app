@@ -1,5 +1,6 @@
 // Reads the bank's FASTag statement and matches tolls to trips. Money is in paise. No database, network or page code.
 import { Bad } from './bad.ts';
+import { tollsUntil } from './trip-money.js';
 
 /** 'unclear' is a row with unfamiliar wording. A person says whether it is a toll, a refund, or not a cost. */
 export type StatementRow = {
@@ -96,4 +97,17 @@ export function updatePlace(at: string, trips: Span[], was?: Pick<Place, 'tripId
   if (!was?.settled || (was.tripId !== null && !trips.some(t => t.id === was.tripId))) return { tripId, autoTripId: tripId, check, settled: null };
   const stands = tripId === was.tripId || basis(at, trips, was.tripId) === was.settled;
   return { tripId: was.tripId, autoTripId: tripId, check: stands ? null : 'moved', settled: was.settled };
+}
+
+/** A statement runs from its first entry to its last, so a short gap between two files is normal. A longer one may be a week nobody uploaded. */
+const USUAL_GAP = 24 * 3_600_000;
+export type Statement = { covers_from: string; covers_to: string };
+/** Whether the uploaded statements hold every toll of a trip, with the days in which late ones can still arrive. */
+export function coversTrip(startedAt: string, endedAt: string, statements: Statement[]) {
+  let reached = Date.parse(startedAt);
+  for (const s of [...statements].sort((a, b) => a.covers_from.localeCompare(b.covers_from))) {
+    if (Date.parse(s.covers_from) > reached + USUAL_GAP) break;
+    reached = Math.max(reached, Date.parse(s.covers_to));
+  }
+  return reached >= Date.parse(tollsUntil(endedAt));
 }

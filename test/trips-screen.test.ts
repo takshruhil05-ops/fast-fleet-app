@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { OWNER } from './helpers.ts';
 import { screenTest } from './screens.ts';
+import { statement, toll, topUp } from './statement.ts';
 
 async function openTrips(page: Page, url: string) {
   const send = (path: string, data: object) => page.request.post(url + path, { data, headers: { 'x-fast-fleet': '1' } });
@@ -158,4 +159,50 @@ screenTest('a saved trip can be edited, and typing the same values changes nothi
   await save.click();
   await page.getByRole('button', { name: /Town A to Town B.*Truck 2, unloaded/ }).click();
   await form.getByText('driver none').waitFor();
+});
+
+screenTest('a trip shows its profit line by line, names what is missing, and is closed', async ({ page, url, look }) => {
+  const send = await openTrips(page, url);
+  await page.request.put(url + '/api/trucks/1/fuel-start', { data: { at: '2026-01-05T08:00', odometer: '1000', full: 'on', quantity: '100', price: '92.75', mileage: '8' }, headers: { 'x-fast-fleet': '1' } });
+  await send('/api/trips', LOAD);
+  await send('/api/receipts', { tripId: '1', amount: '30880', receivedBy: 'bank', receivedOn: '2026-01-09' });
+  await page.reload();
+  const form = page.getByRole('dialog'), save = form.getByRole('button', { name: 'Save' });
+  const line = (label: string, amount: string) => form.locator('.line', { hasText: label }).filter({ hasText: amount }).first().waitFor();
+  await page.getByRole('button', { name: /Town A to Town B/ }).click();
+  await line('Costs so far', '−₹1,120');
+  await form.getByRole('button', { name: 'Unloading complete' }).click();
+  await form.getByLabel('Unloaded on').fill('2026-01-07T18:30');
+  await form.getByLabel(/Odometer/).fill('1640');
+  await form.getByLabel(/Driver bhatta/).fill('1500');
+  await save.click();
+  await page.getByRole('button', { name: /Town A to Town B.*Provisional, Estimated/ }).click();
+  await form.getByText('Diary total not entered').waitFor();
+  await form.getByText(/FASTag statement needed for all of 5 Jan .* 9 Jan/).waitFor();
+  assert.equal(await form.getByRole('button', { name: 'Close this trip' }).count(), 0);
+  await look('trips-provisional');
+
+  await send('/api/expenses', { diary: true, tripId: '1', amount: '1900' });
+  await send('/api/statements', { csv: statement(toll({ at: '06-01-2026 10:00:00', id: '1', amount: 2600 }), topUp('7', '05-01-2026 09:00:00', 1000), topUp('8', '10-01-2026 09:00:00', 1000)) });
+  await page.reload();
+  await page.getByRole('button', { name: /Town A to Town B.*Ready to close.*₹17,460/ }).click();
+  for (const [label, amount] of [['Freight', '₹32,000'], ['Platform fee', '−₹1,120'], ['Fuel used', '−₹7,420'], ['Tolls', '−₹2,600'], ['Diary total', '−₹1,900'], ['Driver bhatta', '−₹1,500'], ['Trip profit', '₹17,460']] as const) await line(label, amount);
+  await look('trips-ready');
+  await form.getByRole('button', { name: 'Close this trip' }).click();
+  await look('trips-close');
+  await form.getByRole('button', { name: 'Close this trip' }).click();
+  await page.getByText('Closed: Town A to Town B.').waitFor();
+  await page.locator('summary', { hasText: 'Closed' }).click();
+  await look('trips-closed-list');
+  await page.getByRole('button', { name: /Town A to Town B.*Closed, Estimated/ }).click();
+  await form.getByRole('button', { name: 'Edit trip' }).click();
+  assert.equal(await form.getByLabel(/put it back to Running/).count(), 0);
+  await form.getByLabel(/Driver bhatta/).fill('1600');
+  await save.click();
+  await page.getByText('Trip changed').waitFor();
+  const closed = page.locator('summary', { hasText: 'Closed' });
+  if (!await page.getByRole('button', { name: /₹17,360/ }).isVisible()) await closed.click();
+  await page.getByRole('button', { name: /Town A to Town B.*₹17,360/ }).click();
+  await form.getByText('Change history').click();
+  await form.getByText('Trip profit: ₹17,460 → ₹17,360').waitFor();
 });

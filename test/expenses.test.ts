@@ -144,7 +144,7 @@ test('costs of a cancelled trip are expenses, and lower its result', async t => 
   const owner = await fleet(t);
   await ok(owner.post('/api/trips/2/cancel', { endedAt: '2026-01-09T10:00', place: 'Town D', compensation: '1000' }));
   await ok(owner.post('/api/expenses', { ...PARKING, what: 'Empty run', amount: '1168', tripId: '2' }));
-  assert.equal((await trip(owner, 2)).result, -168_00);
+  assert.equal((await trip(owner, 2)).profit, -168_00);
   await refused(owner.post('/api/lines', { tripId: '2', kind: 'cost', amount: '5', reason: 'x' }), /extra or a deduction/);
 });
 

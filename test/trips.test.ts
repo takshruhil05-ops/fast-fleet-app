@@ -117,7 +117,7 @@ test('a cancelled trip has its own compensation, and frees the truck', async t =
   await refused(owner.post('/api/trips/1/cancel', { endedAt: ENDED, place: '' }), /where/i);
   await ok(owner.post('/api/trips/1/cancel', { endedAt: ENDED, place: 'Town D', compensation: '1000' }));
   let [trip] = await trips(owner);
-  assert.deepEqual([trip.stage, trip.cancel_place, trip.fee, trip.due, trip.result], ['cancelled', 'Town D', 0, 1000_00, 1000_00]);
+  assert.deepEqual([trip.stage, trip.cancel_place, trip.fee, trip.due, trip.profit], ['cancelled', 'Town D', 0, 1000_00, 1000_00]);
   await refused(owner.post('/api/trips/1/cancel', { endedAt: ENDED, place: 'Town D' }), /running/);
 
   // A cancellation made by mistake can be undone, and the freight and fee are as they were.
@@ -190,7 +190,7 @@ test('cancelling, or undoing it, leaves nothing behind from the other amount', a
   await ok(owner.put('/api/receipts/1', { tripId: '1', amount: '0', receivedBy: 'bank', receivedOn: '2026-01-06' }));
   await ok(owner.post('/api/trips/1/cancel', cancel));
   let [trip] = await trips(owner);
-  assert.deepEqual([trip.due, trip.result], [1000_00, 1000_00]);
+  assert.deepEqual([trip.due, trip.profit], [1000_00, 1000_00]);
 
   await ok(owner.post('/api/trips/1/write-off', { why: 'They refused' }));
   await ok(owner.put('/api/trips/1', { ...LOAD, tax: 'on', gst: '1600', tds: '320', reopen: 'on' }));

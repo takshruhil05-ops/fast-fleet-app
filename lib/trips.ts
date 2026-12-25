@@ -4,23 +4,24 @@ import type { Db, Queryable } from './db.ts';
 import { sum } from './expense-rules.js';
 import { loadExpenses } from './expenses.ts';
 import { tollsByTrip, updateTolls } from './fastag.ts';
+import { coversTrip, type Statement } from './fastag-rules.ts';
 import { askAboutOdometer, updateFuel } from './fuel.ts';
 import type { FuelState } from './fuel-rules.ts';
 import type { Person } from './people.ts';
+import { moneyOf, updateProfits, type MoneyRow } from './profit.ts';
 import { needMoney, readDay, readId, readMoney, readOdometer, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
 import { transact, type Save, type Values } from './records.ts';
-import { dueDate, platformFee, SMALL_REST, SOURCES, tripMoney, type Source } from './trip-money.js';
+import { dueDate, isEstimated, MISSING, platformFee, SMALL_REST, SOURCES, stillMissing, tollsUntil } from './trip-money.js';
 
 const USUAL_FREIGHT = [5000_00, 200000_00] as const;
 const NO_TRIP = 'That trip was not found.', NO_TRUCK = 'That truck was not found.';
+const WRITTEN_OFF = 'freight was written off';
 const NO_WRITE_OFF = { written_off: 0, write_off_reason: null };
 
-type TripRow = {
-  id: number; truck_id: number; driver_id: number | null; from_place: string; to_place: string; stops: string | null; source: Source;
-  freight: number; platform_fee: number; fee_kept: boolean; gst: number; tds: number; started_at: string; ended_at: string | null;
+type TripRow = MoneyRow & {
+  id: number; truck_id: number; driver_id: number | null; from_place: string; to_place: string; stops: string | null; started_at: string; ended_at: string | null;
   odometer_km: number | null; due_terms: string | null; proof_sent: string | null; proof_approved: string | null;
-  written_off: number; write_off_reason: string | null; cancel_place: string | null; compensation: number; cancel_fee: number;
-  fuel_milli: number | null; fuel_cost: number | null; fuel_km: number | null; fuel_state: FuelState | null; tolls: number;
+  write_off_reason: string | null; fuel_milli: number | null; fuel_km: number | null; fuel_state: FuelState | null; closed_at: string | null;
 };
 type Receipt = { id: number; trip_id: number; amount: number; received_by: 'bank' | 'driver'; received_on: string };
 type Line = { id: number; trip_id: number; kind: 'extra' | 'deduction'; amount: number; reason: string };
@@ -33,19 +34,23 @@ async function loadTrips(q: Queryable, id: number | null = null) {
   const receipts = Map.groupBy((await q.query<Receipt>('SELECT * FROM freight_receipt WHERE $1::int IS NULL OR trip_id = $1 ORDER BY received_on, id', [id])).rows, r => r.trip_id);
   const lines = Map.groupBy((await q.query<Line>('SELECT * FROM trip_line WHERE $1::int IS NULL OR trip_id = $1 ORDER BY id', [id])).rows, l => l.trip_id);
   const expenses = Map.groupBy((await loadExpenses(q)).filter(e => e.trip_id !== null).reverse(), e => e.trip_id), tolls = await tollsByTrip(q);
+  const statements = (await q.query<Statement>('SELECT covers_from, covers_to FROM statement')).rows, now = new Date().toISOString();
   return trips.map(t => {
     const paid = receipts.get(t.id) ?? [], more = lines.get(t.id) ?? [], cancelled = t.cancel_place !== null;
-    const spent = (expenses.get(t.id) ?? []).filter(e => e.truck_id === t.truck_id), costs = sum(spent.filter(e => e.counts_in === 'trip'));
+    const expensesOfTrip = (expenses.get(t.id) ?? []).filter(e => e.truck_id === t.truck_id), costs = sum(expensesOfTrip.filter(e => e.counts_in === 'trip'));
     const of = (kind: Line['kind']) => sum(more.filter(l => l.kind === kind));
-    const { due, fee, result } = tripMoney({
-      freight: t.freight, fee: t.platform_fee, feeKept: t.fee_kept, extras: of('extra'), deductions: of('deduction'), gst: t.gst, tds: t.tds,
-      received: sum(paid), writtenOff: t.written_off, costs, cancelled: cancelled ? { compensation: t.compensation, fee: t.cancel_fee } : null
+    const { earned, due, fee, spent, profit } = moneyOf(t, { extras: of('extra'), deductions: of('deduction'), received: sum(paid), costs });
+    const stage = cancelled ? 'cancelled' : t.closed_at ? 'closed' : t.ended_at ? 'delivered' : 'running';
+    const missing = t.ended_at === null ? [] : stillMissing({
+      cancelled, endedAt: t.ended_at, now, covered: coversTrip(t.started_at, t.ended_at, statements), diary: expensesOfTrip.some(e => e.diary && e.amount),
+      bhatta: t.bhatta, fuelState: t.fuel_state, due
     });
     return {
-      ...t, stage: cancelled ? 'cancelled' : t.ended_at ? 'delivered' : 'running', lines: more, due, fee,
-      receipts: paid, expenses: spent, costs, toll_count: tolls.get(t.id)?.count ?? 0, tolls_to_check: tolls.get(t.id)?.to_check ?? 0,
-      // Driver pay is still missing, and fuel and tolls are not taken off yet, so no figure is given that could be taken for profit.
-      result: cancelled ? result : null,
+      ...t, stage, lines: more, earned, due, fee, spent,
+      receipts: paid, expenses: expensesOfTrip, costs, toll_count: tolls.get(t.id)?.count ?? 0, tolls_to_check: tolls.get(t.id)?.to_check ?? 0,
+      // A running trip has costs so far, but no profit. After that, `missing` says what the profit does not hold yet.
+      profit: stage === 'running' ? null : profit, estimated: isEstimated(t.fuel_state), missing, can_close: stage === 'delivered' && !missing.length,
+      tolls_until: t.ended_at && tollsUntil(t.ended_at),
       due_on: dueDate({ terms: t.due_terms, proofApproved: t.proof_approved })
     };
   });
@@ -129,12 +134,15 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
     throw new Bad('This trip has changed since the form was opened. Reload the page and try again.');
   let ended_at: string | null = null;
   if (trip.stage !== 'running' && input.reopen) {
-    Object.assign(values, { odometer_km: null, proof_sent: null, proof_approved: null, cancel_place: null, compensation: 0, cancel_fee: 0 });
+    if (trip.stage === 'closed') throw new Bad('This trip is closed, so it cannot go back to running. Correct its details instead.');
+    Object.assign(values, { bhatta: null, odometer_km: null, proof_sent: null, proof_approved: null, cancel_place: null, compensation: 0, cancel_fee: 0 });
     if (trip.stage === 'cancelled') Object.assign(values, NO_WRITE_OFF); // it was compensation that was written off
   } else if (trip.stage !== 'running') {
     ended_at = readTime(input.endedAt, 'the trip ended') ?? trip.ended_at!;
     if (ended_at < started_at) throw new Bad('The trip cannot end before the trip began.');
     Object.assign(values, { odometer_km: readOdometer(input) }, trip.stage === 'cancelled' ? readCancelled(input) : readProof(input));
+    if (input.bhatta !== undefined) values.bhatta = readBhatta(input);
+    if (trip.stage === 'closed' && values.bhatta === null) throw new Bad('Enter the driver bhatta. Use 0 if there was none.');
   }
   if (trip.written_off && input.writtenOff !== undefined && values.written_off === undefined) {
     const left = readMoney(input.writtenOff, 'the amount written off') ?? 0;
@@ -150,6 +158,7 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
   return saved;
 });
 
+const readBhatta = (input: Input) => readMoney(input.bhatta, 'the driver bhatta');
 function readProof(input: Input) {
   const proof_sent = readDay(input.proofSent, 'the delivery proof was sent'), proof_approved = readDay(input.proofApproved, 'the delivery proof was approved');
   if (proof_sent && proof_approved && proof_approved < proof_sent) throw new Bad('The delivery proof cannot be approved before it was sent.');
@@ -174,7 +183,7 @@ export const unload = (db: Db, person: Person, input: Input) => transact(db, per
   if (ended_at < trip.started_at) throw new Bad('Unloading cannot be before the trip began.');
   const odometer_km = readOdometer(input);
   await askAboutOdometer(tx, input, truckId, ended_at, odometer_km, trip.id);
-  const saved = await save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km } });
+  const saved = await save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km, bhatta: readBhatta(input) } });
   await updateCosts(tx, save, truckId, `${route(trip)} was unloaded`);
   return saved;
 });
@@ -191,10 +200,22 @@ export const cancelTrip = (db: Db, person: Person, id: number, input: Input) => 
   return saved;
 });
 
+/** Ends the work on a trip. It stays closed whatever is corrected later, and its saved profit then follows. */
+export const closeTrip = (db: Db, person: Person, id: number) => transact(db, person, async (tx, save) => {
+  const trip = await oneTrip(tx, id);
+  if (trip.stage === 'running') throw new Bad('This trip is not unloaded yet.');
+  if (trip.stage === 'cancelled') throw new Bad('A cancelled trip is not closed.');
+  if (trip.stage === 'closed') throw new Bad('This trip is already closed.');
+  if (trip.missing.length) throw new Bad(`This trip cannot close yet. ${trip.missing.map(name => MISSING[name]).join('. ')}.`);
+  return save({ record: 'trip', id, values: { closed_at: thisMinute(), profit: trip.profit } });
+});
+
 export const writeOff = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
   const trip = await oneTrip(tx, id);
   if (trip.due <= 0 || trip.due > SMALL_REST) throw new Bad(`Only ${rupees(SMALL_REST)} or less that is still due can be written off.`);
-  return save({ record: 'trip', id, values: { written_off: trip.written_off + trip.due, write_off_reason: readWhy(input) } });
+  const saved = await save({ record: 'trip', id, values: { written_off: trip.written_off + trip.due, write_off_reason: readWhy(input) } });
+  await updateProfits(tx, save, WRITTEN_OFF);
+  return saved;
 });
 
 export const saveReceipt = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
@@ -217,8 +238,10 @@ export const saveReceipt = (db: Db, person: Person, input: Input, id?: number) =
     const { due, written_off } = await oneTrip(tx, tripId);
     if (due < 0 && input.moreOk !== true) throw new Ask(`This is ${rupees(-due)} more than is due. Is it an extra payment?`, 'moreOk', ['No, change it', 'Yes, save it']);
     if (due > 0 && due <= SMALL_REST) {
-      if (input.rest === 'never') await save({ record: 'trip', id: tripId, values: { written_off: written_off + due, write_off_reason: readWhy(input) } });
-      else if (input.rest !== 'coming') throw new Bad(`${rupees(due)} is left. Choose whether it is still to come or will never come.`);
+      if (input.rest === 'never') {
+        await save({ record: 'trip', id: tripId, values: { written_off: written_off + due, write_off_reason: readWhy(input) } });
+        await updateProfits(tx, save, WRITTEN_OFF);
+      } else if (input.rest !== 'coming') throw new Bad(`${rupees(due)} is left. Choose whether it is still to come or will never come.`);
     }
   }
   return saved;
@@ -230,11 +253,15 @@ export const saveLine = (db: Db, person: Person, input: Input, id?: number) => t
   if (id !== undefined) {
     const amount = readMoney(input.amount, 'the amount');
     if (amount === null) throw new Bad('Enter the amount. Use 0 to take it out of the sums.');
-    return save({ record: 'trip_line', id, values: { amount, reason } });
+    const saved = await save({ record: 'trip_line', id, values: { amount, reason } });
+    await updateProfits(tx, save, 'an extra or deduction was changed');
+    return saved;
   }
   const tripId = readId(input.tripId, NO_TRIP), { kind } = input;
   if (!tripId) throw new Bad('Choose the trip.');
   if (kind !== 'extra' && kind !== 'deduction') throw new Bad('Choose an extra or a deduction.');
   await oneTrip(tx, tripId);
-  return save({ record: 'trip_line', values: { trip_id: tripId, kind, amount: needMoney(input.amount, 'the amount'), reason } });
+  const saved = await save({ record: 'trip_line', values: { trip_id: tripId, kind, amount: needMoney(input.amount, 'the amount'), reason } });
+  await updateProfits(tx, save, `${kind === 'extra' ? 'an extra' : 'a deduction'} was added`);
+  return saved;
 });
