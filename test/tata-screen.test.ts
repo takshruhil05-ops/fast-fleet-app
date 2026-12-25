@@ -35,8 +35,9 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
       await tata.save([v], Date.parse(`${String(v.eventDateTime).slice(0, 19)}Z`) + 60_000);
 
     await page.getByRole('link', { name: 'Fuel' }).click();
-    await page.getByRole('button', { name: /Truck 1.*36 kg.*40%/ }).waitFor();
+    await page.getByRole('button', { name: /Truck 1.*40%.*36 kg/ }).waitFor();
     await look('fuel-tata');
+    await page.locator('summary', { hasText: 'Fuel to check' }).click();
     await page.getByRole('button', { name: /54 kg refill found/ }).click();
     assert.equal(await form.getByLabel('Odometer in km').inputValue(), '1400');
     assert.equal(await form.locator('[name=filledAt]').inputValue(), '2026-01-06T10:20');
@@ -51,7 +52,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await look('refill-same');
     await form.getByRole('button', { name: 'Yes, the same one' }).click();
     await page.getByText('Refill saved: 54 kg for Truck 1.').waitFor();
-    await page.getByText('Nothing to check.').waitFor();
+    await page.locator('summary', { hasText: 'Fuel to check' }).waitFor({ state: 'detached' });
     await page.getByRole('button', { name: /Truck 1.*40%/ }).click();
     await form.getByText('Left in the tank').waitFor();
     assert.equal(await form.getByText('live, estimated').count(), 0); // the real bill has set the scale
@@ -77,6 +78,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
       await tata.save([v], Date.parse(`${String(v.eventDateTime).slice(0, 19)}Z`) + 60_000);
     }
     await page.getByRole('link', { name: 'Fuel' }).click();
+    await page.locator('summary', { hasText: 'Fuel to check' }).click();
     await page.getByRole('button', { name: /Truck 1, 8 Jan.*Fuel rose 18\.9 kg while driving\. Possible cause: closed cylinder opened\./ }).waitFor();
     await look('fuel-rose');
   } finally { fake.close(); }

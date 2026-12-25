@@ -21,7 +21,8 @@ const START = { at: '2026-01-05T08:00', odometer: '1000', full: 'on', price: '90
 
 screenTest('starting fuel and a full refill are entered, and the trip shows its fuel', async ({ page, url, size, look }) => {
   const { form, save } = await openFuel(page, url);
-  await page.getByText('No refills yet.').waitFor();
+  await page.locator('summary', { hasText: 'Refill history' }).first().waitFor();
+  assert.equal(await page.getByText('Fuel to check').count(), 0);
   await look('fuel-empty');
   await page.getByRole('button', { name: /Truck 1.*Starting fuel missing/ }).click();
   await form.getByRole('button', { name: 'Enter starting fuel' }).click();
@@ -34,10 +35,10 @@ screenTest('starting fuel and a full refill are entered, and the trip shows its 
   await form.getByLabel('Rough mileage in km per kg').fill('8');
   await look('fuel-start');
   await save.click();
-  await page.getByRole('button', { name: /Truck 1.*50 kg.*in the tank.*8 km per kg/ }).waitFor();
+  await page.getByRole('button', { name: /Truck 1.*50%.*50 kg.*8 km per kg/ }).waitFor();
 
-  await page.getByRole('button', { name: 'Add refill' }).click();
-  await form.locator('[name=truckId]').selectOption('Truck 1');
+  await page.getByRole('button', { name: 'Add refill, Truck 1' }).click();
+  assert.equal(await form.locator('[name=truckId] option:checked').innerText(), 'Truck 1');
   await form.getByLabel('Quantity in kg').fill('55');
   await form.getByLabel('Amount on the pump').fill('5225');
   await form.getByText('₹95 per kg').waitFor();
@@ -52,7 +53,7 @@ screenTest('starting fuel and a full refill are entered, and the trip shows its 
   await page.getByText('Refill saved: 55 kg for Truck 1.').waitFor();
   await look('fuel');
 
-  await page.getByRole('button', { name: /Truck 1.*in the tank.*7\.27 km per kg/ }).click();
+  await page.getByRole('button', { name: /Truck 1.*100%.*100 kg.*7\.27 km per kg/ }).click();
   await form.getByText('₹92.75 per kg').waitFor();
   await form.getByText('Left in the tank').waitFor();
   await look('fuel-balance');
@@ -72,8 +73,7 @@ screenTest('a doubtful refill asks, is listed to check, and can be corrected or 
   const { send, form, save } = await openFuel(page, url);
   await send('PUT', '/api/trucks/1/fuel-start', START);
   await page.reload();
-  await page.getByRole('button', { name: 'Add refill' }).click();
-  await form.locator('[name=truckId]').selectOption('Truck 1');
+  await page.getByRole('button', { name: 'Add refill, Truck 1' }).click();
   await form.getByLabel('Quantity in kg').fill('55');
   await form.getByLabel('Amount on the pump').fill('5225');
   await form.getByLabel('Odometer in km').fill('1300');
@@ -81,19 +81,23 @@ screenTest('a doubtful refill asks, is listed to check, and can be corrected or 
   await form.getByText('Odometer 1,300 km is lower than 1,400 km').waitFor();
   await look('refill-asks');
   await form.getByRole('button', { name: 'Yes, save it' }).click();
-  await page.getByRole('heading', { name: 'Fuel to check 1' }).waitFor();
+  const checks = page.locator('summary', { hasText: /Fuel to check\s*1/ }), refills = page.locator('summary', { hasText: 'Refill history' }).first();
+  assert.equal(await page.getByRole('button', { name: /lower than 1,400 km/ }).isVisible(), false); // closed until opened
+  await checks.click();
   await look('fuel-to-check');
 
   await page.getByRole('button', { name: /lower than 1,400 km/ }).click();
   await form.getByLabel('Odometer in km').fill('1400');
   await save.click();
-  await page.getByText('Nothing to check.').waitFor();
-  await page.getByRole('button', { name: /Truck 1.*55 kg/ }).last().click();
+  await checks.waitFor({ state: 'detached' });
+  await refills.click();
+  await page.getByRole('button', { name: /^55 kg/ }).click();
   await form.getByText('Change history').click();
   await form.getByText('Odometer: 1,300 km → 1,400 km').waitFor();
   await form.getByLabel('Quantity in kg').fill('0');
   await save.click();
-  await page.getByText('No refills yet.').waitFor();
+  await page.locator('summary', { hasText: /Refill history\s*0/ }).first().waitFor();
+  await page.getByText('Nothing here yet.').first().waitFor();
 });
 
 screenTest('a truck without odometers says why its trips have no fuel figure', async ({ page, url, look }) => {
