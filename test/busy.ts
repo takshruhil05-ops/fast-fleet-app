@@ -42,6 +42,7 @@ export async function busy(t: TestContext) {
   // 5: still running.
   await add('trips', { ...LOAD, truckId: '3', to: 'Town G', freight: '39000', startedAt: '2026-01-30T08:00' });
   await receipt('5', '23400', '2026-01-31');
+  await receipt('5', '4000', '2026-01-31', 'driver');
   await add('expenses', { countsIn: 'trip', tripId: '5', what: 'Rope', amount: '200', paidBy: 'unknown', spentOn: '2026-01-31' });
 
   await add('refills', { truckId: '1', quantity: '70', pump: '6510', odometer: '1700', filledAt: '2026-01-15T10:00' });

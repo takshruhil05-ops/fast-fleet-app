@@ -50,14 +50,24 @@ export function calculate(sheets: Map<string, Sheet>, sheet: string, cell: strin
     return list;
   };
   const total = (list: Value[]) => list.reduce<number>((sum, v) => sum + (typeof v === 'number' ? v : 0), 0);
-  const fits = (value: Value, wanted: Value) => typeof wanted === 'string' && wanted.startsWith('<>') ? String(value ?? '') !== wanted.slice(2) : value === wanted;
+  const same = (a: Value, b: Value) => typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  /** As Excel reads a condition: capitals do not matter, * stands for anything, <> means not, and a text that looks like a number equals that number. */
+  const fits = (value: Value, wanted: Value): boolean => {
+    if (typeof wanted !== 'string') return value === wanted;
+    if (wanted.startsWith('<>')) return !fits(value, wanted.slice(2));
+    if (wanted !== '' && !Number.isNaN(Number(wanted))) return value !== null && Number(value) === Number(wanted);
+    return new RegExp(`^${wanted.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'is').test(String(value ?? ''));
+  };
   const matching = (pairs: unknown[]) => (_: unknown, i: number) => { for (let p = 0; p < pairs.length; p += 2) if (!fits((pairs[p] as Value[])[i]!, pairs[p + 1] as Value)) return false; return true; };
   const known = {
     one, range, SUM: total, SUBTOTAL: (_: number, list: Value[]) => total(list), INT: Math.floor, ROUND: (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places,
     SUMIFS: (list: Value[], ...pairs: unknown[]) => total(list.filter(matching(pairs))), COUNTIFS: (...pairs: unknown[]) => (pairs[0] as Value[]).filter(matching(pairs)).length,
+    // Marks the cells that are, or are not, exactly this. `--(cells=value)` in the file.
+    FLAGS: (list: Value[], sign: string, wanted: Value) => list.map(v => Number(same(v, wanted) === (sign === '='))),
+    SUMPRODUCT: (...lists: Value[][]) => lists[0]!.reduce<number>((sum, _, i) => sum + lists.reduce((all, list) => all * (typeof list[i] === 'number' ? list[i] : 0), 1), 0),
     IF: (test: boolean, yes: Value, no: Value) => test ? yes : no
   };
-  const script = formula.replace(/"[^"]*"|(?:(?:'([^']+)'|([A-Za-z]+))!)?\$?([A-Z]{1,2})\$?(\d+)(?::\$?([A-Z]{1,2})\$?(\d+))?|=/g, (all, quoted, bare, a, b, c, d) =>
+  const script = formula.replace(/--\(([^()]+?)(=|<>)([^()]+)\)/g, 'FLAGS($1,"$2",$3)').replace(/"[^"]*"|(?:(?:'([^']+)'|([A-Za-z]+))!)?\$?([A-Z]{1,2})\$?(\d+)(?::\$?([A-Z]{1,2})\$?(\d+))?|=/g, (all, quoted, bare, a, b, c, d) =>
     all.startsWith('"') ? all : all === '=' ? '===' : c ? `range(${JSON.stringify(quoted ?? bare ?? sheet)},"${a}${b}","${c}${d}")` : `one(${JSON.stringify(quoted ?? bare ?? sheet)},"${a}${b}")`);
   return new Function(...Object.keys(known), `return ${script}`)(...Object.values(known)) as Value;
 }

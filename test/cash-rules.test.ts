@@ -51,3 +51,8 @@ test('the January example turns 13,730 rupees of profit into 4,050 of cash, line
   assert.equal(total, rs(4050));
   assert.equal(moneyIn - moneyOut, rs(4050));
 });
+
+test('salary that has built up but waits for the end of the month is named as such', () => {
+  const half = cashReport({ ...NOTHING, profit: -rs(7500), salary: rs(7500) }, { from: '2026-01-01', to: '2026-01-15' });
+  assert.deepEqual([half.steps, half.total], [[{ name: 'Driver salary not added yet', amount: rs(7500) }], 0]);
+});

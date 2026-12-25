@@ -9,14 +9,14 @@ type Colour = keyof typeof COLOURS;
 const INK = '1D2327', MUTE = '59656D', RED = '9C1C1C';
 // Digits are grouped the Indian way: 1,23,45,678.
 const MONEY = 164, DATE = 165, LAKHS = 166, COUNT = 1;
+type Style = { font: number; fill?: number; format?: number; right?: boolean; left?: boolean; wrap?: boolean; line?: boolean };
 /** How a cell looks. `font` and `fill` count within one sheet colour: fonts are title, small, heading, white, normal, bold; fills are none, colour, pale. */
 const LOOKS = {
   title: { font: 0 }, note: { font: 1 }, heading: { font: 2 }, head: { font: 3, fill: 1, wrap: true }, headRight: { font: 3, fill: 1, right: true, wrap: true },
   text: { font: 4 }, number: { font: 4, format: COUNT, left: true }, count: { font: 4, format: COUNT, right: true }, date: { font: 4, format: DATE, left: true }, money: { font: 4, format: MONEY, right: true }, bold: { font: 5, format: MONEY, right: true },
   total: { font: 5, fill: 2, line: true }, totalCount: { font: 5, fill: 2, line: true, format: COUNT, right: true }, totalMoney: { font: 5, fill: 2, line: true, format: MONEY, right: true }
-} satisfies Record<string, { font: number; fill?: number; format?: number; right?: boolean; left?: boolean; wrap?: boolean; line?: boolean }>;
+} satisfies Record<string, Style>;
 export type Look = keyof typeof LOOKS;
-type Style = { font: number; fill?: number; format?: number; right?: boolean; left?: boolean; wrap?: boolean; line?: boolean };
 
 /** `value` is what a formula comes to, for programs that show a file without working it out. */
 export type Cell = { look: Look; value: string | number | null; formula?: string };

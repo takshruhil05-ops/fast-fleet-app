@@ -16,12 +16,10 @@ export async function gatherCash(db: Db, input: Input) {
     profit: page.profit, idleFuel: of('fuel'), idleTolls: of('tolls'), salary: sum(salaries), truckCount: trucks.length,
     trips, expenses, costs, refills, ...await poolMoney(db), driverLines: [...drivers.flatMap(d => d.lines), ...nobody]
   }, { from, to });
-  /** What was owed to each driver at the end of the dates. Below zero, the driver holds the owner's money. */
-  const owed = drivers.map(d => d.lines.filter(l => l.on <= to).at(-1)?.balance ?? 0);
-  return { ...home, cash, held: -owed.reduce((all, balance) => all + Math.min(0, balance), 0) };
+  return { ...home, cash };
 }
 
 export async function cashPage(db: Db, input: Input) {
-  const { page: { from, to, profit }, cash: { steps, total, moneyIn, moneyOut }, held } = await gatherCash(db, input);
+  const { page: { from, to, profit }, cash: { steps, total, moneyIn, moneyOut, held } } = await gatherCash(db, input);
   return { from, to, profit, steps, total, money_in: moneyIn, money_out: moneyOut, held_by_drivers: held };
 }

@@ -3,6 +3,7 @@
 import type { Move } from './cash-rules.ts';
 import { gatherCash } from './cash.ts';
 import { costBetween } from './cost-rules.js';
+import { balanceAround } from './driver-rules.js';
 import type { Db } from './db.ts';
 import { dayInIndia, daysSince, sum } from './expense-rules.js';
 import { sayDay } from './fuel-rules.ts';
@@ -79,9 +80,13 @@ function expensesSheet(entries: Entry[], dates: string) {
 }
 
 const DIARY = 'Diary total';
+/** By its words and not by the record, because that is all the formula in the file can see. Excel takes no notice of capitals. */
+const isDiary = (e: Entry) => e.what.toLowerCase() === DIARY.toLowerCase();
+/** Rows whose cell is, or is not, exactly this. SUMIFS would read a truck called 07 or R* as a pattern. */
+const where = (cells: string, sign: '=' | '<>', wanted: string) => `--(${cells}${sign}${wanted})`;
 function profitSheet({ page, trips }: Gathered, entries: Entry[], list: ReturnType<typeof expensesSheet>, dates: string) {
   const names = new Map(page.trucks.map(k => [k.id, k.name])), own = page.trucks.flatMap(k => k.trips).sort((a, b) => a.ended_at!.localeCompare(b.ended_at!) || a.id - b.id), running = trips.filter(t => t.stage === 'running').reverse();
-  const lineSum = (t: Trip, kind: string) => sum(t.lines.filter(l => l.kind === kind)), ofTrip = (t: Trip, diary: boolean) => sum(entries.filter(e => e.group === 'Trip' && e.trip === t.id && (e.what === DIARY) === diary));
+  const lineSum = (t: Trip, kind: string) => sum(t.lines.filter(l => l.kind === kind)), ofTrip = (t: Trip, diary: boolean) => sum(entries.filter(e => e.group === 'Trip' && e.trip === t.id && isDiary(e) === diary));
   const extras = (t: Trip) => lineSum(t, 'extra') - lineSum(t, 'deduction'), taxed = own.some(t => t.stage !== 'cancelled' && (t.gst || t.tds)), tax = (t: Trip, key: 'gst' | 'tds') => t.stage === 'cancelled' ? 0 : t[key];
   const status = (t: Trip) => t.stage === 'cancelled' ? 'Cancelled' : t.stage === 'closed' ? 'Closed' : t.to_review.length ? 'Provisional, needs review' : 'Provisional';
   const inTrip = (r: number, diary: '' | '<>') => `SUMIFS(${list.amount},${list.trip},$B${r},${list.group},"Trip",${list.what},"${diary}${DIARY}")`;
@@ -97,14 +102,14 @@ function profitSheet({ page, trips }: Gathered, entries: Entry[], list: ReturnTy
   const FREIGHT = 7, columnOf = (i: number) => columnName(FREIGHT + 1 + i), PROFIT = columnOf(before.length), STATUS = columnOf(before.length + 1), afterAt = (i: number) => columnOf(before.length + 3 + i);
   const freight = (t: Trip) => t.earned - extras(t);
 
-  const firstTruck = 6, totalTruck = firstTruck + Math.max(1, page.trucks.length), headTrip = totalTruck + 4, first = headTrip + 1, last = first + Math.max(1, own.length) - 1;
+  const firstTruck = 6, totalTruck = firstTruck + Math.max(1, page.trucks.length), headTrip = totalTruck + 3, first = headTrip + 1, last = first + Math.max(1, own.length) - 1;
   const inTrips = (column: string) => span(column, first, last), sumOf = (column: string, top: number, bottom: number) => `SUM(${column}${top}:${column}${bottom})`, shareOf = (n: number) => `INT(ROUND(${list.shared}*100,0)*${n}/${page.trucks.length})`;
   const state = (final: boolean, estimated: boolean) => `${final ? 'Final' : 'Provisional'}${estimated ? ', estimated' : ''}`, done = (rows: Trip[]) => rows.filter(t => t.stage !== 'cancelled').length;
   const trucks = page.trucks.map((k, i): Row => {
     const r = firstTruck + i;
     return [
-      text(k.name), cell('count', done(k.trips), `COUNTIFS(${inTrips('A')},A${r},${inTrips(STATUS)},"<>Cancelled")`), rs(add(k.trips, freight), `SUMIFS(${inTrips('G')},${inTrips('A')},A${r})`),
-      rs(k.trip_profit, `SUMIFS(${inTrips(PROFIT)},${inTrips('A')},A${r})`), rs(k.trip_profit - k.profit, `SUMIFS(${list.amount},${list.truck},A${r},${list.group},"<>Trip")+(${shareOf(i + 1)}-${shareOf(i)})/100`),
+      text(k.name), cell('count', done(k.trips), `SUMPRODUCT(${where(inTrips('A'), '=', `A${r}`)},${where(inTrips(STATUS), '<>', '"Cancelled"')})`), rs(add(k.trips, freight), `SUMPRODUCT(${where(inTrips('A'), '=', `A${r}`)},${inTrips('G')})`),
+      rs(k.trip_profit, `SUMPRODUCT(${where(inTrips('A'), '=', `A${r}`)},${inTrips(PROFIT)})`), rs(k.trip_profit - k.profit, `SUMPRODUCT(${where(list.truck, '=', `A${r}`)},${where(list.group, '<>', '"Trip"')},${list.amount})+(${shareOf(i + 1)}-${shareOf(i)})/100`),
       rs(k.profit, `D${r}-E${r}`, 'bold'), text(state(k.final, k.estimated))
     ];
   });
@@ -113,7 +118,6 @@ function profitSheet({ page, trips }: Gathered, entries: Entry[], list: ReturnTy
     [cell('title', SHEETS.profit)], [cell('note', dates)], page.checking ? [cell('note', 'Still being checked')] : [],
     [cell('heading', 'Trucks')], heads('Truck', '>Trips', '>Freight', '>Trip profit', '>Truck expenses', '>Truck profit', 'Status'), ...orNone(trucks, 'No trucks yet'),
     [cell('total', ALL), cell('totalCount', done(own), column('B')), rs(add(own, freight), column('C'), 'totalMoney'), rs(tripProfit, column('D'), 'totalMoney'), rs(tripProfit - page.profit, column('E'), 'totalMoney'), rs(page.profit, column('F'), 'totalMoney'), cell('total', state(page.final, page.estimated))],
-    [cell('note', 'Truck expenses include monthly costs, salary, idle fuel and tolls, and a share of the shared costs.')],
     [], [cell('heading', 'Trips')],
     heads('Truck', 'Trip no.', 'Unloaded', 'From', 'To', 'Source', '>Freight', ...before.map(c => `>${c.name}`), '>Trip profit', 'Status', 'Fuel figure', ...after.map(c => `>${c.name}`)),
     ...orNone(own.map((t, i) => {
@@ -155,8 +159,8 @@ function cashSheet({ page, trips, balances, cash }: Gathered, profitTotal: strin
   rows.push([], [cell('heading', 'Driver balances')], [cell('note', 'Below zero, the driver holds your money.')],
     heads('Driver', `>Owed on ${sayDay(from)}`, '>Bhatta', '>Salary', '>Paid from own cash', '>Money sent', '>Freight collected', `>Owed on ${sayDay(to)}`));
   const driverTop = next(), people = [...balances.drivers.map(d => ({ name: d.name, lines: d.lines })), ...(balances.nobody.length ? [{ name: NO_NAME, lines: balances.nobody }] : [])].map(({ name, lines }) => {
-    const during = lines.filter(l => l.on >= from && l.on <= to), of = (...kinds: string[]) => sum(during.filter(l => kinds.includes(l.kind))), start = add(lines.filter(l => l.on < from), l => l.change);
-    return { name, figures: [start, of('bhatta'), of('salary'), of('expense', 'refill'), of('sent'), of('freight')], end: start + add(during, l => l.change) };
+    const { start, during, end } = balanceAround(lines, from, to), of = (...kinds: string[]) => sum(during.filter(l => kinds.includes(l.kind)));
+    return { name, figures: [start, of('bhatta'), of('salary'), of('expense', 'refill'), of('sent'), of('freight')], end };
   });
   rows.push(...orNone(people.map((p, i) => { const r = driverTop + i; return [text(p.name), ...p.figures.map(f => rs(f)), rs(p.end, `B${r}+C${r}+D${r}+E${r}-F${r}-G${r}`, 'bold')]; }), 'No drivers yet'));
   rows.push(totalRow('All drivers', ...['B', 'C', 'D', 'E', 'F', 'G'].map((column, i) => ({ paise: add(people, p => p.figures[i]!), column, top: driverTop })), { paise: add(people, p => p.end), column: 'H', top: driverTop }));

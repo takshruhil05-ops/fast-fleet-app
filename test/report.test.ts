@@ -16,7 +16,7 @@ test('for any dates, the lines from profit to cash equal the bank money in minus
   // In: freight 19,500, 24,600 and 23,400, and the refund of 1,200. Out: fuel 6,510, top-up 5,000, driver 15,000, loan 28,000, hosting 3,850, and expenses of 600, 5,000 and 1,000.01.
   const january = await cash('2026-01-01', '2026-01-31');
   assert.deepEqual([january.money_in / 100, january.money_out / 100], [68700, 64960.01]);
-  assert.equal(january.held_by_drivers, 0);
+  assert.equal(january.held_by_drivers, 4000_00); // what driver 3 collected on the running trip
   // Driver 1 by 10 January: salary of 8,500 for half of December, bhatta 1,500 and diary 1,900, less freight of 5,000 and money sent of 15,000.
   assert.equal((await cash('2026-01-01', '2026-01-10')).held_by_drivers, 8100_00);
 });
@@ -87,6 +87,23 @@ test('the sheets say what the owner entered, for January', async t => {
   assert.deepEqual(driver.slice(1), [8500, 1500, 15500, 1900, 15000, 5000, 7400]);
   const due = cash.rows[cash.find('Town A to Town F') - 1]!;
   assert.deepEqual(due.slice(1), [14965, 'Not set', 'Proof not sent', 'FR8', 'Truck 1', 4]);
+});
+
+test('money collected on a trip without a driver counts as held by drivers', async t => {
+  const owner = await busy(t);
+  await ok(owner.post('/api/trips', { truckId: '2', driverId: '', from: 'Town A', to: 'Town B', source: 'FR8', freight: '30000', startedAt: '2026-02-01T08:00' }));
+  await ok(owner.post('/api/receipts', { tripId: '6', amount: '20000', receivedBy: 'driver', receivedOn: '2026-02-02' }));
+  assert.equal((await ok(owner.get('/api/cash?from=2026-02-02&to=2026-02-02'))).held_by_drivers, 24000_00);
+});
+
+test('truck names that Excel could mix up keep their own totals', async t => {
+  const owner = await loggedIn(t), names = ['07', '7', 'R*', 'Raja', '<>x'];
+  for (const [i, name] of names.entries()) {
+    await ok(owner.post('/api/trucks', { name, registration: `HR00T000${i}`, fuel: 'CNG' }));
+    await ok(owner.post('/api/expenses', { countsIn: 'truck', truckId: String(i + 1), what: 'Tyre', amount: String(100 * (i + 1)), paidBy: 'business', spentOn: '2026-01-20' }));
+  }
+  const book = await download(owner, '2026-01-01', '2026-01-31'), sheet = book.get(PROFIT)!;
+  assert.deepEqual(names.map(name => calculate(book, PROFIT, `F${sheet.find(name)}`)), [-100, -200, -300, -400, -500]);
 });
 
 test('GST and TDS columns stay away until a trip has them, and an empty business still gives a file', async t => {
