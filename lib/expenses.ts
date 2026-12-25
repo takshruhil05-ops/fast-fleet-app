@@ -6,7 +6,7 @@ import { dayInIndia, leftToPay, leftWithout, sum, tripOn } from './expense-rules
 import { loadLimits } from './limits.ts';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readReason, rupees, text, today, type Input } from './read.ts';
-import { latestChanges, refuseOldForm, transact } from './records.ts';
+import { latestChanges, refuseOldForm, transact, type Save } from './records.ts';
 import { reviewItem } from './review-items.ts';
 
 const PAID_BY = ['business', 'driver', 'unknown'] as const, GROUPS = ['trip', 'truck', 'other'] as const;
@@ -81,6 +81,15 @@ export async function expenseItems(q: Queryable) {
   });
 }
 
+/** Notes again which trip each truck expense happened on, after the truck's trips changed. `without` is a trip about to be deleted. */
+export async function noteTrips(tx: Queryable, save: Save, truckId: number, without?: number) {
+  const trips = (await loadTripList(tx)).filter(t => t.id !== without);
+  for (const { id, trip_id, spent_on } of (await tx.query<ExpenseRow>("SELECT id, trip_id, spent_on FROM expense WHERE counts_in = 'truck' AND truck_id = $1 ORDER BY id", [truckId])).rows) {
+    const on = tripOn(trips, truckId, spent_on)?.id ?? null;
+    if (on !== trip_id) await save({ record: 'expense', id, values: { trip_id: on }, reason: 'The trips of the truck changed' });
+  }
+}
+
 /** Where an expense belongs. A truck expense also notes the trip the truck was on that day, but lowers only the truck's profit. */
 function readPlace(input: Input, trips: Trip[], countsIn: ExpenseRow['counts_in'], spentOn: (trip?: Trip) => string) {
   if (countsIn === 'other') return { trip: undefined, truckId: null, spentOn: spentOn() };
@@ -95,7 +104,7 @@ function readPlace(input: Input, trips: Trip[], countsIn: ExpenseRow['counts_in'
 }
 
 /** With `diary`, the entry is a trip's diary total: one trip expense in the driver's cash, with nothing else to fill in. */
-export const saveExpense = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+export const saveExpense = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, input, async (tx, save) => {
   const old = id === undefined ? undefined : await oneExpense(tx, id), diary = old ? old.diary : input.diary === true;
   if (old) refuseOldForm(input.version, old.version);
   const countsIn = diary ? 'trip' : GROUPS.find(g => g === input.countsIn);
@@ -104,21 +113,19 @@ export const saveExpense = (db: Db, person: Person, input: Input, id?: number) =
     trip => readDay(input.spentOn, 'of the expense') ?? old?.spent_on ?? (trip?.ended_at ? dayInIndia(trip.ended_at) : today()));
   const what = diary ? 'Diary total' : text(input.what).slice(0, 400);
   if (!what) throw new Bad('Enter what it was for.');
-  // Lowering a saved expense to zero is how a wrong one is taken out until records can be deleted.
-  const name = diary ? 'the diary total' : 'the full amount', amount = old ? readMoney(input.amount, name) : needMoney(input.amount, name);
-  if (amount === null) throw new Bad(`Enter ${name}. Use 0 to take this expense out.`);
+  const amount = needMoney(input.amount, diary ? 'the diary total' : 'the full amount');
 
   // Several payments are changed one by one. A single one is part of this form.
   let paid: { amount: number; paid_by: PaidBy; driver_id: number | null } | undefined;
   if (!old || old.payments.length < 2) {
-    const part = !diary && Boolean(input.part) && amount > 0, now = part ? readMoney(input.paidNow, 'the amount paid now') : amount;
+    const part = !diary && Boolean(input.part), now = part ? readMoney(input.paidNow, 'the amount paid now') : amount;
     if (now === null) throw new Bad('Enter the amount paid now. Use 0 if nothing is paid yet.');
     if (part && now >= amount) throw new Bad('The amount paid now must be less than the full amount.');
     const paid_by = diary ? 'driver' : now || input.paidBy !== undefined ? readPaidBy(input) : 'unknown';
     paid = { amount: now, paid_by, driver_id: await readPayer(tx, input, paid_by, trip, truckId) };
   } else if (sum(old.payments) > amount) throw new Bad(`${rupees(sum(old.payments))} is already paid on this bill. Correct the payments first.`);
 
-  if (input.notSame !== true && amount) {
+  if (input.notSame !== true) {
     const others = (await loadExpenses(tx)).filter(e => e.id !== id && e.amount);
     if (diary && old?.trip_id !== trip!.id) {
       const same = others.find(e => e.diary && e.trip_id === trip!.id);
@@ -142,14 +149,13 @@ export const saveExpense = (db: Db, person: Person, input: Input, id?: number) =
 const sayDay = (day: string) => new Date(day + 'T00:00Z').toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
 
 /** Pays more of a bill, or corrects a saved payment. */
-export const savePayment = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+export const savePayment = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, input, async (tx, save) => {
   const expenseId = id === undefined ? readId(input.expenseId, 'That bill was not found.')
     : (await tx.query<{ expense_id: number }>('SELECT expense_id FROM payment WHERE id = $1', [id])).rows[0]?.expense_id;
   if (!expenseId) throw new Bad(id === undefined ? 'Choose the bill.' : 'That payment was not found.');
   const bill = await oneExpense(tx, expenseId), old = bill.payments.find(p => p.id === id), left = leftWithout(bill.amount, bill.payments, id);
   if (old) refuseOldForm(input.version, bill.version);
-  const amount = old ? readMoney(input.amount, 'the amount paid') : needMoney(input.amount, 'the amount paid');
-  if (amount === null) throw new Bad('Enter the amount paid. Use 0 if it was never paid.');
+  const amount = needMoney(input.amount, 'the amount paid');
   if (amount > left) throw new Bad(left ? `Only ${rupees(left)} is left on this bill.` : 'Nothing is left to pay on this bill.');
   const paid_by = readPaidBy(input), paid_on = readDay(input.paidOn, 'it was paid') ?? old?.paid_on ?? today();
   const driver_id = await readPayer(tx, input, paid_by, (await loadTripList(tx)).find(t => t.id === bill.trip_id), bill.truck_id);

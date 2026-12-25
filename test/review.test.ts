@@ -81,14 +81,14 @@ test('groups come in their order, and the oldest first in each', async t => {
   assert.deepEqual(await kinds(owner), ['gapOk']);
 });
 
-test('the same expense twice keeps its trip open, and an amount of 0 takes it away', async t => {
+test('the same expense twice keeps its trip open, and deleting one takes it away', async t => {
   const owner = await fleet(t), parking = { countsIn: 'trip', tripId: '1', what: 'Parking', amount: '300', paidBy: 'business', spentOn: '2026-01-06' };
   await ok(owner.post('/api/expenses', parking));
   await ok(owner.post('/api/expenses', { ...parking, spentOn: '2026-01-07', notSame: true }));
   const item = await find(owner, 'same-expense');
   assert.deepEqual([item.group, item.trip_ids], [2, [1]]);
   assert.match(item.text, /^Entered twice\? Parking, ₹300, and Parking on 6 Jan/);
-  await ok(owner.put('/api/expenses/2', { ...parking, amount: '0' }));
+  await ok(owner.delete('/api/expenses/2'));
   assert.deepEqual(await kinds(owner), []);
   await ok(owner.post('/api/drivers', { name: 'Driver A' }));
   for (const amount of ['1000', '1200']) await ok(owner.post('/api/expenses', { diary: true, tripId: '1', driverId: '1', amount, notSame: true }));

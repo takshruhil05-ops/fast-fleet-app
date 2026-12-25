@@ -37,7 +37,7 @@ async function askIfSameDriver(q: Queryable, name: unknown) {
   if (same) throw new Ask(`${same.name} is already saved${same.truck ? ` and drives ${same.truck}` : ', with no truck now'}. Is this the same one?`, 'notSame', ['Yes, do not add', 'No, add it']);
 }
 
-export const saveTruck = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+export const saveTruck = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, input, async (tx, save) => {
   await addSalaries(tx, save);
   const old = (await tx.query<{ bhatta: number | null; salary: number | null; registration: string; full_tank_milli: number | null; fuel: string; tata_from: string | null; tata_until: string | null }>('SELECT bhatta, salary, registration, fuel, full_tank_milli, tata_from, tata_until FROM truck WHERE id = $1', [id])).rows[0];
   const from = old?.tata_from ?? null;
@@ -54,7 +54,7 @@ export const saveTruck = (db: Db, person: Person, input: Input, id?: number) => 
   return saved;
 });
 
-export const saveDriver = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+export const saveDriver = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, input, async (tx, save) => {
   await addSalaries(tx, save);
   const values = readDriver(input);
   if (id === undefined && input.notSame !== true) await askIfSameDriver(tx, values.name);
@@ -65,7 +65,7 @@ const limitsRow = async (q: Queryable) => (await q.query<{ id: number }>('SELECT
 const limitsVersion = async (q: Queryable) => (await latestChanges(q, ['review_limits']))('review_limits', (await limitsRow(q))?.id ?? 0);
 export const limitsHistory = async (db: Db) => { const row = await limitsRow(db); return row ? history(db, 'review_limits', row.id) : []; };
 /** Changes the limits behind Needs review. What the app worked out with the old ones follows. */
-export const saveLimits = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+export const saveLimits = (db: Db, person: Person, input: Input) => transact(db, person, input, async (tx, save) => {
   const old = await loadLimits(tx), limits = { ...old };
   refuseOldForm(input.version, await limitsVersion(tx));
   for (const name of Object.keys(LIMITS) as (keyof typeof LIMITS)[]) {

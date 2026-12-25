@@ -48,7 +48,7 @@ export const closeDialog = () => dialog.close();
 export const openDetails = (title, ...content) => show(el('div', {}, formTop(title), ...content));
 
 /** Opens a form in a window over the page. `save` gets the typed values; its error, if any, is shown in the form.
- * If something looks wrong but may be right, the form asks, and the second answer saves again with that question's key. */
+ * If something looks wrong but may be right, the form asks, and the second answer saves again with that question's key. A question about closed trips lists them and also needs a reason. */
 export function openForm({ title, fields, extra, save, action = 'Save', actionClass = 'go', leave }) {
   const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: actionClass }, action), ask = el('div', { className: 'ask' });
   let agreed = {}; // the questions already answered for this entry
@@ -63,7 +63,15 @@ export function openForm({ title, fields, extra, save, action = 'Save', actionCl
     try { await save({ ...Object.fromEntries(new FormData(form)), ...agreed }); dialog.close(); }
     catch (e) {
       error.textContent = e.message;
-      const answer = key => () => { agreed[key] = true; submit(); };
+      const answer = key => () => {
+        if (why && !box(why, 'why').value.trim()) { error.textContent = 'Enter the reason.'; box(why, 'why').focus(); return; }
+        if (why) agreed.closedReason = box(why, 'why').value;
+        agreed[key] = true;
+        submit();
+      };
+      const why = e.asks?.trips && textField('Reason', 'why', e.asks.reason ?? '', { maxLength: 300 });
+      if (why) ask.append(el('div', { className: 'closed' }, ...e.asks.trips.map(t => el('div', { className: 'line' }, el('span', {}, t.route, el('small', {}, t.truck)),
+        el('span', {}, t.now === null ? `${rupees(t.was)}, deleted` : t.now === t.was ? `${rupees(t.was)}, no change` : `${rupees(t.was)} → ${rupees(t.now)}`)))), why);
       if (e.asks) ask.append(el('button', { type: 'button', onclick: e.asks.leaveKey ? answer(e.asks.leaveKey) : e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
         el('button', { type: 'button', onclick: answer(e.asks.key) }, e.asks.answers[1]));
     }
@@ -73,9 +81,17 @@ export function openForm({ title, fields, extra, save, action = 'Save', actionCl
   form.addEventListener('submit', event => { event.preventDefault(); if (!ask.hasChildNodes()) submit(); });
   // Changing the entry withdraws the question, and any answer given for the old figures.
   function withdraw() { agreed = {}; if (ask.hasChildNodes()) { ask.replaceChildren(); error.textContent = ''; button.hidden = false; } }
-  form.addEventListener('input', withdraw);
+  form.addEventListener('input', event => { if (!ask.contains(event.target)) withdraw(); });
   show(form);
 }
+/** Deletes a saved record after one more question. Settings can restore it. `note` says what goes with it. */
+export const deleteButton = (name, path, store, note) => el('button', { type: 'button', className: 'danger', onclick: () => openForm({
+  title: `Delete ${name}?`, action: 'Delete', actionClass: 'danger', leave: 'Keep it',
+  fields: [el('p', {}, `${note ? `${note} ` : ''}You can restore it in Settings.`)],
+  save: values => store('DELETE', path, values, `Deleted: ${name}.`)
+}) }, 'Delete');
+/** What stands under the boxes of a saved record: its history, and the button to delete it. */
+export const underForm = (...parts) => el('div', { className: 'fields' }, ...parts);
 /** One box in a form, by its name. */
 export const box = (parent, name) => parent.querySelector(`[name=${name}]`);
 
@@ -90,7 +106,7 @@ export const tickField = (label, name, checked, props = {}) => el('label', { cla
 
 export const moneyField = (label, name, value, props) => textField(label, name, value, { inputMode: 'decimal', maxLength: 13, ...props });
 export const dayField = (label, name, value, props) => textField(label, name, value ?? '', { type: 'date', max: today(), ...props });
-export const reasonField = () => textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
+export const reasonField = (label = 'Reason for the change (optional)') => textField(label, 'reason', '', { maxLength: 300 });
 /** Boxes that are filled in already or seldom needed: folded on a phone, open on a computer. */
 export const moreFields = (...fields) => el('details', { open: matchMedia('(min-width:820px)').matches }, el('summary', {}, 'More details'), el('div', { className: 'fields' }, ...fields.filter(Boolean)));
 
@@ -144,7 +160,7 @@ export function historyOf(path, record, show) {
       let after = record; // newest first, so each step back undoes one change
       list.replaceChildren(...changes.map(c => {
         const before = { ...after, ...c.old_values };
-        const lines = c.old_values ? Object.keys(c.new_values).map(key => {
+        const lines = 'deleted' in c.new_values ? [c.new_values.deleted ? 'Deleted' : 'Restored'] : c.old_values ? Object.keys(c.new_values).map(key => {
           const [label, old] = show(key, before[key], before), [, now] = show(key, c.new_values[key], after);
           return `${label}: ${old} → ${now}`;
         }) : ['Added'];

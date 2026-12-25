@@ -57,6 +57,20 @@ export async function updateTolls(tx: Queryable, save: Save, truckId: number, ca
   await updateTotals(tx, save, truckId, cause);
 }
 
+/** Where a person put a toll. */
+export type Answer = { id: number; settled: string };
+/** Lets go of the tolls of a trip that is about to be deleted. Returns those a person had put there, so that restoring the trip can put them back. */
+export async function releaseTolls(tx: Queryable, save: Save, tripId: number): Promise<Answer[]> {
+  const tolls = await tollsWhere(tx, 'trip_id = $1 OR auto_trip_id = $1', tripId), reason = 'The trip was deleted';
+  for (const t of tolls) await save({ record: 'toll', id: t.id, reason, values: t.trip_id === tripId ? { trip_id: null, auto_trip_id: null, to_check: null, settled: null } : { auto_trip_id: null } });
+  return tolls.flatMap(t => t.trip_id === tripId && t.settled ? [{ id: t.id, settled: t.settled }] : []);
+}
+/** Puts tolls back on a restored trip, unless a person has placed them elsewhere since. */
+export async function reclaimTolls(tx: Queryable, save: Save, tripId: number, answers: Answer[]) {
+  for (const { id, settled } of answers) if ((await tx.query('SELECT 1 FROM toll x JOIN trip t ON t.truck_id = x.truck_id WHERE x.id = $1 AND t.id = $2 AND x.settled IS NULL', [id, tripId])).rows.length)
+    await save({ record: 'toll', id, values: { trip_id: tripId, settled }, reason: 'The trip was restored' });
+}
+
 /** Each toll that is a truck's own cost, because it was on no trip. One from before the truck's first trip is not counted, unless a person or idle time says it is the truck's. */
 export const idleTolls = async (q: Queryable) => (await q.query<{ truck_id: number; at: string; cost: number }>(
   `SELECT truck_id, at, ${COST} AS cost FROM toll WHERE truck_id IS NOT NULL AND trip_id IS NULL AND ${COUNTS}
@@ -66,7 +80,7 @@ export const idleTolls = async (q: Queryable) => (await q.query<{ truck_id: numb
 export const tollsByTrip = async (q: Queryable) => new Map((await q.query<{ trip_id: number; count: number; to_check: number }>(
   `SELECT trip_id, count(*)::int AS count, (count(*) FILTER (WHERE ${PLACE_OPEN}))::int AS to_check FROM toll WHERE trip_id IS NOT NULL AND ${COUNTS} GROUP BY trip_id`)).rows.map(r => [r.trip_id, r]));
 
-export const uploadStatement = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+export const uploadStatement = (db: Db, person: Person, input: Input) => transact(db, person, 'automatic', async (tx, save) => {
   if (typeof input.csv !== 'string' || !input.csv) throw new Bad('Choose the statement file.');
   const { rows, from, to } = readStatement(input.csv);
   const known = new Set((await tx.query<{ bank_id: string }>('SELECT bank_id FROM toll UNION ALL SELECT bank_id FROM top_up')).rows.map(r => r.bank_id));
@@ -119,7 +133,7 @@ function readOwner(input: Input) {
 }
 
 /** A tag typed in before any statement names it. Its vehicle stays blank until then. */
-export const addTag = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+export const addTag = (db: Db, person: Person, input: Input) => transact(db, person, input, async (tx, save) => {
   const tag = text(input.tag).toUpperCase().replace(/[ -]/g, '');
   if (!/^(?=.*\d)[A-Z0-9]{8,40}$/.test(tag)) throw new Bad('Enter the whole Tag ID, as in the statement.');
   const same = (await tx.query<Tag>('SELECT * FROM fastag WHERE upper(tag) = $1 ORDER BY removed LIMIT 1', [tag])).rows[0];
@@ -128,7 +142,7 @@ export const addTag = (db: Db, person: Person, input: Input) => transact(db, per
 });
 
 /** Deletes a tag from the list, or restores it. Its tolls stay where they are, so no cost disappears. */
-export const removeTag = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+export const removeTag = (db: Db, person: Person, id: number, input: Input) => transact(db, person, input, async (tx, save) => {
   const tag = (await tx.query<Tag>('SELECT * FROM fastag WHERE id = $1 FOR UPDATE', [id])).rows[0], removed = input.removed === true;
   if (!tag) throw new Bad(NO_TAG);
   await refuseOld(tx, 'fastag', [id], input.version);
@@ -136,7 +150,7 @@ export const removeTag = (db: Db, person: Person, id: number, input: Input) => t
   return save({ record: 'fastag', id, values: { removed }, reason: readReason(input) });
 });
 
-export const saveTag = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+export const saveTag = (db: Db, person: Person, id: number, input: Input) => transact(db, person, input, async (tx, save) => {
   const tag = (await tx.query<Tag>('SELECT * FROM fastag WHERE id = $1 FOR UPDATE', [id])).rows[0];
   if (!tag) throw new Bad(NO_TAG);
   await refuseOld(tx, 'fastag', [id], input.version);
@@ -153,7 +167,7 @@ export async function giveTagsByNumber(tx: Queryable, save: Save, truckId: numbe
 }
 
 /** A person says which trip tolls belong to, or that they are the truck's own cost. All are of one truck. */
-export const placeTolls = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+export const placeTolls = (db: Db, person: Person, input: Input) => transact(db, person, input, async (tx, save) => {
   const ids = Array.isArray(input.ids) ? input.ids.filter(id => Number.isInteger(id)) : [];
   const tolls = await tollsWhere(tx, `id = ANY($1::int[]) AND ${COUNTS}`, ids), truckId = tolls[0]?.truck_id;
   if (!truckId || tolls.length !== ids.length || tolls.some(t => t.truck_id !== truckId)) throw new Bad(NO_TOLL);
@@ -175,7 +189,7 @@ export async function keepTolls(tx: Queryable, save: Save, ids: number[], reason
 }
 
 /** A person says what a row with unfamiliar wording is. */
-export const saveTollKind = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+export const saveTollKind = (db: Db, person: Person, id: number, input: Input) => transact(db, person, input, async (tx, save) => {
   const toll = (await tollsWhere(tx, 'id = $1', id))[0], kind = (['toll', 'refund', 'ignored'] as const).find(k => k === input.kind);
   if (!toll) throw new Bad(NO_TOLL);
   await refuseOld(tx, 'toll', [id], input.version);

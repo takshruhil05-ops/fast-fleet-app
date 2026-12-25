@@ -198,6 +198,7 @@ screenTest('a trip shows its profit line by line, names what is missing, and is 
   await form.getByRole('button', { name: 'Edit trip' }).click();
   assert.equal(await form.getByLabel(/put back to Running/).count(), 0);
   await form.getByLabel(/Driver bhatta/).fill('1600');
+  await form.getByLabel('Reason for the change').fill('Paid more');
   await save.click();
   await page.getByText('Trip changed').waitFor();
   const closed = page.locator('summary', { hasText: 'Closed' });

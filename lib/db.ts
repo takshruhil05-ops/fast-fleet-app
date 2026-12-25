@@ -380,7 +380,25 @@ const STEPS = [
    CREATE TABLE tata_thinned ( -- up to when a truck's readings were thinned, so that nothing is judged by the few that are left
      registration text PRIMARY KEY,
      before timestamptz NOT NULL
-   );`
+   );`,
+  `CREATE TABLE deleted_record ( -- what a person deleted. The rows left their own tables, so nothing counts them, and wait here to be put back
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     record text NOT NULL,
+     record_id integer NOT NULL,
+     title text NOT NULL,
+     about text,
+     amount integer,
+     contents jsonb, -- the rows as they were; empty once erased for good, when only a note is left
+     reason text,
+     deleted_at timestamptz NOT NULL DEFAULT now(),
+     person_id integer NOT NULL REFERENCES person,
+     erased_at timestamptz,
+     erase_reason text,
+     erased_by integer REFERENCES person
+   );
+   -- The trial diary lines keep what they say, but must not hold on to a trip or receipt that is deleted.
+   ALTER TABLE old_diary_page DROP CONSTRAINT IF EXISTS diary_page_trip_id_fkey;
+   ALTER TABLE old_diary_line DROP CONSTRAINT IF EXISTS diary_line_waiting_trip_id_fkey, DROP CONSTRAINT IF EXISTS diary_line_receipt_id_fkey;`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

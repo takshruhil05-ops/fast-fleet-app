@@ -1,5 +1,5 @@
 import { reviewRow } from './review.js';
-import { amountOf, api, box, count, dateTime, el, facts, folder, fuelMeter, historyOf, kilometres, localTime, LOW, mileageOf as mileage, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, typed, unit, units, warn } from './page.js';
+import { amountOf, api, box, count, dateTime, deleteButton, el, facts, folder, fuelMeter, historyOf, kilometres, localTime, LOW, mileageOf as mileage, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, typed, underForm, unit, units, warn } from './page.js';
 
 const plain = milli => String(milli / 1000);
 const quantityField = (label, name, value) => textField(label, name, value, { inputMode: 'decimal', maxLength: 9 });
@@ -121,18 +121,17 @@ export async function fuelPage() {
         ...ofRefill(r).map(i => el('p', { className: 'error' }, i.text)),
         seen?.quantity_milli && el('p', { className: 'mute' }, `Tata saw about ${amountOf(Math.round(seen.quantity_milli / 100) * 100, chosen().fuel)} go in on ${dateTime(seen.at)}.`),
         truck, quantity, pump, info, tickField('Filled to full', 'full', r?.full ?? false), odometer,
-        r && el('p', { className: 'mute' }, 'To remove it, enter quantity 0.'),
         moreFields(...paid.fields, moneyField('Amount paid, if different', 'paid', r && r.paid_amount !== r.pump_amount ? String(r.paid_amount / 100) : ''), filled, r && reasonField())
       ],
-      extra: r && historyOf(`/api/refills/${r.id}`, r, (key, value, then) => ({
+      extra: r && underForm(deleteButton(`refill, ${amountOf(r.quantity_milli, truckOf(r.truck_id).fuel)}`, `/api/refills/${r.id}`, store), historyOf(`/api/refills/${r.id}`, r, (key, value, then) => ({
         truck_id: () => ['Truck', truckOf(value)?.name ?? 'an unknown truck'], filled_at: () => ['Filled on', dateTime(value)], quantity_milli: () => ['Quantity', amountOf(value, truckOf(then.truck_id)?.fuel)],
         pump_amount: () => ['Amount on the pump', rupees(value)], paid_amount: () => ['Amount paid', rupees(value)], full: () => ['Filled to full', value ? 'yes' : 'no'],
         odometer_km: () => ['Odometer', value == null ? 'not set' : kilometres(value)], paid_by: () => ['Paid by', PAID_BY[value]], driver_id: () => ['Driver', driverName(value)]
-      })[key]()),
+      })[key]())),
       save: values => {
-        const out = Number(values.quantity) === 0 && r, name = chosen()?.name;
+        const name = chosen()?.name;
         return store(r ? 'PUT' : 'POST', `/api/refills${r ? `/${r.id}` : ''}`, { ...values, version: r?.version },
-          out ? `Refill taken out for ${name}.` : `Refill ${r ? 'changed' : 'saved'}: ${values.quantity} ${units(chosen()?.fuel)} for ${name}.`);
+          `Refill ${r ? 'changed' : 'saved'}: ${values.quantity} ${units(chosen()?.fuel)} for ${name}.`);
       }
     });
   }

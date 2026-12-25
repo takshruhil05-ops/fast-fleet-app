@@ -8,7 +8,8 @@ export function fastagCard(store) {
   const list = el('div'), upTo = el('p', { className: 'pad mute' });
   let data;
   const truckName = id => data.trucks.find(t => t.id === id)?.name ?? 'no truck', tripOf = id => data.trips.find(t => t.id === id), tagOf = id => data.tags.find(t => t.id === id);
-  const placeName = (tripId, truckId) => tripId === null ? `${truckName(truckId)}'s own cost` : route(tripOf(tripId));
+  const placeName = (tripId, truckId) => tripId === null ? `${truckName(truckId)}'s own cost` : routeOf(tripId);
+  const routeOf = id => tripOf(id) ? route(tripOf(id)) : 'a deleted trip';
   const total = rows => rupees(rows.reduce((sum, r) => sum + (r.total ?? r.cost), 0));
   const days = tolls => [...new Set([tolls[0], tolls.at(-1)].map(t => shortDay(t.at)))].join(' to ');
   const lineTo = (name, small, figure, onclick, warning) => el('button', { className: 'line', onclick }, el('span', {}, name, el('small', {}, small), warning && warn(warning)), el('span', {}, figure));
@@ -79,7 +80,7 @@ export function fastagCard(store) {
   }
   const tollHistory = toll => historyOf(`/api/tolls/${toll.id}`, toll, (key, value, then) => ({
     kind: () => ['Kind', KIND[value]], truck_id: () => ['Truck', truckName(value)], trip_id: () => ['Belongs to', then.truck_id ? placeName(value, then.truck_id) : 'no truck'],
-    auto_trip_id: () => ['By its time', value === null ? 'on no trip' : route(tripOf(value))], to_check: () => ['Needs a check', CHECK[value]?.toLowerCase() ?? 'no'], settled: () => ['Settled by a person', value ? 'yes' : 'no']
+    auto_trip_id: () => ['By its time', value === null ? 'on no trip' : routeOf(value)], to_check: () => ['Needs a check', CHECK[value]?.toLowerCase() ?? 'no'], settled: () => ['Settled by a person', value ? 'yes' : 'no']
   })[key]());
 
   /** Asks what a row with unfamiliar wording is. */

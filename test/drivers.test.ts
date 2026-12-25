@@ -102,7 +102,7 @@ test('a new salary leaves finished months alone, and one entered late fills them
   assert.deepEqual([later.balance, later.salary_missing], [27000_00, false]); // 27 of February's 28 days
 });
 
-test('money sent to a driver is never an expense, and can be corrected or taken out', async t => {
+test('money sent to a driver is never an expense, and can be corrected or deleted', async t => {
   const owner = await fleet(t);
   await ok(owner.post('/api/trips', LOAD));
   await ok(owner.post('/api/unloading', { truckId: '1', endedAt: ENDED }));
@@ -111,7 +111,7 @@ test('money sent to a driver is never an expense, and can be corrected or taken 
   assert.deepEqual((await owner.get('/api/expenses')).json.expenses, []);
   await ok(owner.put(`/api/driver-money/${id}`, { ...SENT, amount: '14000' }));
   assert.equal((await driver(owner)).balance, -12500_00);
-  await ok(owner.put(`/api/driver-money/${id}`, { ...SENT, amount: '0' }));
+  await ok(owner.delete(`/api/driver-money/${id}`));
   assert.equal((await driver(owner)).balance, 1500_00);
   assert.equal((await owner.get(`/api/driver-money/${id}/history`)).json.length, 3);
 });

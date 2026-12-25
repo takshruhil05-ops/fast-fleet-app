@@ -58,7 +58,7 @@ export async function salariesBetween(q: Queryable, from: string, to: string) {
   return [...sums.values()].filter(s => s.amount);
 }
 
-export const driverBalances = (db: Db) => transact(db, null, async (tx, save) => {
+export const driverBalances = (db: Db) => transact(db, null, 'automatic', async (tx, save) => {
   await addSalaries(tx, save);
   const lines = Map.groupBy((await tx.query<Line>(
     `SELECT l.*, k.name AS truck, t.from_place || ' to ' || t.to_place AS route FROM (
@@ -80,12 +80,10 @@ export const driverBalances = (db: Db) => transact(db, null, async (tx, save) =>
   };
 });
 
-export const saveDriverMoney = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+export const saveDriverMoney = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, input, async (tx, save) => {
   const driver_id = readId(input.driverId, 'That driver was not found.');
   if (!driver_id) throw new Bad('Choose the driver.');
-  // Lowering saved money to zero is how a wrong entry is taken out until records can be deleted.
-  const amount = id === undefined ? needMoney(input.amount, 'the amount sent') : readMoney(input.amount, 'the amount sent');
-  if (amount === null) throw new Bad('Enter the amount sent. Use 0 if it was never sent.');
+  const amount = needMoney(input.amount, 'the amount sent');
   const old = (await tx.query<{ driver_id: number; amount: number; sent_on: string }>('SELECT driver_id, amount, sent_on FROM driver_money WHERE id = $1', [id])).rows[0];
   const sent_on = readDay(input.sentOn, 'the money was sent') ?? old?.sent_on ?? today(), values = { driver_id, amount, sent_on };
   const unchanged = old && old.driver_id === driver_id && old.amount === amount && old.sent_on === sent_on;
@@ -95,7 +93,7 @@ export const saveDriverMoney = (db: Db, person: Person, input: Input, id?: numbe
   return save({ record: 'driver_money', id, values, reason: readReason(input) });
 });
 
-export const changeSalary = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (_tx, save) => {
+export const changeSalary = (db: Db, person: Person, id: number, input: Input) => transact(db, person, input, async (_tx, save) => {
   const amount = readMoney(input.amount, 'the salary');
   if (amount === null) throw new Bad('Enter the salary. Use 0 if there was none.');
   return save({ record: 'salary', id, values: { amount }, reason: readReason(input) });

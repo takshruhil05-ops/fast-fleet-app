@@ -137,7 +137,7 @@ export class Tata {
 
   /** Saves readings that came at one time, then works out again the trips of the trucks they belong to. */
   save(vehicles: Record<string, unknown>[], received: number) {
-    return transact(this.#o.db, null, async (tx, save) => {
+    return transact(this.#o.db, null, 'automatic', async (tx, save) => {
       const readings = vehicles.map(v => parseReading(v, received)).filter(r => r !== null);
       for (const r of readings) await saveReading(tx, r, received);
       const trucks = (await tx.query<{ id: number }>(

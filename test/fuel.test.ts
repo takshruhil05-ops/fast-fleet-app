@@ -79,9 +79,9 @@ test('pump and payment gap, unusual price, tank size and odometer are each asked
     assert.equal((await fuel(owner)).refills.length, 0);
     const { id } = await ok(owner.post('/api/refills', { ...FILL, ...change, [key]: true }));
     assert.match(texts(await fuel(owner)), message);
-    // The same figures are not asked about again, and quantity 0 takes the refill out.
+    // The same figures are not asked about again, and deleting takes the refill out.
     await ok(owner.put(`/api/refills/${id}`, { ...FILL, ...change }));
-    await ok(owner.put(`/api/refills/${id}`, { ...FILL, quantity: '0' }));
+    await ok(owner.delete(`/api/refills/${id}`));
     assert.deepEqual((await fuel(owner)).refills, []);
     assert.deepEqual(await used(owner, 1), [30_000, 2700_00, 240, 'estimated']);
   }

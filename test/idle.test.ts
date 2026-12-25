@@ -55,9 +55,9 @@ test('idle time can end before the next trip', async t => {
   assert.equal((await page(owner)).trips[0].started_at, '2026-01-11T03:30:00.000Z');
 });
 
-test('idle time marked by mistake is taken out, and the next trip begins at the last unloading', async t => {
+test('idle time marked by mistake is deleted, and the next trip begins at the last unloading', async t => {
   const owner = await unloaded(t), { id } = await ok(owner.post('/api/idle', IDLE));
-  await ok(owner.put(`/api/idle/${id}`, { ...IDLE, remove: 'on' }));
+  await ok(owner.delete(`/api/idle/${id}`));
   assert.equal((await parked(owner)).idle, null);
   await ok(owner.post('/api/trips', LOAD));
   assert.equal((await page(owner)).trips[0].started_at, '2026-01-07T12:30:00.000Z');

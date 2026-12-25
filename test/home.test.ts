@@ -80,7 +80,7 @@ test('by 15 January the built-up costs are 24,082 of 49,770 rupees, and a truck 
   assert.equal(truck(await home(owner, '2026-01-01', '2026-01-31')).profit, -49770_00);
 });
 
-test('a cost can be corrected or taken out, keeps its history, and the same again is asked about', async t => {
+test('a cost can be corrected or deleted, keeps its history, and the same again is asked about', async t => {
   const owner = await fleet(t, '2026-02-04T06:00:00Z'), profit = async () => truck(await home(owner, '2026-01-01', '2026-01-31')).profit;
   const key = await asked(owner.post('/api/costs', INSURANCE), /Insurance of ₹60,000 is already saved/);
   await ok(owner.put('/api/costs/1', { ...INSURANCE, amount: '72000', reason: 'Wrong amount' }));
@@ -89,7 +89,7 @@ test('a cost can be corrected or taken out, keeps its history, and the same agai
   assert.deepEqual([insurance.name, insurance.per_month], ['Insurance', 6000_00]);
   assert.deepEqual((await owner.get('/api/costs/1/history')).json[0].old_values, { amount: 60000_00 });
   await refused(owner.put('/api/costs/1', { ...INSURANCE, version: insurance.version - 1 }), /has changed/);
-  await ok(owner.put('/api/costs/1', { ...INSURANCE, amount: '0' }));
+  await ok(owner.delete('/api/costs/1'));
   assert.equal(await profit(), -44770_00);
   await ok(owner.post('/api/costs', { ...INSURANCE, [key]: true }));
   // Cancelled at the end of June, 12,000 comes back: the months that are left cost 2,000 less.

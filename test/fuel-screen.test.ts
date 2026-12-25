@@ -69,7 +69,7 @@ screenTest('starting fuel and a full refill are entered, and the trip shows its 
   await look('trip-fuel-history');
 });
 
-screenTest('a doubtful refill asks, is listed to check, and can be corrected or taken out', async ({ page, url, look }) => {
+screenTest('a doubtful refill asks, is listed to check, and can be corrected or deleted', async ({ page, url, look }) => {
   const { send, form, save } = await openFuel(page, url);
   await send('PUT', '/api/trucks/1/fuel-start', START);
   await page.reload();
@@ -95,10 +95,11 @@ screenTest('a doubtful refill asks, is listed to check, and can be corrected or 
   await page.getByRole('button', { name: /^55 kg/ }).click();
   await form.getByText('Change history').click();
   await form.getByText('Odometer: 1,300 km → 1,400 km').waitFor();
-  await form.getByLabel('Quantity in kg').fill('0');
-  await save.click();
+  await form.getByRole('button', { name: 'Delete' }).click();
+  await form.getByText('Delete refill, 55 kg?').waitFor();
+  await form.getByRole('button', { name: 'Delete' }).click();
+  await page.getByText('Deleted: refill, 55 kg.').waitFor();
   await page.locator('summary', { hasText: /Refill history\s*0/ }).first().waitFor();
-  await page.getByText('Nothing here yet.').first().waitFor();
 });
 
 screenTest('a truck without odometers says why its trips have no fuel figure', async ({ page, url, look }) => {

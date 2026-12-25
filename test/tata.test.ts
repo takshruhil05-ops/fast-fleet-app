@@ -180,7 +180,7 @@ test('a refill entered for another time asks whether it is the one Tata found', 
   await ok(owner.post('/api/refills', { ...late, [res.json.leaveKey]: true }));
   let page = await fuel(owner);
   assert.deepEqual([page.refills[0].filled_at, page.found.length], ['2026-01-06T04:50:00.000Z', 0]);
-  await ok(owner.put('/api/refills/1', { ...BILL, quantity: '0' }));
+  await ok(owner.delete('/api/refills/1'));
   await ok(owner.post('/api/refills', { ...late, [await asked(owner.post('/api/refills', late), /same one/)]: true }));
   page = await fuel(owner);
   assert.deepEqual([page.refills[0].filled_at, page.found.length], ['2026-01-06T07:30:00.000Z', 1]);

@@ -2,7 +2,7 @@
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { daysSince, sum } from './expense-rules.js';
-import { loadExpenses } from './expenses.ts';
+import { loadExpenses, noteTrips } from './expenses.ts';
 import { tollsByTrip, updateTolls } from './fastag.ts';
 import { coversTrip, type Statement } from './fastag-rules.ts';
 import { afterIdle, cutIdle, dropIdle, parkedTrucks } from './idle.ts';
@@ -106,14 +106,15 @@ function askAboutFreight(input: Input, freight: number) {
     throw new Ask(`Is ${rupees(freight)} right? It is far from usual.`, 'freightOk', ['No, change it', 'Yes, save it']);
 }
 
-/** After a trip changes, works out again which fuel and tolls belong to the truck's trips. */
-async function updateCosts(tx: Queryable, save: Save, truckId: number, cause: string) {
+/** After a trip changes, works out again which fuel, tolls and truck expenses belong to the truck's trips. */
+export async function updateCosts(tx: Queryable, save: Save, truckId: number, cause: string) {
   await updateFuel(tx, save, truckId, cause);
   await updateTolls(tx, save, truckId, cause);
+  await noteTrips(tx, save, truckId);
 }
 
 /** A truck has one running trip, and its trips never overlap. `id` is the trip being changed, if any. */
-async function refuseOverlap(q: Queryable, truckId: number, start: string, end: string | null, id: number | null = null) {
+export async function refuseOverlap(q: Queryable, truckId: number, start: string, end: string | null, id: number | null = null) {
   const others = (await q.query<TripRow & { truck: string }>(
     'SELECT t.*, k.name AS truck FROM trip t JOIN truck k ON k.id = t.truck_id WHERE t.truck_id = $1 AND t.id IS DISTINCT FROM $2 ORDER BY t.started_at', [truckId, id])).rows;
   const running = end === null && others.find(o => !o.ended_at);
@@ -123,24 +124,33 @@ async function refuseOverlap(q: Queryable, truckId: number, start: string, end: 
 }
 
 const onTata = async (q: Queryable, truckId: number) => (await q.query('SELECT 1 FROM truck WHERE id = $1 AND tata_from IS NOT NULL AND tata_until IS NULL', [truckId])).rows.length > 0;
+/** Whether Tata was on for the whole of a trip that is entered after it ended. */
+const wasOnTata = async (q: Queryable, truckId: number, from: string, to: string) => (await q.query('SELECT 1 FROM truck WHERE id = $1 AND tata_from <= $2 AND (tata_until IS NULL OR tata_until >= $3)', [truckId, from, to])).rows.length > 0;
 
-export const addTrip = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
-  const values = readTrip(input);
-  const last = (await tx.query<{ ended_at: string | null }>('SELECT ended_at FROM trip WHERE truck_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1', [values.truck_id])).rows[0];
+/** Starts a trip, or adds one that was forgotten when `endedAt` says it was already unloaded. */
+export const addTrip = (db: Db, person: Person, input: Input) => transact(db, person, input, async (tx, save) => {
+  const values = readTrip(input), { truck_id } = values, ended_at = readTime(input.endedAt, 'of unloading');
+  if (input.unloaded && !ended_at) throw new Bad('Enter the date and time of unloading.');
+  const last = (await tx.query<{ ended_at: string | null }>('SELECT ended_at FROM trip WHERE truck_id = $1 AND ($2::timestamptz IS NULL OR started_at < $2) ORDER BY started_at DESC, id DESC LIMIT 1', [truck_id, ended_at])).rows[0];
   // A trip runs from the end of the previous unloading, so the empty run belongs to it. Idle time after that does not.
-  const started_at = readTime(input.startedAt, 'the trip began') ?? await afterIdle(tx, values.truck_id) ?? last?.ended_at ?? thisMinute();
-  await refuseOverlap(tx, values.truck_id, started_at, null);
+  const started_at = readTime(input.startedAt, 'the trip began') ?? (ended_at ? null : await afterIdle(tx, truck_id)) ?? last?.ended_at ?? (ended_at ? null : thisMinute());
+  if (!started_at) throw new Bad('Enter the date and time the trip began.');
+  if (ended_at && ended_at < started_at) throw new Bad('The trip cannot end before the trip began.');
+  await refuseOverlap(tx, truck_id, started_at, ended_at);
   askAboutFreight(input, values.freight);
-  const driver_id = input.driverId === undefined
-    ? (await tx.query<{ id: number }>('SELECT id FROM driver WHERE truck_id = $1', [values.truck_id])).rows[0]?.id ?? null
-    : readId(input.driverId, 'That driver was not found.');
-  const saved = await save({ record: 'trip', values: { ...values, driver_id, started_at, tata: await onTata(tx, values.truck_id) } });
-  await cutIdle(tx, save, values.truck_id, started_at);
-  await updateCosts(tx, save, values.truck_id, `${route(values)} was added`);
+  const truck = (await tx.query<{ driver_id: number | null; bhatta: number | null }>('SELECT d.id AS driver_id, k.bhatta FROM truck k LEFT JOIN driver d ON d.truck_id = k.id WHERE k.id = $1', [truck_id])).rows[0];
+  const driver_id = input.driverId === undefined ? truck?.driver_id ?? null : readId(input.driverId, 'That driver was not found.');
+  const odometer_km = ended_at ? readOdometer(input) : null;
+  if (ended_at) await askAboutOdometer(tx, input, truck_id, ended_at, odometer_km);
+  const unloaded = ended_at && { ended_at, odometer_km, bhatta: input.bhatta === undefined ? truck?.bhatta ?? null : readBhatta(input) };
+  const tata = ended_at ? await wasOnTata(tx, truck_id, started_at, ended_at) : await onTata(tx, truck_id);
+  const saved = await save({ record: 'trip', values: { ...values, driver_id, started_at, ...unloaded, tata }, happened: started_at });
+  await cutIdle(tx, save, truck_id, started_at, ended_at);
+  await updateCosts(tx, save, truck_id, `${route(values)} was added`);
   return saved;
 });
 
-export const changeTrip = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+export const changeTrip = (db: Db, person: Person, id: number, input: Input) => transact(db, person, input, async (tx, save) => {
   const trip = await oneTrip(tx, id), values: Values = readTrip(input), truckId = values.truck_id as number;
   const started_at = readTime(input.startedAt, 'the trip began') ?? trip.started_at;
   if (input.driverId !== undefined) values.driver_id = readId(input.driverId, 'That driver was not found.');
@@ -202,7 +212,7 @@ function readWhy(input: Input) {
   return why;
 }
 
-export const unload = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+export const unload = (db: Db, person: Person, input: Input) => transact(db, person, input, async (tx, save) => {
   const truckId = readId(input.truckId, NO_TRUCK);
   if (!truckId) throw new Bad('Choose the truck.');
   const trip = (await tx.query<TripRow & { usual_bhatta: number | null }>(
@@ -212,27 +222,27 @@ export const unload = (db: Db, person: Person, input: Input) => transact(db, per
   if (ended_at < trip.started_at) throw new Bad('Unloading cannot be before the trip began.');
   const odometer_km = readOdometer(input);
   await askAboutOdometer(tx, input, truckId, ended_at, odometer_km, trip.id);
-  const saved = await save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km, bhatta: input.bhatta === undefined ? trip.usual_bhatta : readBhatta(input) } });
+  const saved = await save({ record: 'trip', id: trip.id, values: { ended_at, odometer_km, bhatta: input.bhatta === undefined ? trip.usual_bhatta : readBhatta(input) }, happened: trip.started_at });
   await dropIdle(tx, save, truckId, trip.started_at, ended_at);
   await updateCosts(tx, save, truckId, `${route(trip)} was unloaded`);
   return saved;
 });
 
-export const cancelTrip = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+export const cancelTrip = (db: Db, person: Person, id: number, input: Input) => transact(db, person, input, async (tx, save) => {
   const trip = await oneTrip(tx, id);
   if (trip.stage !== 'running') throw new Bad('Only a running trip can be cancelled.');
   const ended_at = readTime(input.endedAt, 'the trip was cancelled') ?? thisMinute();
   if (ended_at < trip.started_at) throw new Bad('A trip cannot be cancelled before the trip began.');
   const cancelled = readCancelled(input), odometer_km = readOdometer(input);
   await askAboutOdometer(tx, input, trip.truck_id, ended_at, odometer_km, id);
-  const saved = await save({ record: 'trip', id, values: { ended_at, odometer_km, ...cancelled, ...NO_WRITE_OFF }, reason: readReason(input) });
+  const saved = await save({ record: 'trip', id, values: { ended_at, odometer_km, ...cancelled, ...NO_WRITE_OFF }, reason: readReason(input), happened: trip.started_at });
   await dropIdle(tx, save, trip.truck_id, trip.started_at, ended_at);
   await updateCosts(tx, save, trip.truck_id, `${route(trip)} was cancelled`);
   return saved;
 });
 
 /** Ends the work on a trip. It stays closed whatever is corrected later, and its saved profit then follows. */
-export const closeTrip = (db: Db, person: Person, id: number) => transact(db, person, async (tx, save) => {
+export const closeTrip = (db: Db, person: Person, id: number) => transact(db, person, {}, async (tx, save) => {
   const trip = await oneTrip(tx, id);
   if (trip.stage === 'running') throw new Bad('This trip is not unloaded yet.');
   if (trip.stage === 'cancelled') throw new Bad('A cancelled trip is not closed.');
@@ -242,24 +252,22 @@ export const closeTrip = (db: Db, person: Person, id: number) => transact(db, pe
   return save({ record: 'trip', id, values: { closed_at: thisMinute(), profit: trip.profit } });
 });
 
-export const writeOff = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
+export const writeOff = (db: Db, person: Person, id: number, input: Input) => transact(db, person, input, async (tx, save) => {
   const trip = await oneTrip(tx, id);
   if (trip.due <= 0 || trip.due > SMALL_REST) throw new Bad(`Only ${rupees(SMALL_REST)} or less can be written off.`);
   return save({ record: 'trip', id, values: { written_off: trip.written_off + trip.due, write_off_reason: readWhy(input) } });
 });
 
-export const saveReceipt = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+export const saveReceipt = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, input, async (tx, save) => {
   const tripId = readId(input.tripId, NO_TRIP);
   if (!tripId) throw new Bad('Choose the trip.');
-  // Lowering a saved receipt to zero is how a wrong one is taken out until records can be deleted.
-  const amount = id === undefined ? needMoney(input.amount, 'the amount received') : readMoney(input.amount, 'the amount received');
-  if (amount === null) throw new Bad('Enter the amount received. Use 0 if it never came.');
+  const amount = needMoney(input.amount, 'the amount received');
   if (input.receivedBy !== 'bank' && input.receivedBy !== 'driver') throw new Bad('Choose the bank or the driver.');
   const received_on = readDay(input.receivedOn, 'the money came');
   if (!received_on) throw new Bad('Enter the date the money came.');
 
   const receipts = (await oneTrip(tx, tripId)).receipts, old = receipts.find(r => r.id === id);
-  if (old?.amount !== amount && amount && input.notSame !== true && receipts.some(r => r.id !== id && r.amount === amount && r.received_on === received_on))
+  if (old?.amount !== amount && input.notSame !== true && receipts.some(r => r.id !== id && r.amount === amount && r.received_on === received_on))
     throw new Ask(`${rupees(amount)} on this date is already saved for this trip. Is this the same one?`, 'notSame', ['Yes, do not add', 'No, add it']);
 
   const saved = await save({ record: 'freight_receipt', id, values: { trip_id: tripId, amount, received_by: input.receivedBy, received_on }, reason: readReason(input) });
@@ -275,13 +283,12 @@ export const saveReceipt = (db: Db, person: Person, input: Input, id?: number) =
   return saved;
 });
 
-export const saveLine = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+// On a saved line, `reason` says what the line is for, not why it is changed.
+export const saveLine = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, id === undefined ? input : { ...input, reason: undefined }, async (tx, save) => {
   const reason = text(input.reason).slice(0, 300);
   if (!reason) throw new Bad('Enter the reason.');
   if (id !== undefined) {
-    const amount = readMoney(input.amount, 'the amount');
-    if (amount === null) throw new Bad('Enter the amount. Use 0 to take it out of the sums.');
-    return save({ record: 'trip_line', id, values: { amount, reason } });
+    return save({ record: 'trip_line', id, values: { amount: needMoney(input.amount, 'the amount'), reason }, reason: text(input.closedReason) || null });
   }
   const tripId = readId(input.tripId, NO_TRIP), { kind } = input;
   if (!tripId) throw new Bad('Choose the trip.');

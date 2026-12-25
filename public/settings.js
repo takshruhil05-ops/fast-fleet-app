@@ -1,17 +1,18 @@
 import { LIMITS } from './limit-rules.js';
-import { api, dateTime, el, historyOf, moneyField, openForm, rupees, saver, textField, tickField, typedOrZero, units, warn } from './page.js';
+import { api, dateTime, el, folder, historyOf, moneyField, openDetails, openForm, rupees, saver, shortDay, textField, tickField, typedOrZero, units, warn } from './page.js';
 
 const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${units(fuel)}`;
 
 export async function settingsPage() {
-  const trucksBox = el('div'), driversBox = el('div'), tataBox = el('div');
+  const trucksBox = el('div'), driversBox = el('div'), tataBox = el('div'), binCard = el('section', { className: 'card' });
   const { notice, done, store: send } = saver(refresh);
   let trucks = [], drivers = [], limits, version;
   const truckName = id => id == null ? 'no truck' : trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
 
   async function refresh() {
-    let tata;
-    [{ trucks, drivers, limits, limits_version: version }, tata] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata')]);
+    let tata, bin;
+    [{ trucks, drivers, limits, limits_version: version }, tata, bin] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata'), api('GET', '/api/bin')]);
+    binCard.replaceChildren(folder(binCard)('bin', 'Deleted records', null, String(bin.items.length), bin.items.map(i => binRow(i, bin.can_erase)), 10, 'Nothing deleted.'));
     showTata(tata);
     trucksBox.replaceChildren(...trucks.map(t => row(t.name,
       `${t.registration}, ${t.fuel}, full tank ${tank(t.full_tank_milli, t.fuel)}${t.tata ? ', uses Tata' : ''}`,
@@ -19,6 +20,21 @@ export async function settingsPage() {
     if (!trucks.length) trucksBox.append(el('p', { className: 'pad mute' }, 'No trucks yet.'));
     driversBox.replaceChildren(...drivers.map(d => row(d.name, d.truck_id == null ? 'No truck now' : `Drives ${truckName(d.truck_id)}`, null, () => editDriver(d))));
     if (!drivers.length) driversBox.append(el('p', { className: 'pad mute' }, 'No drivers yet.'));
+  }
+  function binRow(item, canErase) {
+    const { id, title, about, amount } = item, small = text => el('small', {}, text), figure = text => el('span', { className: 'figure' }, text);
+    const line = (onclick, ...lines) => el('button', { className: 'row', onclick }, el('span', {}, el('b', {}, title), ' ', ...lines.filter(Boolean).flatMap(text => [small(text), ' '])), figure(amount === null ? '' : rupees(Math.abs(amount))));
+    if (item.erased_at) return line(() => openDetails(title, el('p', { className: 'pad' }, `Erased ${dateTime(item.erased_at)}. ${item.erase_reason}`)), `Erased ${shortDay(item.erased_at)}`);
+    const deleted = `Deleted ${dateTime(item.deleted_at)} by ${item.person}`;
+    return line(() => openForm({
+      title: `Restore ${title}?`, action: 'Restore', leave: 'Not now',
+      fields: [about && el('p', {}, about), el('p', { className: 'mute' }, `${deleted}.${item.reason ? ` Reason: ${item.reason}.` : ''}`), item.more > 0 && el('p', {}, 'Also restores what was deleted with it.')],
+      extra: canErase && el('button', { type: 'button', className: 'danger', onclick: () => openForm({
+        title: `Erase ${title}?`, action: 'Erase for good', actionClass: 'danger', leave: 'Keep it', fields: [textField('Reason', 'reason', '', { maxLength: 300 })],
+        save: values => send('POST', `/api/bin/${id}/erase`, values, 'Erased for good.')
+      }) }, 'Erase for good'),
+      save: values => send('POST', `/api/bin/${id}/restore`, values, `Restored: ${title}.`)
+    }), about, deleted);
   }
   function showTata(t) {
     const say = (text, bad) => bad ? el('div', {}, warn(text)) : el('div', {}, text);
@@ -102,6 +118,7 @@ export async function settingsPage() {
     el('section', { className: 'card' }, el('h2', {}, 'Drivers'), driversBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editDriver() }, 'Add driver'))),
     el('section', { className: 'card' }, el('h2', {}, 'Tata connection'), tataBox),
     el('section', { className: 'card' }, el('h2', {}, 'Needs review'), el('div', { className: 'pad' }, el('button', { onclick: editLimits }, 'Change limits'))),
+    binCard,
     el('div', {}, signOut)
   ];
 }

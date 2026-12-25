@@ -26,7 +26,7 @@ await once(holder, 'listening');
 const db = await openDb(folder);
 const { TATA_HOST: host, TATA_CLIENT_ID: clientId, TATA_CLIENT_SECRET: clientSecret } = process.env;
 const tata = new Tata({ db, ...(host && clientId && clientSecret ? { fixed: { host, clientId, clientSecret } } : process.platform === 'darwin' && { vault: keychain() }) });
-const app = createApp({ db, allowSetup: process.env.FAST_FLEET_SETUP === '1', tata });
+const app = createApp({ db, allowSetup: process.env.FAST_FLEET_SETUP === '1', allowErase: process.env.FAST_FLEET_ERASE === '1', tata });
 holder.removeAllListeners('request').on('request', (req, res) => app.emit('request', req, res));
 console.log(`Fast Fleet is running: http://localhost:${port}`);
 void tata.start();

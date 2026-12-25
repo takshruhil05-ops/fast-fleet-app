@@ -1,5 +1,5 @@
 import { addDays, countsOn, KINDS, perMonth, usualEvery } from './cost-rules.js';
-import { box, choiceField, count, dayField, el, folder, historyOf, moneyField, openForm, paiseIn, reasonField, row, rupees, selectField, shortDay, textField, today } from './page.js';
+import { box, choiceField, count, dayField, deleteButton, el, folder, historyOf, moneyField, openForm, paiseIn, reasonField, row, rupees, selectField, shortDay, textField, today, underForm } from './page.js';
 
 /** The Monthly tab of the Expenses page. `store` saves an entry and reloads the page. */
 export function costsCard(store) {
@@ -46,11 +46,11 @@ export function costsCard(store) {
     update();
     openForm({
       title: c ? 'Edit monthly cost' : 'Monthly or yearly cost',
-      fields: [belongs, kind, what, amount, every, from, to, info, c?.every === 'month' && el('p', { className: 'mute' }, 'New amount from now on? End this one and add another.'), c && el('p', { className: 'mute' }, 'To remove it, enter 0.'), c && reasonField()],
-      extra: c && historyOf(`/api/costs/${c.id}`, c, (key, now) => ({
+      fields: [belongs, kind, what, amount, every, from, to, info, c?.every === 'month' && el('p', { className: 'mute' }, 'New amount from now on? End this one and add another.'), c && reasonField()],
+      extra: c && underForm(deleteButton(c.name, `/api/costs/${c.id}`, store), historyOf(`/api/costs/${c.id}`, c, (key, now) => ({
         truck_id: () => ['For', owner(now)], kind: () => ['What', KINDS[now]], what: () => ['What for', now ?? 'none'], every: () => ['How often', now === 'month' ? 'every month' : 'for a period'],
         amount: () => ['Amount', rupees(now)], starts_on: () => ['From', shortDay(now)], ends_on: () => ['Until', now ? shortDay(now) : 'goes on']
-      })[key]()),
+      })[key]())),
       save: values => store(c ? 'PUT' : 'POST', `/api/costs${c ? `/${c.id}` : ''}`, { ...values, version: c?.version }, `${c ? 'Cost changed' : 'Cost saved'}: ${values.kind === 'other' ? values.what : KINDS[values.kind]}.`)
     });
   }

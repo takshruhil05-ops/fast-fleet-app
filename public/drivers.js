@@ -1,5 +1,5 @@
 import { aroundSending, daysIn } from './driver-rules.js';
-import { api, box, count, dayField, el, historyOf, moneyField, openDetails, openForm, paiseIn, reasonField, row, rupees, selectField, shortDay, today, typedOrZero, warn } from './page.js';
+import { api, box, count, dayField, deleteButton, el, historyOf, moneyField, openDetails, openForm, paiseIn, reasonField, row, rupees, selectField, shortDay, today, typedOrZero, underForm, warn } from './page.js';
 
 const KIND = { salary: 'Salary', bhatta: 'Bhatta', refill: 'Fuel paid by driver', sent: 'Money sent', freight: 'Freight collected' };
 
@@ -50,10 +50,10 @@ export function driversCard(store, openExpense) {
     update();
     openForm({
       title: sent ? 'Edit money to driver' : 'Money to driver',
-      fields: [pick, amount, info, dayField('Sent on', 'sentOn', sent?.on ?? today()), sent && el('p', { className: 'mute' }, 'To remove it, enter 0.'), sent && reasonField()],
-      extra: sent && historyOf(`/api/driver-money/${sent.id}`, { driver_id: driver.id, amount: sent.amount, sent_on: sent.on }, (key, value) => ({
+      fields: [pick, amount, info, dayField('Sent on', 'sentOn', sent?.on ?? today()), sent && reasonField()],
+      extra: sent && underForm(deleteButton(`money to driver, ${rupees(sent.amount)}`, `/api/driver-money/${sent.id}`, store), historyOf(`/api/driver-money/${sent.id}`, { driver_id: driver.id, amount: sent.amount, sent_on: sent.on }, (key, value) => ({
         driver_id: () => ['Driver', drivers.find(d => d.id === value)?.name ?? 'unknown'], amount: () => ['Amount', rupees(value)], sent_on: () => ['Sent on', shortDay(value)]
-      })[key]()),
+      })[key]())),
       save: values => store(sent ? 'PUT' : 'POST', `/api/driver-money${sent ? `/${sent.id}` : ''}`, values, sent ? 'Money to driver changed.' : `Money to driver saved: ${drivers.find(d => String(d.id) === values.driverId)?.name}.`)
     });
   }

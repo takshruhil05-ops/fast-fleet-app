@@ -1,4 +1,4 @@
-import { amountOf, api, box, choiceField, count, dateTime, dayField as day, el, facts, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, today, typed, typedOrZero, warn } from './page.js';
+import { amountOf, api, box, choiceField, count, dateTime, dayField as day, deleteButton, el, facts, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, today, typed, typedOrZero, underForm, warn } from './page.js';
 import { daysSince } from './expense-rules.js';
 import { MISSING, platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
@@ -45,9 +45,8 @@ export async function tripsPage() {
     const { idle } = truck;
     openForm({
       title: `${idle ? 'Edit idle time' : 'Mark idle'}, ${truck.name}`,
-      fields: [time('Idle since', 'startedAt', localTime(idle?.started_at ?? last?.ended_at ?? Date.now())), idle && time('Idle until (blank if still idle)', 'endedAt', idle.ended_at ? localTime(idle.ended_at) : ''),
-        idle && tickField('It was not idle: remove', 'remove', false), idle && reason()],
-      extra: idle && historyOf(`/api/idle/${idle.id}`, idle, (key, value) => ({ truck_id: ['Truck', truckName(value)], started_at: ['Idle since', dateTime(value ?? Date.now())], ended_at: ['Idle until', value ? dateTime(value) : 'still idle'] })[key]),
+      fields: [time('Idle since', 'startedAt', localTime(idle?.started_at ?? last?.ended_at ?? Date.now())), idle && time('Idle until (blank if still idle)', 'endedAt', idle.ended_at ? localTime(idle.ended_at) : ''), idle && reason()],
+      extra: idle && underForm(deleteButton(`idle time, ${truck.name}`, `/api/idle/${idle.id}`, store), historyOf(`/api/idle/${idle.id}`, idle, (key, value) => ({ truck_id: ['Truck', truckName(value)], started_at: ['Idle since', dateTime(value ?? Date.now())], ended_at: ['Idle until', value ? dateTime(value) : 'still idle'] })[key])),
       save: values => store(idle ? 'PUT' : 'POST', `/api/idle${idle ? `/${idle.id}` : ''}`, { ...values, truckId: String(truck.id) }, `${idle ? 'Idle time changed' : 'Marked idle'}: ${truck.name}.`)
     });
   }
@@ -176,16 +175,41 @@ export async function tripsPage() {
     freight.addEventListener('input', fillFee);
     fee.addEventListener('input', () => { own = box(fee, 'fee').value.trim() !== ''; });
     const startsFrom = el('p', { className: 'mute', hidden: true });
+    // A trip that was forgotten is added with its end. It began where the truck's trip before it ended, until someone types another time.
+    const over = time('Unloaded on', 'endedAt', ''), overBhatta = bhattaField(null), overOdometer = odometerField(null), past = el('div', { className: 'fields', hidden: true }, over, overOdometer, overBhatta);
+    const unloaded = !trip && tickField('Already unloaded', 'unloaded', false), isPast = () => Boolean(unloaded) && box(unloaded, 'unloaded').checked;
+    let ownStart = false, ownBhatta = false;
+    began.addEventListener('input', () => { ownStart = true; });
+    overBhatta.addEventListener('input', () => { ownBhatta = true; });
+    function fillPast() {
+      const id = Number(box(truck, 'truckId').value), end = box(over, 'endedAt').value, before = trips.find(t => t.truck_id === id && t.ended_at && localTime(t.ended_at) <= end);
+      overOdometer.firstChild.textContent = odometerLabel(id);
+      if (!ownBhatta) box(overBhatta, 'bhatta').value = typedOrZero(trucks.find(t => t.id === id)?.bhatta);
+      if (!ownStart) box(began, 'startedAt').value = end && before ? localTime(before.ended_at) : '';
+    }
+    over.addEventListener('input', fillPast);
     truck.addEventListener('input', () => {
       const id = Number(box(truck, 'truckId').value);
       box(driver, 'driverId').value = drivers.find(d => d.truck_id === id)?.id ?? '';
       if (trip) return;
+      startsFrom.hidden = true;
+      if (isPast()) return fillPast();
       const last = lastOf(id), idle = trucks.find(t => t.id === id)?.idle;
       box(began, 'startedAt').value = localTime(idle ? idle.ended_at ?? Date.now() : last?.ended_at ?? Date.now());
       startsFrom.hidden = !last?.ended_at;
       if (last?.ended_at) startsFrom.textContent = `Truck is at ${last.cancel_place ?? last.to_place} since ${dateTime(last.ended_at)}${idle ? ', idle' : ''}.`;
     });
 
+    const others = more(driver, fee, tickField('Platform keeps its fee', 'feeKept', trip?.fee_kept ?? true), began,
+      textField('Other stops', 'stops', trip?.stops ?? '', { maxLength: 300 }),
+      day('Money due by (optional)', 'dueTerms', trip?.due_terms, { max: '' }),
+      tickField('This trip has GST or TDS', 'tax', taxed, { onchange: e => { tax.hidden = !e.target.checked; } }), tax, trip && trip.stage !== 'closed' && reason());
+    if (unloaded) unloaded.addEventListener('input', () => {
+      past.hidden = !isPast();
+      if (isPast()) past.prepend(began); else box(others, 'stops').parentElement.before(began);
+      ownStart = false;
+      truck.dispatchEvent(new Event('input'));
+    });
     const ended = trip && trip.stage !== 'running' ? [
       time(cancelled ? 'Cancelled on' : 'Unloaded on', 'endedAt', localTime(trip.ended_at)),
       ...(cancelled ? cancelFields(trip) : [
@@ -196,15 +220,18 @@ export async function tripsPage() {
     openForm({
       title: trip ? 'Edit trip' : 'New trip',
       fields: [
-        truck, startsFrom, textField('From', 'from', trip?.from_place), textField('To', 'to', trip?.to_place), source, freight, ...ended,
+        truck, startsFrom, textField('From', 'from', trip?.from_place), textField('To', 'to', trip?.to_place), source, freight, unloaded, !trip && past, ...ended,
         ...(trip?.written_off ? [money('Written off (can be lowered)', 'writtenOff', typed(trip.written_off)), textField('Write-off reason', 'why', trip.write_off_reason ?? '', { maxLength: 300 })] : []),
-        more(driver, fee, tickField('Platform keeps its fee', 'feeKept', trip?.fee_kept ?? true), began,
-          textField('Other stops', 'stops', trip?.stops ?? '', { maxLength: 300 }),
-          day('Money due by (optional)', 'dueTerms', trip?.due_terms, { max: '' }),
-          tickField('This trip has GST or TDS', 'tax', taxed, { onchange: e => { tax.hidden = !e.target.checked; } }), tax, trip && reason())
+        trip?.stage === 'closed' && reason('Reason for the change'), others
       ],
-      save: values => store(trip ? 'PUT' : 'POST', trip ? `/api/trips/${trip.id}` : '/api/trips', values, `${trip ? 'Trip changed' : 'Trip started'}: ${values.from} to ${values.to}.`)
+      extra: trip && underForm(deleteButton(route(trip), `/api/trips/${trip.id}`, store, alsoDeleted(trip))),
+      save: values => store(trip ? 'PUT' : 'POST', trip ? `/api/trips/${trip.id}` : '/api/trips', { ...values, ...(!trip && !values.unloaded && { endedAt: '' }) }, `${trip ? 'Trip changed' : values.unloaded ? 'Trip added' : 'Trip started'}: ${values.from} to ${values.to}.`)
     });
+  }
+  /** What is deleted along with a trip. */
+  function alsoDeleted(t) {
+    const costs = t.expenses.filter(e => e.counts_in === 'trip').length, parts = [costs && count(costs, 'expense'), t.receipts.length && 'freight received'].filter(Boolean);
+    return parts.length ? `Also deletes its ${parts.join(' and ')}.` : '';
   }
   const cancelFields = trip => [textField('Where was the truck?', 'place', trip.cancel_place ?? ''), money('Compensation, if any', 'compensation', typed(trip.compensation)), money('Platform fee, if charged', 'cancelFee', typed(trip.cancel_fee))];
 
@@ -262,11 +289,11 @@ export async function tripsPage() {
     openForm({
       title: receipt ? 'Edit freight received' : 'Freight received',
       fields: [pick, amount, choiceField('Received by', 'receivedBy', [['bank', 'Bank'], ['driver', 'Driver']], receipt?.received_by ?? 'bank'), after, rest, why,
-        day('Received on', 'receivedOn', receipt?.received_on ?? today()), receipt && el('p', { className: 'mute' }, 'If it never came, enter 0.'), receipt && reason()].filter(Boolean),
-      extra: receipt && historyOf(`/api/receipts/${receipt.id}`, receipt, (key, value) => ({
-        trip_id: () => ['Trip', route(trips.find(t => t.id === value) ?? { from_place: 'unknown', to_place: 'unknown' })], amount: () => ['Amount', rupees(value)],
+        day('Received on', 'receivedOn', receipt?.received_on ?? today()), receipt && reason()].filter(Boolean),
+      extra: receipt && underForm(deleteButton(`freight received, ${rupees(receipt.amount)}`, `/api/receipts/${receipt.id}`, store), historyOf(`/api/receipts/${receipt.id}`, receipt, (key, value) => ({
+        trip_id: () => ['Trip', trips.some(t => t.id === value) ? route(trips.find(t => t.id === value)) : 'a deleted trip'], amount: () => ['Amount', rupees(value)],
         received_by: () => ['Received by', BY[value]], received_on: () => ['Received on', shortDay(value)]
-      })[key]()),
+      })[key]())),
       save: values => store(receipt ? 'PUT' : 'POST', `/api/receipts${receipt ? `/${receipt.id}` : ''}`, values, receipt ? 'Freight received was changed.' : 'Freight received is saved.')
     });
   }
@@ -293,10 +320,9 @@ export async function tripsPage() {
       title: line ? `Edit ${LINE[line.kind].toLowerCase()}` : 'Add extra or deduction',
       fields: [
         ...(line ? [] : [choiceField('What is it?', 'kind', [['extra', 'Extra, paid to us'], ['deduction', 'Deduction']])]),
-        money('Amount', 'amount', line ? String(line.amount / 100) : ''), textField('Reason', 'reason', line?.reason ?? '', { maxLength: 300 }),
-        line && el('p', { className: 'mute' }, 'To remove it, enter 0.')
+        money('Amount', 'amount', line ? String(line.amount / 100) : ''), textField('Reason', 'reason', line?.reason ?? '', { maxLength: 300 })
       ].filter(Boolean),
-      extra: line && historyOf(`/api/lines/${line.id}`, line, (key, value) => ({ amount: ['Amount', rupees(value)], reason: ['Reason', value] })[key]),
+      extra: line && underForm(deleteButton(`${LINE[line.kind].toLowerCase()}, ${rupees(line.amount)}`, `/api/lines/${line.id}`, store), historyOf(`/api/lines/${line.id}`, line, (key, value) => ({ amount: ['Amount', rupees(value)], reason: ['Reason', value] })[key])),
       save: values => store(line ? 'PUT' : 'POST', `/api/lines${line ? `/${line.id}` : ''}`, { ...values, tripId: String(trip.id) }, 'Saved.')
     });
   }

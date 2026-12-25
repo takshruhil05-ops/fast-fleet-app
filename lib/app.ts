@@ -1,6 +1,8 @@
 import http, { type IncomingMessage } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { Ask, Bad } from './bad.ts';
+import { AskClosed } from './closed-trips.ts';
+import { binPage, deleteRecord, eraseRecord, restoreRecord } from './bin.ts';
 import type { Db } from './db.ts';
 import { changeSalary, driverBalances, saveDriverMoney } from './drivers.ts';
 import { expensesPage, saveExpense, savePayment } from './expenses.ts';
@@ -50,8 +52,9 @@ const readToken = (req: IncomingMessage) =>
   req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1) ?? '';
 const onThisComputer = (req: IncomingMessage) => /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '');
 
-/** `allowSetup` lets the first visitor create the owner login. Leave it off anywhere others can reach. */
-export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: { db: Db; allowSetup?: boolean; tata?: Tata }) {
+/** `allowSetup` lets the first visitor create the owner login. Leave it off anywhere others can reach.
+ * `allowErase` lets deleted records be erased for good. Leave it off until the accountant says how long records must be kept. */
+export function createApp({ db, allowSetup = false, allowErase = false, tata = new Tata({ db }) }: { db: Db; allowSetup?: boolean; allowErase?: boolean; tata?: Tata }) {
   const people = new People(db);
   const routes: Route[] = [
     { method: 'GET', path: /^\/api\/settings$/, needs: 'settings', run: () => settings(db) },
@@ -108,6 +111,12 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
     { method: 'GET', path: /^\/api\/refills\/(\d{1,9})\/history$/, needs: 'fuel', run: ({ id }) => history(db, 'refill', id) },
     { method: 'PUT', path: /^\/api\/trucks\/(\d{1,9})\/fuel-start$/, needs: 'fuel', run: ({ person, id, input }) => saveStart(db, person, id, input) },
     { method: 'GET', path: /^\/api\/trucks\/(\d{1,9})\/fuel-start\/history$/, needs: 'fuel', run: ({ id }) => startHistory(db, id) },
+    ...([['trips', 'trip', 'trips'], ['receipts', 'freight_receipt', 'trips'], ['lines', 'trip_line', 'trips'], ['idle', 'idle_period', 'trips'], ['expenses', 'expense', 'expenses'], ['payments', 'payment', 'expenses'],
+      ['costs', 'monthly_cost', 'expenses'], ['driver-money', 'driver_money', 'drivers'], ['refills', 'refill', 'fuel']] as const).map(([name, record, needs]): Route => (
+      { method: 'DELETE', path: new RegExp(`^/api/${name}/(\\d{1,9})$`), needs, run: ({ person, id, input }) => deleteRecord(db, person, record, id, input) })),
+    { method: 'GET', path: /^\/api\/bin$/, needs: 'settings', run: () => binPage(db, allowErase) },
+    { method: 'POST', path: /^\/api\/bin\/(\d{1,9})\/restore$/, needs: 'settings', run: ({ person, id, input }) => restoreRecord(db, person, id, input) },
+    { method: 'POST', path: /^\/api\/bin\/(\d{1,9})\/erase$/, needs: 'settings', run: ({ person, id, input }) => eraseRecord(db, person, id, input, allowErase) },
     { method: 'GET', path: /^\/api\/tata$/, needs: 'fuel', run: () => tata.status() },
     { method: 'POST', path: /^\/api\/tata\/connect$/, needs: 'settings', run: ({ input }) => tata.connect(input) },
     { method: 'POST', path: /^\/api\/tata\/disconnect$/, needs: 'settings', run: () => tata.disconnect() }
@@ -158,7 +167,7 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
       json(404, { error: 'Not found.' });
     } catch (e) {
       if (res.headersSent) return void res.destroy();
-      if (e instanceof Ask) return json(409, { question: e.message, key: e.key, answers: e.answers, leaveKey: e.leaveKey });
+      if (e instanceof Ask) return json(409, { question: e.message, key: e.key, answers: e.answers, leaveKey: e.leaveKey, ...(e instanceof AskClosed && { trips: e.trips, reason: e.reason }) });
       if (e instanceof Bad) return json(400, { error: e.message });
       console.error(e);
       json(500, { error: 'Something went wrong. Nothing was saved.' });

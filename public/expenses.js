@@ -2,7 +2,7 @@ import { dayInIndia, groupExpenses, leftToPay, leftWithout, sum } from './expens
 import { costsCard } from './costs.js';
 import { driversCard } from './drivers.js';
 import { fastagCard } from './fastag.js';
-import { api, box, choiceField, count, dayField, driverField, el, firstFew, folder, historyOf, moneyField, moreFields, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
+import { api, box, choiceField, count, dayField, deleteButton, driverField, el, firstFew, folder, historyOf, moneyField, moreFields, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, underForm, warn } from './page.js';
 
 const TABS = { trip: 'Trip', truck: 'Truck', other: 'Other', monthly: 'Monthly', bills: 'Bills', fastag: 'FASTag', drivers: 'Drivers' };
 const GROUP = { trip: 'Trip expenses', truck: 'Truck expenses', other: 'Other expenses' };
@@ -16,7 +16,7 @@ export async function expensesPage() {
   const nameOf = (list, id, none) => id == null ? none : list.find(x => x.id === id)?.name ?? 'unknown';
   const truckName = id => nameOf(data.trucks, id, 'no truck'), driverName = id => nameOf(data.drivers, id, 'no driver');
   const tripOf = id => data.trips.find(t => t.id === id);
-  const tripName = id => { const trip = tripOf(id); return trip ? route(trip) : 'no trip'; };
+  const tripName = id => { const trip = tripOf(id); return trip ? route(trip) : id == null ? 'no trip' : 'a deleted trip'; };
   const tripChoices = () => data.trips.map(t => [t.id, `${truckName(t.truck_id)}: ${route(t)}, ${shortDay(t.started_at)}`]);
   const place = e => e.counts_in === 'trip' ? tripName(e.trip_id) : e.counts_in === 'truck' ? truckName(e.truck_id) : 'Other';
 
@@ -76,7 +76,7 @@ export async function expensesPage() {
   const openTab = tab => { history.replaceState(null, '', `#${tab}`); showTab(); };
   const driverOf = (truckId, tripId) => tripOf(tripId)?.driver_id ?? data.drivers.find(d => d.truck_id === truckId)?.id;
   const endDay = trip => trip?.ended_at ? dayInIndia(trip.ended_at) : today();
-  const takeOut = () => el('p', { className: 'mute' }, 'To remove it, enter 0.');
+  const remove = (e, name = e.what) => underForm(deleteButton(name, `/api/expenses/${e.id}`, store));
 
   function editDiary(e, preset) {
     const trip = selectField('Trip', 'tripId', [['', 'Choose'], ...tripChoices()], e?.trip_id ?? preset?.id), chosen = () => tripOf(Number(box(trip, 'tripId').value));
@@ -89,8 +89,9 @@ export async function expensesPage() {
       fields: [
         trip, moneyField('Total from the diary', 'amount', e ? String(e.amount / 100) : ''),
         el('p', { className: 'mute' }, 'Leave out fuel, FASTag tolls, bhatta, freight received and money you sent.'),
-        spentOn, driver.field, e && takeOut(), e && reasonField()
+        spentOn, driver.field, e && reasonField()
       ],
+      extra: e && remove(e, `diary total, ${rupees(e.amount)}`),
       save: values => store(e ? 'PUT' : 'POST', `/api/expenses${e ? `/${e.id}` : ''}`, { ...values, diary: true, version: e?.version }, `${e ? 'Diary total changed' : 'Diary total saved'}: ${tripName(Number(values.tripId))}.`).then(() => openTab('trip'))
     });
   }
@@ -126,8 +127,9 @@ export async function expensesPage() {
       fields: [
         group, trip, truck, textField('What was it for?', 'what', e?.what ?? '', { maxLength: 400, placeholder: 'Such as clutch repair or parking' }), amount,
         ...(several ? [el('p', { className: 'mute' }, `${count(e.payments.length, 'payment')}, ${rupees(sum(e.payments))} in all. Edit them from the bill.`)] : [...paid.fields, part, now]),
-        info, e && takeOut(), moreFields(spentOn, e && reasonField())
+        info, moreFields(spentOn, e && reasonField())
       ],
+      extra: e && remove(e),
       save: values => store(e ? 'PUT' : 'POST', `/api/expenses${e ? `/${e.id}` : ''}`, { ...values, version: e?.version }, `${e ? 'Expense changed' : 'Expense saved'}: ${values.what}.`).then(() => openTab(values.countsIn))
     });
   }
@@ -141,11 +143,10 @@ export async function expensesPage() {
     update();
     openForm({
       title: payment ? 'Edit payment' : `Pay for ${e.what}`,
-      fields: [amount, after, ...paid.fields, dayField('Paid on', 'paidOn', payment?.paid_on ?? today()),
-        payment && el('p', { className: 'mute' }, 'If never paid, enter 0.'), payment && reasonField()],
-      extra: payment && historyOf(`/api/payments/${payment.id}`, payment, (key, value) => ({
+      fields: [amount, after, ...paid.fields, dayField('Paid on', 'paidOn', payment?.paid_on ?? today()), payment && reasonField()],
+      extra: payment && underForm(deleteButton(`payment, ${rupees(payment.amount)}`, `/api/payments/${payment.id}`, store), historyOf(`/api/payments/${payment.id}`, payment, (key, value) => ({
         amount: () => ['Amount', rupees(value)], paid_by: () => ['Paid by', PAID_BY[value]], driver_id: () => ['Driver', driverName(value)], paid_on: () => ['Paid on', shortDay(value)], expense_id: () => ['Bill', String(value)]
-      })[key]()),
+      })[key]())),
       save: values => store(payment ? 'PUT' : 'POST', `/api/payments${payment ? `/${payment.id}` : ''}`, { ...values, expenseId: String(e.id), version: payment && e.version }, payment ? 'Payment changed.' : 'Payment saved.')
     });
   }

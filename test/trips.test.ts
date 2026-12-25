@@ -187,7 +187,7 @@ test('cancelling, or undoing it, leaves nothing behind from the other amount', a
   const owner = await fleet(t), cancel = { endedAt: ENDED, place: 'Town D', compensation: '1000' };
   await ok(owner.post('/api/trips', { ...LOAD, tax: 'on', gst: '1600', tds: '320' }));
   await ok(owner.post('/api/receipts', { tripId: '1', amount: '31780', receivedBy: 'bank', receivedOn: '2026-01-06', rest: 'never', why: 'Short paid' }));
-  await ok(owner.put('/api/receipts/1', { tripId: '1', amount: '0', receivedBy: 'bank', receivedOn: '2026-01-06' }));
+  await ok(owner.delete('/api/receipts/1'));
   await ok(owner.post('/api/trips/1/cancel', cancel));
   let [trip] = await trips(owner);
   assert.deepEqual([trip.due, trip.profit], [1000_00, 1000_00]);

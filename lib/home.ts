@@ -75,7 +75,7 @@ export async function checkItem(db: Db, person: Person, input: Input) {
   if (!item || item.figures !== input.figures) throw new Bad('This has changed. Reload the page and try again.');
   if (!item.can_check) throw new Bad('This cannot be marked as fine. Put the record right.');
   if (item.group === 1 && !note) throw new Bad('Write what you found.');
-  return transact(db, person, async (tx, save) => {
+  return transact(db, person, input, async (tx, save) => {
     if (item.toll_ids.length) await keepTolls(tx, save, item.toll_ids, note);
     const again = (await tx.query<{ id: number }>('SELECT id FROM review_check WHERE item = $1 AND figures = $2', [item.id, item.figures])).rows[0];
     return save({ record: 'review_check', id: again?.id, reason: note, values: { item: item.id, figures: item.figures, title: item.title, words: [item.when, item.text].filter(Boolean).join(': '), note, checked_at: new Date().toISOString() } });

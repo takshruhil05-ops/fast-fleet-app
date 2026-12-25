@@ -31,7 +31,7 @@ const unitOf = (truck: Truck) => truck.fuel === 'Diesel' ? 'litre' : 'kg';
 const amountOf = (milli: number, truck: Truck) => `${milli / 1000} ${truck.fuel === 'Diesel' ? 'litres' : 'kg'}`;
 
 const billOf = (r: Refill) => ({ id: r.id, at: Date.parse(r.filled_at), quantity_milli: r.quantity_milli });
-/** Everything that decides one truck's fuel. A refill with quantity 0 was taken out, so it is left out here. An odometer that nobody entered is taken from Tata.
+/** Everything that decides one truck's fuel. A refill with quantity 0 was taken out before records could be deleted, so it is left out here. An odometer that nobody entered is taken from Tata.
  * `moved` is a refill that is being changed, so the one Tata found there is waiting for a bill again. */
 async function loadTruck(q: Queryable, id: number, moved?: number) {
   const truck = (await q.query<Truck>('SELECT id, name, registration, fuel, full_tank_milli, tata_from, tata_until FROM truck WHERE id = $1', [id])).rows[0];
@@ -112,9 +112,9 @@ const odometers = ({ start, refills, trips }: Records, without: { refill?: numbe
 const askIfRight = ({ key, text }: { key: string; text: string }) => new Ask(`${text} Is that right?`, key, ['No, change it', 'Yes, save it']);
 
 /** Asks about a reading at the end of a trip that does not fit the truck's others. */
-export async function askAboutOdometer(tx: Queryable, input: Input, truckId: number, at: string, reading: number | null, tripId: number) {
+export async function askAboutOdometer(tx: Queryable, input: Input, truckId: number, at: string, reading: number | null, tripId?: number) {
   if (reading === null || input.odometerOk === true) return;
-  const check = odometerCheck(odometers(await loadTruck(tx, truckId), { trip: tripId }), at, reading);
+  const check = odometerCheck(odometers(await loadTruck(tx, truckId), { ...(tripId && { trip: tripId }) }), at, reading);
   if (check) throw askIfRight(check);
 }
 
@@ -135,7 +135,7 @@ function timeOfRefill({ gauge, truck }: Records, input: Input, typed: string) {
 }
 const sayTime = (at: number) => new Date(at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
-export const saveRefill = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
+export const saveRefill = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, input, async (tx, save) => {
   const old = id === undefined ? undefined : (await tx.query<Refill>('SELECT * FROM refill WHERE id = $1 FOR UPDATE', [id])).rows[0];
   if (id !== undefined && !old) throw new Bad('That refill was not found.');
   if (old) refuseOldForm(input.version, (await latestChanges(tx, ['refill']))('refill', old.id));
@@ -143,13 +143,7 @@ export const saveRefill = (db: Db, person: Person, input: Input, id?: number) =>
   if (!truckId) throw new Bad('Choose the truck.');
   const records = await loadTruck(tx, truckId, id), { truck } = records, reason = readReason(input);
   const quantity_milli = readQuantity(input.quantity, 'the quantity');
-  // Lowering a saved refill to zero is how a wrong one is taken out until records can be deleted.
-  if (old && quantity_milli === 0) {
-    await save({ record: 'refill', id, reason, values: { quantity_milli, pump_amount: 0, paid_amount: 0 } });
-    await updateFuel(tx, save, old.truck_id, `the refill on ${sayDay(old.filled_at)} was taken out`);
-    return { id: old.id };
-  }
-  if (!quantity_milli) throw new Bad(old ? 'Enter the quantity. Use 0 to take this refill out.' : 'Enter the quantity, more than 0.');
+  if (!quantity_milli) throw new Bad('Enter the quantity, more than 0.');
   const pump_amount = needMoney(input.pump, 'the amount on the pump'), typed = readTime(input.filledAt, 'of the refill') ?? old?.filled_at ?? thisMinute();
   const filled_at = old?.filled_at === typed && old.truck_id === truckId ? typed : timeOfRefill(records, input, typed);
   const paid_by = input.paidBy === undefined ? old?.paid_by ?? 'business' : readPaidBy(input), odometer_km = readOdometer(input);
@@ -167,13 +161,13 @@ export const saveRefill = (db: Db, person: Person, input: Input, id?: number) =>
   const doubt = checksOf(records, { ...values, id }).find(c => input[c.key] !== true && !answered.includes(c.text));
   if (doubt) throw askIfRight(doubt);
 
-  const saved = await save({ record: 'refill', id, values, reason });
+  const saved = await save({ record: 'refill', id, values, reason, ...(!old && { happened: filled_at }) });
   for (const changed of new Set([old?.truck_id ?? truckId, truckId]))
     await updateFuel(tx, save, changed, `the ${values.full ? 'full ' : ''}refill on ${sayDay(filled_at)} was ${old ? 'changed' : 'added'}`);
   return saved;
 });
 
-export const saveStart = (db: Db, person: Person, truckId: number, input: Input) => transact(db, person, async (tx, save) => {
+export const saveStart = (db: Db, person: Person, truckId: number, input: Input) => transact(db, person, input, async (tx, save) => {
   const records = await loadTruck(tx, truckId), { truck, start } = records;
   if (start) refuseOldForm(input.version, (await latestChanges(tx, ['fuel_start']))('fuel_start', start.id));
   const at = readTime(input.at, 'the fuel records begin'), full = Boolean(input.full);

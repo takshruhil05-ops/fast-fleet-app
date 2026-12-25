@@ -4,7 +4,8 @@ import { dayInIndia } from './expense-rules.js';
 
 export type Input = Record<string, unknown>;
 export const text = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
-export const readReason = (input: Input) => text(input.reason).slice(0, 300) || null;
+/** Why a saved record is changed. A question about closed trips asks for it as `closedReason`. */
+export const readReason = (input: Input) => (text(input.closedReason) || text(input.reason)).slice(0, 300) || null;
 
 export const rupees = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0 });
 
