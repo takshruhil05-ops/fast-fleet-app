@@ -5,6 +5,7 @@ import { sum } from './expense-rules.js';
 import { loadExpenses } from './expenses.ts';
 import { tollsByTrip, updateTolls } from './fastag.ts';
 import { coversTrip, type Statement } from './fastag-rules.ts';
+import { afterIdle, cutIdle, parkedTrucks } from './idle.ts';
 import { askAboutOdometer, fuelSoFar, updateFuel } from './fuel.ts';
 import type { FuelState } from './fuel-rules.ts';
 import type { Person } from './people.ts';
@@ -62,8 +63,7 @@ async function oneTrip(q: Queryable, id: number) {
 }
 
 export const tripsPage = async (db: Db) => ({
-  trips: await loadTrips(db, null, true),
-  trucks: (await db.query('SELECT id, name, fuel, bhatta, tata_from IS NOT NULL AND tata_until IS NULL AS tata FROM truck ORDER BY id')).rows,
+  trips: await loadTrips(db, null, true), trucks: await parkedTrucks(db),
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
 
@@ -115,14 +115,15 @@ const onTata = async (q: Queryable, truckId: number) => (await q.query('SELECT 1
 export const addTrip = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
   const values = readTrip(input);
   const last = (await tx.query<{ ended_at: string | null }>('SELECT ended_at FROM trip WHERE truck_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1', [values.truck_id])).rows[0];
-  // A trip runs from the end of the previous unloading, so the empty run belongs to it.
-  const started_at = readTime(input.startedAt, 'the trip began') ?? last?.ended_at ?? thisMinute();
+  // A trip runs from the end of the previous unloading, so the empty run belongs to it. Idle time after that does not.
+  const started_at = readTime(input.startedAt, 'the trip began') ?? await afterIdle(tx, values.truck_id) ?? last?.ended_at ?? thisMinute();
   await refuseOverlap(tx, values.truck_id, started_at, null);
   askAboutFreight(input, values.freight);
   const driver_id = input.driverId === undefined
     ? (await tx.query<{ id: number }>('SELECT id FROM driver WHERE truck_id = $1', [values.truck_id])).rows[0]?.id ?? null
     : readId(input.driverId, 'That driver was not found.');
   const saved = await save({ record: 'trip', values: { ...values, driver_id, started_at, tata: await onTata(tx, values.truck_id) } });
+  await cutIdle(tx, save, values.truck_id, started_at);
   await updateCosts(tx, save, values.truck_id, `${route(values)} was added`);
   return saved;
 });
@@ -159,6 +160,7 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
     await askAboutOdometer(tx, input, truckId, ended_at, values.odometer_km as number | null, id);
   const saved = await save({ record: 'trip', id, values: { ...values, started_at, ended_at }, reason: readReason(input) });
   if (values.driver_id && trip.driver_id && values.driver_id !== trip.driver_id) await movePayments(tx, save, trip, values.driver_id as number);
+  if (!ended_at) await cutIdle(tx, save, truckId, started_at);
   for (const truck of new Set([trip.truck_id, truckId])) await updateCosts(tx, save, truck, `${route(trip)} was changed`);
   return saved;
 });

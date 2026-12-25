@@ -201,6 +201,7 @@ export async function fuelPage(db: Db) {
           silent: Boolean(last?.ignition && answered && Date.parse(answered) - last.at > LIMITS.silentHours * 3_600_000)
         } : null
       },
+      idle: (result?.idle ?? []).map(part => ({ ...part, truck_id: truck.id })),
       found: foundRefills(records).filter(f => !start || f.at > start.at).map(f => ({ truck_id: truck.id, at: f.at, quantity_milli: f.quantity_milli, odometer_km: f.odometer_km })),
       moving: (gauge?.moving ?? []).map(e => ({ truck_id: truck.id, at: new Date(e.after.at).toISOString(), rise_milli: gauge!.scaleAt(e.after.at) === null ? null : Math.round(e.percent * gauge!.scaleAt(e.after.at)!) })),
       // Only a reading lower than an earlier one: a higher one is reported by the later entry that shows it.
@@ -216,7 +217,7 @@ export async function fuelPage(db: Db) {
   });
   return {
     trucks: perTruck.map(p => p.truck),
-    found: perTruck.flatMap(p => p.found), moving: perTruck.flatMap(p => p.moving),
+    idle: perTruck.flatMap(p => p.idle), found: perTruck.flatMap(p => p.found), moving: perTruck.flatMap(p => p.moving),
     refills: perTruck.flatMap(p => p.refills).sort((a, b) => b.filled_at.localeCompare(a.filled_at) || b.id - a.id),
     trips: perTruck.flatMap(p => p.trips).sort((a, b) => b.started_at.localeCompare(a.started_at) || b.id - a.id),
     drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows

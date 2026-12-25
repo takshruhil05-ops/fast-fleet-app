@@ -1,7 +1,8 @@
 // What is owed to each driver: salaries, money sent to them, and the balance with every line that makes it up.
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
-import { runningBalance, salaryFor, workedMonths, type Entry } from './driver-rules.js';
+import { firstDayOf, lastDayOf, monthShare } from './cost-rules.js';
+import { runningBalance, salaryFor, truckDays, workedMonths, type Entry } from './driver-rules.js';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readReason, rupees, today, type Input } from './read.ts';
 import { transact, type Save } from './records.ts';
@@ -14,16 +15,18 @@ type Line = Entry & {
   driver_id: number | null; trip_id: number | null; truck: string | null; route: string | null; what: string | null;
 };
 
+/** Each truck every driver was given, oldest first. */
+const driverMoves = async (q: Queryable) => Map.groupBy((await q.query<{ driver_id: number; at: string; truck_id: number | null }>(
+  `SELECT record_id AS driver_id, at, (new_values->>'truck_id')::int AS truck_id FROM change WHERE record = 'driver' AND new_values ? 'truck_id' ORDER BY id`)).rows, m => m.driver_id);
+
 /** Adds the salary of every month that has ended and has none yet. It gives the same result whenever it runs, so it runs before anything reads a balance,
  * and before Settings change, so that a finished month keeps the salary it had. A truck without a salary waits until one is entered. */
 export async function addSalaries(tx: Queryable, save: Save) {
-  const moves = (await tx.query<{ driver_id: number; at: string; truck_id: number | null }>(
-    `SELECT record_id AS driver_id, at, (new_values->>'truck_id')::int AS truck_id FROM change WHERE record = 'driver' AND new_values ? 'truck_id' ORDER BY id`)).rows;
   const salaries = new Map((await tx.query<{ id: number; salary: number }>('SELECT id, salary FROM truck WHERE salary IS NOT NULL')).rows.map(t => [t.id, t.salary]));
   const key = (s: { driver_id: number; truck_id: number; earned_on: string }) => `${s.driver_id} ${s.truck_id} ${s.earned_on}`;
   const saved = (await tx.query<{ driver_id: number; truck_id: number; earned_on: string; days: number | null }>('SELECT driver_id, truck_id, earned_on, days FROM salary')).rows, added = new Set(saved.map(key));
   const sumDays = (rows: { days: number | null }[]) => rows.reduce((sum, r) => sum + (r.days ?? 0), 0);
-  for (const [driver_id, history] of Map.groupBy(moves, m => m.driver_id)) {
+  for (const [driver_id, history] of await driverMoves(tx)) {
     const months = workedMonths(history, today());
     for (const month of months) {
       const values = { driver_id, truck_id: month.truck_id, earned_on: month.on, days: month.days }, monthly = salaries.get(month.truck_id);
@@ -33,6 +36,26 @@ export async function addSalaries(tx: Queryable, save: Save) {
       if (sumDays(paid) + month.days <= sumDays(months.filter(m => m.on === month.on))) await save({ record: 'salary', values: { ...values, amount: salaryFor(monthly, month) } });
     }
   }
+}
+
+/** What each truck's salaries come to between two days, building up day by day. A month that has not ended yet has no saved salary, so it goes by the settings.
+ * `driverBalances` must have run, so that finished months are saved. */
+export async function salariesBetween(q: Queryable, from: string, to: string) {
+  const moves = await driverMoves(q), names = new Map((await q.query<{ id: number; name: string }>('SELECT id, name FROM driver')).rows.map(d => [d.id, d.name]));
+  const saved = (await q.query<{ driver_id: number; truck_id: number; earned_on: string; amount: number }>('SELECT driver_id, truck_id, earned_on, amount FROM salary WHERE earned_on >= $1 ORDER BY id', [from])).rows;
+  const now = today(), end = lastDayOf(now), rows = saved.map(s => ({ ...s, days: truckDays(moves.get(s.driver_id) ?? [], firstDayOf(s.earned_on), s.earned_on).get(s.truck_id) ?? [s.earned_on] }));
+  if (now < end) {
+    const monthly = new Map((await q.query<{ id: number; salary: number }>('SELECT id, salary FROM truck WHERE salary IS NOT NULL')).rows.map(t => [t.id, t.salary]));
+    for (const [driver_id, history] of moves) for (const [truck_id, days] of truckDays(history, firstDayOf(now), end))
+      if (monthly.has(truck_id)) rows.push({ driver_id, truck_id, earned_on: end, amount: salaryFor(monthly.get(truck_id)!, { on: end, days: days.length }), days });
+  }
+  const sums = new Map<string, { truck_id: number; driver: string; amount: number }>();
+  for (const { driver_id, truck_id, amount, days } of rows) {
+    const key = `${truck_id} ${driver_id}`, sum = sums.get(key) ?? { truck_id, driver: names.get(driver_id)!, amount: 0 };
+    sum.amount += monthShare(amount, days, from, to);
+    sums.set(key, sum);
+  }
+  return [...sums.values()].filter(s => s.amount);
 }
 
 export const driverBalances = (db: Db) => transact(db, null, async (tx, save) => {

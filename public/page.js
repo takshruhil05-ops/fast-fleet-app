@@ -43,6 +43,7 @@ function show(content) {
 }
 const formTop = (title, leave = 'Close') => el('div', { className: 'form-top' }, el('h2', { id: 'form-title' }, title), el('button', { type: 'button', onclick: () => dialog.close() }, leave));
 
+export const closeDialog = () => dialog.close();
 /** Opens a window to look at one record. */
 export const openDetails = (title, ...content) => show(el('div', {}, formTop(title), ...content));
 
@@ -181,18 +182,18 @@ export function paidByFields(drivers, value, driverId, usual) {
   update();
   return { fields: [by, driver], update };
 }
-/** Makes the folded groups inside `parent`. Groups that were open there stay open when the list is made again. */
+/** Makes the folded groups inside `parent`, each showing its first rows and the rest on request. Groups that were open there stay open when the list is made again. */
 export function folder(parent) {
   const open = new Set([...parent.querySelectorAll('details[open]')].map(d => d.dataset.key));
-  return (key, name, small, figure, rows) => {
+  return (key, name, small, figure, rows, first = 10, none = 'Nothing here yet.') => {
     const node = el('details', { className: 'group', open: open.has(key) }, el('summary', {}, el('span', {}, name, small instanceof Node ? small : small && el('small', {}, small)), el('span', { className: 'figure' }, figure)),
-      ...(rows.length ? firstFew(rows) : [el('p', { className: 'pad mute' }, 'Nothing here yet.')]));
+      ...(rows.length ? firstFew(rows, first) : [el('p', { className: 'pad mute' }, none)]));
     node.dataset.key = key;
     return node;
   };
 }
-/** Shows the first ten rows, and the rest on request. */
-export function firstFew(rows) {
-  const rest = rows.slice(10), all = el('button', { className: 'row edit', onclick: () => all.replaceWith(...rest) }, `Show all ${rows.length}`);
-  return rest.length ? [...rows.slice(0, 10), all] : rows;
+/** Shows the first rows, and the rest on request. */
+export function firstFew(rows, first = 10) {
+  const rest = rows.slice(first), all = el('button', { className: 'row edit', onclick: () => all.replaceWith(...rest) }, `Show all ${rows.length}`);
+  return rest.length ? [...rows.slice(0, first), all] : rows;
 }

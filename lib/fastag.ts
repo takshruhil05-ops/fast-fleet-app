@@ -1,8 +1,8 @@
 // The FASTag statement: saves its tolls and top-ups, and keeps every toll with the right truck and trip.
 import { Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
-import { loadTripList, type Trip } from './expenses.ts';
-import { COST_SIGN, readStatement, settle, updatePlace, type Check, type Place, type TollKind } from './fastag-rules.ts';
+import { loadTripList } from './expenses.ts';
+import { COST_SIGN, readStatement, settle, updatePlace, type Check, type Place, type Span, type TollKind } from './fastag-rules.ts';
 import type { Person } from './people.ts';
 import { readId, readReason, text, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact, type Save, type Values } from './records.ts';
@@ -21,12 +21,15 @@ const PLACE_OPEN = `${COUNTS} AND truck_id IS NOT NULL AND to_check IS NOT NULL`
 const SHOWN = `id, fastag_id, kind, unfamiliar, wording, at, plaza, amount, ${COST} AS cost, truck_id, trip_id, auto_trip_id, to_check, settled,
   (SELECT max(c.id) FROM change c WHERE c.record = 'toll' AND c.record_id = toll.id) AS version`;
 
-const tripsOf = async (q: Queryable, truckId: number | null) => (await loadTripList(q)).filter(t => t.truck_id === truckId);
+/** Every truck's trips, and then its idle times. */
+const loadSpans = async (q: Queryable): Promise<(Span & { truck_id: number })[]> => [...await loadTripList(q),
+  ...(await q.query<{ truck_id: number; started_at: string; ended_at: string | null }>('SELECT truck_id, started_at, ended_at FROM idle_period')).rows.map(i => ({ ...i, id: null }))];
+const tripsOf = async (q: Queryable, truckId: number | null) => (await loadSpans(q)).filter(t => t.truck_id === truckId);
 const tollsWhere = async (q: Queryable, where: string, value: unknown) => (await q.query<Toll>(`SELECT * FROM toll WHERE ${where} ORDER BY at, id`, [value])).rows;
 
 const columnsOf = (place: Place) => ({ trip_id: place.tripId, auto_trip_id: place.autoTripId, to_check: place.check, settled: place.settled });
 /** The columns for a toll that is placed by its time alone. `trips` are the truck's. */
-const placeByTime = (truckId: number | null, at: string, trips: Trip[]) => (
+const placeByTime = (truckId: number | null, at: string, trips: Span[]) => (
   { truck_id: truckId, ...columnsOf(truckId === null ? { tripId: null, autoTripId: null, check: null, settled: null } : updatePlace(at, trips)) });
 /** Refuses a form that was opened before any of these records last changed. */
 async function refuseOld(tx: Queryable, record: 'toll' | 'fastag', ids: number[], sent: unknown) {
@@ -52,6 +55,10 @@ export async function updateTolls(tx: Queryable, save: Save, truckId: number, ca
   await updateTotals(tx, save, truckId, cause);
 }
 
+/** Each toll that is a truck's own cost, because it was on no trip. */
+export const idleTolls = async (q: Queryable) => (await q.query<{ truck_id: number; at: string; cost: number }>(
+  `SELECT truck_id, at, ${COST} AS cost FROM toll WHERE truck_id IS NOT NULL AND trip_id IS NULL AND ${COUNTS}`)).rows;
+
 /** Tolls on each trip: how many, and how many still need a check. */
 export const tollsByTrip = async (q: Queryable) => new Map((await q.query<{ trip_id: number; count: number; to_check: number }>(
   `SELECT trip_id, count(*)::int AS count, (count(*) FILTER (WHERE ${PLACE_OPEN}))::int AS to_check FROM toll WHERE trip_id IS NOT NULL AND ${COUNTS} GROUP BY trip_id`)).rows.map(r => [r.trip_id, r]));
@@ -61,7 +68,7 @@ export const uploadStatement = (db: Db, person: Person, input: Input) => transac
   const { rows, from, to } = readStatement(input.csv);
   const known = new Set((await tx.query<{ bank_id: string }>('SELECT bank_id FROM toll UNION ALL SELECT bank_id FROM top_up')).rows.map(r => r.bank_id));
   const trucks = new Map((await tx.query<{ id: number; registration: string }>('SELECT id, registration FROM truck')).rows.map(t => [t.registration, t.id]));
-  const trips = Map.groupBy(await loadTripList(tx), t => t.truck_id);
+  const trips = Map.groupBy(await loadSpans(tx), t => t.truck_id);
   const keyOf = (t: { tag: string; vehicle: string }) => `${t.tag.toUpperCase()} ${t.vehicle}`;
   const tags = new Map((await tx.query<Tag>('SELECT * FROM fastag')).rows.map(t => [keyOf(t), t]));
   /** The tag's record, which may have been typed in without a vehicle. A tag nobody has placed belongs to the truck with the same number, if there is one. A deleted tag that is charged again comes back. */

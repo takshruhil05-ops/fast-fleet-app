@@ -1,5 +1,6 @@
 // Trip, truck and other expenses, and the payments made for them: checks what was typed, then saves it.
 import { Ask, Bad } from './bad.ts';
+import { loadCosts } from './costs.ts';
 import type { Db, Queryable } from './db.ts';
 import { dayInIndia, leftToPay, leftWithout, sum, tripOn } from './expense-rules.js';
 import type { Person } from './people.ts';
@@ -41,8 +42,8 @@ export const loadTripList = async (q: Queryable) =>
   (await q.query<Trip>('SELECT id, truck_id, driver_id, from_place, to_place, started_at, ended_at FROM trip ORDER BY started_at DESC, id DESC')).rows;
 
 export const expensesPage = async (db: Db) => ({
-  expenses: await loadExpenses(db), trips: await loadTripList(db),
-  trucks: (await db.query('SELECT id, name FROM truck ORDER BY id')).rows,
+  expenses: await loadExpenses(db), costs: await loadCosts(db), trips: await loadTripList(db),
+  trucks: (await db.query('SELECT id, name, salary FROM truck ORDER BY id')).rows,
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
 

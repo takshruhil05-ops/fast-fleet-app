@@ -10,7 +10,7 @@ const LINE = { extra: 'Extra', deduction: 'Deduction' };
 
 export async function tripsPage() {
   const { notice, done, store } = saver(refresh);
-  const runningBox = el('section', { className: 'tiles' }), tripsBox = el('div'), dueBox = el('div'), dueTotal = el('b');
+  const parkedCard = el('section', { className: 'card' }), dueCard = el('section', { className: 'card', id: 'due' }), runningBox = el('section', { className: 'tiles' }), tripsBox = el('div'), dueBox = el('div'), dueTotal = el('b');
   let trips = [], trucks = [], drivers = [];
   const truckName = id => trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
   const fuelOf = id => trucks.find(t => t.id === id)?.fuel;
@@ -26,11 +26,30 @@ export async function tripsPage() {
     tripsBox.replaceChildren(...[group('delivered', 'Provisional', true), group('closed', 'Closed', false), group('cancelled', 'Cancelled', false)].filter(Boolean));
     const running = trips.filter(t => t.stage === 'running');
     runningBox.replaceChildren(...(running.length ? [el('h2', {}, 'Running now'), ...running.map(runningTile)] : []));
+    const parked = trucks.filter(t => !runningOn(t.id) && (t.idle || lastOf(t.id)));
+    parkedCard.replaceChildren(el('h2', {}, 'Without a load'), ...parked.map(parkedRow));
+    parkedCard.hidden = !parked.length;
     if (running.length === trips.length) tripsBox.append(el('p', { className: 'pad mute' }, !trucks.length ? 'Add your trucks in Settings first.' : trips.length ? 'None yet.' : 'No trips yet.'));
     const due = trips.filter(t => t.stage !== 'running' && t.due > 0).sort((a, b) => (a.due_on ?? '9').localeCompare(b.due_on ?? '9') || a.ended_at.localeCompare(b.ended_at));
     dueTotal.textContent = rupees(due.reduce((sum, t) => sum + t.due, 0));
     dueBox.replaceChildren(...due.map(t => row(route(t), [`${truckName(t.truck_id)}, ${t.source}`, dueText(t), lateProof(t)], rupees(t.due), () => details(t))));
     if (!due.length) dueBox.append(el('p', { className: 'pad mute' }, 'Nothing due.'));
+  }
+  const lastOf = truckId => trips.find(t => t.truck_id === truckId);
+  function parkedRow(truck) {
+    const { idle } = truck, last = lastOf(truck.id), where = last && `At ${last.cancel_place ?? last.to_place} since ${shortDay(last.ended_at)}`;
+    return row(truck.name, [where, idle && `Idle since ${shortDay(idle.started_at)}${idle.ended_at ? `, until ${shortDay(idle.ended_at)}` : ''}`, truck.suggest_idle && warn('Not moved for 3 days. Idle?')],
+      el('span', { className: 'edit' }, idle && !idle.ended_at ? 'Edit' : 'Mark idle'), () => markIdle(truck, last));
+  }
+  function markIdle(truck, last) {
+    const idle = truck.idle?.ended_at ? null : truck.idle;
+    openForm({
+      title: `${idle ? 'Edit idle time' : 'Mark idle'}, ${truck.name}`,
+      fields: [time('Idle since', 'startedAt', localTime(idle?.started_at ?? truck.idle?.ended_at ?? last?.ended_at ?? Date.now())), idle && time('Idle until (blank if still idle)', 'endedAt', ''),
+        idle && tickField('It was not idle: remove', 'remove', false), idle && reason()],
+      extra: idle && historyOf(`/api/idle/${idle.id}`, idle, (key, value) => ({ truck_id: ['Truck', truckName(value)], started_at: ['Idle since', dateTime(value ?? Date.now())], ended_at: ['Idle until', value ? dateTime(value) : 'still idle'] })[key]),
+      save: values => store(idle ? 'PUT' : 'POST', `/api/idle${idle ? `/${idle.id}` : ''}`, { ...values, truckId: String(truck.id) }, `${idle ? 'Idle time changed' : 'Marked idle'}: ${truck.name}.`)
+    });
   }
   const dueFact = t => t.due < 0 ? [overText(t).replace(/^./, c => c.toUpperCase()), rupees(-t.due)] : ['Still due', rupees(t.due)];
   const fuelFact = t => [t.stage === 'running' ? 'Fuel so far' : 'Fuel used', t.fuel_milli === null || (t.stage === 'running' && !t.fuel_milli) ? '–' : amountOf(Math.round(t.fuel_milli / 100) * 100, fuelOf(t.truck_id))];
@@ -161,10 +180,10 @@ export async function tripsPage() {
       const id = Number(box(truck, 'truckId').value);
       box(driver, 'driverId').value = drivers.find(d => d.truck_id === id)?.id ?? '';
       if (trip) return;
-      const last = trips.find(t => t.truck_id === id);
-      box(began, 'startedAt').value = localTime(last?.ended_at ?? Date.now());
+      const last = lastOf(id), idle = trucks.find(t => t.id === id)?.idle;
+      box(began, 'startedAt').value = localTime(idle ? idle.ended_at ?? Date.now() : last?.ended_at ?? Date.now());
       startsFrom.hidden = !last?.ended_at;
-      if (last?.ended_at) startsFrom.textContent = `Truck is at ${last.cancel_place ?? last.to_place} since ${dateTime(last.ended_at)}.`;
+      if (last?.ended_at) startsFrom.textContent = `Truck is at ${last.cancel_place ?? last.to_place} since ${dateTime(last.ended_at)}${idle ? ', idle' : ''}.`;
     });
 
     const ended = trip && trip.stage !== 'running' ? [
@@ -285,11 +304,13 @@ export async function tripsPage() {
   await refresh();
   const wanted = trips.find(t => String(t.id) === new URLSearchParams(location.search).get('trip'));
   if (wanted) { history.replaceState(null, '', '/trips'); details(wanted); }
+  dueCard.append(el('h2', { className: 'split' }, 'Money still due ', dueTotal), dueBox);
+  if (location.hash === '#due') requestAnimationFrame(() => dueCard.scrollIntoView());
   return [
     notice, done,
     el('div', { className: 'acts wide' }, el('button', { className: 'go', onclick: () => editTrip() }, 'New trip'), el('button', { onclick: () => unloading() }, 'Unloading complete'), el('button', { onclick: () => receiveFreight() }, 'Freight received')),
-    runningBox,
+    runningBox, parkedCard,
     el('section', { className: 'card' }, el('h2', {}, 'Finished trips'), tripsBox),
-    el('section', { className: 'card' }, el('h2', { className: 'split' }, 'Money still due ', dueTotal), dueBox)
+    dueCard
   ];
 }

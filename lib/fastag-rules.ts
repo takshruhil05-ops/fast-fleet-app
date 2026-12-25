@@ -68,14 +68,15 @@ export const COST_SIGN: Record<TollKind, 1 | -1 | 0> = { toll: 1, adjustment: 1,
 
 /** Why a toll needs a person: it is close to a trip change, on no trip, or the trips changed since someone settled it. */
 export type Check = 'change' | 'none' | 'moved';
-type Span = { id: number; started_at: string; ended_at: string | null };
+/** A trip, or idle time when `id` is null. Trips come first, so that a trip wins where the two overlap. */
+export type Span = { id: number | null; started_at: string; ended_at: string | null };
 const NEAR_CHANGE = 30 * 60_000;
 
-/** The trip a truck was on when it passed a toll. `trips` are that truck's. */
+/** The trip a truck was on when it passed a toll. `trips` are that truck's. Idle time explains a toll on no trip. */
 export function matchToll(at: string, trips: Span[]): { tripId: number | null; check: Check | null } {
-  const tripId = trips.find(t => t.started_at <= at && (!t.ended_at || at < t.ended_at))?.id ?? null;
-  const near = trips.some(t => [t.started_at, t.ended_at].some(change => change && Math.abs(Date.parse(change) - Date.parse(at)) <= NEAR_CHANGE));
-  return { tripId, check: near ? 'change' : tripId === null ? 'none' : null };
+  const during = trips.find(t => t.started_at <= at && (!t.ended_at || at < t.ended_at)), tripId = during?.id ?? null;
+  const near = trips.some(t => t.id !== null && [t.started_at, t.ended_at].some(change => change && Math.abs(Date.parse(change) - Date.parse(at)) <= NEAR_CHANGE));
+  return { tripId, check: near ? 'change' : during ? null : 'none' };
 }
 
 /** Where a toll is. `autoTripId` is what the times alone say. `settled` is empty unless a person decided, and then notes what the trips looked like. */
@@ -83,7 +84,7 @@ export type Place = { tripId: number | null; autoTripId: number | null; check: C
 
 /** What a person's answer rested on: what the times said, and the end of the chosen trip that the toll lies beyond. */
 function basis(at: string, trips: Span[], tripId: number | null) {
-  const { tripId: auto, check } = matchToll(at, trips), chosen = trips.find(t => t.id === tripId);
+  const { tripId: auto, check } = matchToll(at, trips), chosen = tripId === null ? undefined : trips.find(t => t.id === tripId);
   const edge = !chosen ? null : at < chosen.started_at ? chosen.started_at : chosen.ended_at && at >= chosen.ended_at ? chosen.ended_at : null;
   return [auto, check, edge].map(part => part ?? '-').join(' ');
 }

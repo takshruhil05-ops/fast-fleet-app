@@ -47,7 +47,7 @@ screenTest('four tabs sit at the bottom, and Home has nothing to add', async ({ 
     assert.equal(Math.round(box.y + box.height), height, `${name}: tabs touch the bottom`);
     await look(`tab-${name.toLowerCase()}`);
   }
-  assert.equal(await page.getByRole('button').count(), 0);
+  assert.equal(await page.getByRole('button', { name: /add|new|save|enter/i }).count(), 0);
 });
 
 screenTest('trucks and drivers are added and edited in Settings', async ({ page, url, look }) => {

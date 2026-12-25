@@ -341,7 +341,25 @@ const STEPS = [
      sent_on date NOT NULL
    );
    CREATE INDEX driver_money_driver ON driver_money (driver_id);`,
-  `ALTER TABLE salary ADD COLUMN days integer CHECK (days > 0); -- how many days of the month it is for`
+  `ALTER TABLE salary ADD COLUMN days integer CHECK (days > 0); -- how many days of the month it is for`,
+  `CREATE TABLE monthly_cost ( -- a cost that builds up day by day, such as insurance or a loan
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     truck_id integer CONSTRAINT monthly_cost_truck_exists REFERENCES truck, -- empty when all trucks share it
+     kind text NOT NULL,
+     what text, -- the owner's words, for a kind that says little by itself
+     every text NOT NULL CHECK (every IN ('month', 'period')),
+     amount integer NOT NULL, -- for each month, or for the whole period; below zero for a refund, and 0 when it was taken out
+     starts_on date NOT NULL,
+     ends_on date CHECK (ends_on >= starts_on), -- a cost for every month without one goes on
+     CHECK (every = 'month' OR ends_on IS NOT NULL)
+   );`,
+  `CREATE TABLE idle_period ( -- time without a load; it says when the next trip begins, and the costs in it are the truck's
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     truck_id integer NOT NULL CONSTRAINT idle_truck_exists REFERENCES truck,
+     started_at timestamptz NOT NULL,
+     ended_at timestamptz CHECK (ended_at >= started_at) -- empty while the truck is idle; the same as the start when it was taken out
+   );
+   CREATE UNIQUE INDEX idle_now ON idle_period (truck_id) WHERE ended_at IS NULL;`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

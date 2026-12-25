@@ -71,7 +71,7 @@ screenTest('a part-paid repair goes under its truck, and the rest is paid', asyn
   if (size === 'phone') { await form.getByText('More details').click(); await form.getByLabel('Date').waitFor(); }
   await save.click();
   await page.getByRole('heading', { name: 'Truck expenses ₹18,500' }).waitFor(); // the tab the expense went to
-  await page.locator('summary', { hasText: 'Truck 1' }).click();
+  await page.locator('summary', { hasText: 'Truck 1' }).filter({ visible: true }).click();
   await look('expenses-trucks');
 
   await tab(page, 'Bills');

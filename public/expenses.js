@@ -1,13 +1,14 @@
 import { dayInIndia, groupExpenses, leftToPay, leftWithout, sum } from './expense-rules.js';
+import { costsCard } from './costs.js';
 import { driversCard } from './drivers.js';
 import { fastagCard } from './fastag.js';
 import { api, box, choiceField, count, dayField, driverField, el, firstFew, folder, historyOf, moneyField, moreFields, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, warn } from './page.js';
 
-const TABS = { trip: 'Trip', truck: 'Truck', other: 'Other', bills: 'Bills', fastag: 'FASTag', drivers: 'Drivers' };
+const TABS = { trip: 'Trip', truck: 'Truck', other: 'Other', monthly: 'Monthly', bills: 'Bills', fastag: 'FASTag', drivers: 'Drivers' };
 const GROUP = { trip: 'Trip expenses', truck: 'Truck expenses', other: 'Other expenses' };
 
 export async function expensesPage() {
-  const { notice, done, store } = saver(refresh), fastag = fastagCard(store), driverMoney = driversCard(store, id => details(data.expenses.find(e => e.id === id)));
+  const { notice, done, store } = saver(refresh), fastag = fastagCard(store), monthly = costsCard(store), driverMoney = driversCard(store, id => details(data.expenses.find(e => e.id === id)));
   const perGroup = make => ({ trip: make(), truck: make(), other: make() }), boxes = perGroup(() => el('div')), totals = perGroup(() => el('b'));
   const badges = { fastag: el('span', { className: 'badge', role: 'img' }), drivers: el('span', { className: 'badge', role: 'img' }) };
   const billsBox = el('div'), billsTotal = el('b');
@@ -21,6 +22,7 @@ export async function expensesPage() {
 
   async function refresh() {
     [data] = await Promise.all([api('GET', '/api/expenses'), fastag.refresh(), driverMoney.refresh()]);
+    monthly.refresh(data);
     const bills = data.expenses.filter(e => e.left > 0);
     billsTotal.textContent = rupees(sum(bills.map(e => ({ amount: e.left }))));
     billsBox.replaceChildren(...firstFew(bills.map(e => row(e.what, [`${place(e)}, ${shortDay(e.spent_on)}`, `Full bill ${rupees(e.amount)}`], rupees(e.left), () => details(e)))));
@@ -156,6 +158,7 @@ export async function expensesPage() {
   const group = (name, ...more) => [acts(button('Add expense', () => editExpense(undefined, undefined, name)), ...more), card(GROUP[name], totals[name], boxes[name])];
   const parts = {
     trip: group('trip', button('Diary total', () => editDiary(), false)), truck: group('truck'), other: group('other'),
+    monthly: [acts(button('Monthly or yearly cost', monthly.add)), monthly.card],
     bills: [card('Bills left to pay', billsTotal, billsBox)],
     fastag: [acts(button('Upload FASTag statement', fastag.upload)), fastag.card],
     drivers: [acts(button('Money to driver', driverMoney.sendMoney)), driverMoney.card]

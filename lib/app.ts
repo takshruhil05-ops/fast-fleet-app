@@ -6,6 +6,9 @@ import { changeSalary, driverBalances, saveDriverMoney } from './drivers.ts';
 import { expensesPage, saveExpense, savePayment } from './expenses.ts';
 import { addTag, fastagPage, listTolls, placeTolls, removeTag, saveTag, saveTollKind, uploadStatement } from './fastag.ts';
 import { fuelPage, saveRefill, saveStart, startHistory } from './fuel.ts';
+import { homePage } from './home.ts';
+import { saveIdle } from './idle.ts';
+import { saveCost } from './costs.ts';
 import { history } from './records.ts';
 import type { Input } from './read.ts';
 import { saveDriver, saveTruck, settings } from './settings.ts';
@@ -26,6 +29,7 @@ const FILES: Record<string, File> = {
   ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
   '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript'],
   '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript'],
+  '/cost-rules.js': ['../lib/cost-rules.js', 'text/javascript'], '/home.js': ['home.js', 'text/javascript'], '/costs.js': ['costs.js', 'text/javascript'],
   '/driver-rules.js': ['../lib/driver-rules.js', 'text/javascript'], '/drivers.js': ['drivers.js', 'text/javascript'], '/fuel.js': ['fuel.js', 'text/javascript'], '/fastag.js': ['fastag.js', 'text/javascript']
 };
 
@@ -55,21 +59,24 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
       { method: 'PUT', path: new RegExp(`^/api/${record}s/(\\d{1,9})$`), needs: 'settings', run: ({ person, id, input }) => store(db, person, input, id) },
       { method: 'GET', path: new RegExp(`^/api/${record}s/(\\d{1,9})/history$`), needs: 'settings', run: ({ id }) => history(db, record, id) }
     ]),
+    { method: 'GET', path: /^\/api\/home$/, needs: 'profit', run: ({ input }) => homePage(db, input) },
     { method: 'GET', path: /^\/api\/trips$/, needs: 'trips', run: () => tripsPage(db) },
     { method: 'POST', path: /^\/api\/trips$/, needs: 'trips', run: ({ person, input }) => addTrip(db, person, input) },
     { method: 'PUT', path: /^\/api\/trips\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => changeTrip(db, person, id, input) },
     { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/cancel$/, needs: 'trips', run: ({ person, id, input }) => cancelTrip(db, person, id, input) },
     { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/close$/, needs: 'trips', run: ({ person, id }) => closeTrip(db, person, id) },
     { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/write-off$/, needs: 'trips', run: ({ person, id, input }) => writeOff(db, person, id, input) },
+    { method: 'POST', path: /^\/api\/idle$/, needs: 'trips', run: ({ person, input }) => saveIdle(db, person, input) },
+    { method: 'PUT', path: /^\/api\/idle\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => saveIdle(db, person, input, id) },
     { method: 'POST', path: /^\/api\/unloading$/, needs: 'trips', run: ({ person, input }) => unload(db, person, input) },
     { method: 'POST', path: /^\/api\/receipts$/, needs: 'trips', run: ({ person, input }) => saveReceipt(db, person, input) },
     { method: 'PUT', path: /^\/api\/receipts\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => saveReceipt(db, person, input, id) },
     { method: 'POST', path: /^\/api\/lines$/, needs: 'trips', run: ({ person, input }) => saveLine(db, person, input) },
     { method: 'PUT', path: /^\/api\/lines\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => saveLine(db, person, input, id) },
-    ...([['trips', 'trip'], ['receipts', 'freight_receipt'], ['lines', 'trip_line']] as const).map(([name, record]): Route => (
+    ...([['trips', 'trip'], ['receipts', 'freight_receipt'], ['lines', 'trip_line'], ['idle', 'idle_period']] as const).map(([name, record]): Route => (
       { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'trips', run: ({ id }) => history(db, record, id) })),
     { method: 'GET', path: /^\/api\/expenses$/, needs: 'expenses', run: () => expensesPage(db) },
-    ...([['expenses', 'expense', saveExpense], ['payments', 'payment', savePayment]] as const).flatMap(([name, record, store]): Route[] => [
+    ...([['expenses', 'expense', saveExpense], ['payments', 'payment', savePayment], ['costs', 'monthly_cost', saveCost]] as const).flatMap(([name, record, store]): Route[] => [
       { method: 'POST', path: new RegExp(`^/api/${name}$`), needs: 'expenses', run: ({ person, input }) => store(db, person, input) },
       { method: 'PUT', path: new RegExp(`^/api/${name}/(\\d{1,9})$`), needs: 'expenses', run: ({ person, id, input }) => store(db, person, input, id) },
       { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'expenses', run: ({ id }) => history(db, record, id) }
@@ -116,7 +123,7 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
     const loggedIn = (token: string) => json(200, { ok: true }, cookie(token, SESSION_DAYS * 86400));
 
     try {
-      const path = new URL(req.url ?? '/', 'http://x').pathname, method = req.method ?? 'GET';
+      const { pathname: path, searchParams } = new URL(req.url ?? '/', 'http://x'), method = req.method ?? 'GET';
       // Other websites cannot send this header, so they cannot change records here.
       if (method !== 'GET' && req.headers['x-fast-fleet'] !== '1') return json(403, { error: 'Blocked.' });
 
@@ -142,7 +149,7 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
         const hit = route.method === method && path.match(route.path);
         if (!hit) continue;
         if (!can(person, route.needs)) return json(403, { error: 'Your login does not allow this.' });
-        return json(200, await route.run({ person, id: Number(hit[1]), input: method === 'GET' ? {} : await readInput(req, route.maxBytes) }));
+        return json(200, await route.run({ person, id: Number(hit[1]), input: method === 'GET' ? Object.fromEntries(searchParams) : await readInput(req, route.maxBytes) }));
       }
       json(404, { error: 'Not found.' });
     } catch (e) {

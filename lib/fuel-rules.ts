@@ -69,6 +69,7 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
   let quantity = start.quantity_milli, value = quantity / 1000 * start.price, price = start.price, lowest = quantity;
   let at = start.odometer_km;
   // Since the last reading: a trip ended, or a refill was made, at a distance that is not known.
+  const idle: { at: string; cost: number }[] = [];
   let unsureTrip = false, unsureRefill = false;
   let cheapest = price, dearest = price, part = 0;
 
@@ -77,6 +78,7 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
     // Tata's figure comes in parts, one up to each refill and one up to the end.
     const used = trip?.by === 'tata' ? facts!.tata!.parts[part++] ?? 0 : km / mileageAt(index, facts) * 1000, cost = used / 1000 * price;
     who.km += km; who.quantity += used; who.cost += cost;
+    if (!trip && cost) idle.push({ at: e.at, cost });
     // Without the refill's place, how much was used at the old price is not known.
     if ((!settled(index) || unsureRefill) && km > 0 && current !== null) estimated.add(current);
     quantity -= used; value -= cost; at = e.km; lowest = Math.min(lowest, quantity);
@@ -102,7 +104,10 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
   for (const [id, trip] of perTrip) if (trip.by === 'mileage' && trip.state === 'estimated' && trip.km > 0 && !estimated.has(id)) trip.state = 'real';
 
   return {
-    trips: perTrip, outside, tank: { quantity, value, price }, average, learned: last.length, odometer_km: at,
+    trips: perTrip, outside,
+    /** The cost of the fuel used outside trips, each part at the time of the reading that showed it. */
+    idle,
+    tank: { quantity, value, price }, average, learned: last.length, odometer_km: at,
     /** More was used than the tank held. Anything under a gram is only rounding. */
     short: lowest < -1,
     bought: { quantity: counted.reduce((sum, r) => sum + r.quantity_milli, 0), value: counted.reduce((sum, r) => sum + r.amount, 0) },
