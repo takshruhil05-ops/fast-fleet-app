@@ -7,7 +7,7 @@ Double-click `start.command` and keep its window open. The page opens at http://
 
 The older fuel app in `../fuel-app` keeps running on port 4310. The two share nothing.
 
-To try the Tata screens with made-up trucks, double-click `try-tata.command`. It opens http://localhost:4330, saves nothing, and never contacts the real Tata.
+To try the Tata screens with made-up trucks, double-click `try-tata.command`. It opens http://127.0.0.1:4330/try already logged in, saves nothing, and never contacts the real Tata.
 
 ## Data
 Everything is in `data/`, which never goes into git (`data/db-photos`, if it is there, is left from when the app kept photos). Nothing is backed up yet, so do not rely on it for real records until hosting and backups are built. There is no "forgot password" screen yet.

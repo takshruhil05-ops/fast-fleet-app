@@ -1,4 +1,6 @@
 // Opens the app with made-up trucks and a pretend Tata server, to try the Tata screens. Nothing is saved, and the real Tata is never contacted.
+import { execFile } from 'node:child_process';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../lib/app.ts';
 import { openDb } from '../lib/db.ts';
@@ -7,8 +9,13 @@ import { fakeTata, LOGIN, snapshot } from './fake-tata.ts';
 import { OWNER, Visitor } from './helpers.ts';
 
 const MIN = 60_000, db = await openDb(), fake = await fakeTata(), tata = new Tata({ db, otherAppRuns: async () => true }), app = createApp({ db, allowSetup: true, tata });
-await new Promise<void>((resolve, reject) => { app.on('error', reject); app.listen(Number(process.env.PORT) || 4330, '127.0.0.1', resolve); });
-const url = `http://localhost:${(app.address() as AddressInfo).port}`, owner = new Visitor(url);
+app.on('error', (e: NodeJS.ErrnoException) => {
+  console.error(e.code === 'EADDRINUSE' ? 'The Tata demo is already open in another window. Close that window, then try again.' : e.message);
+  process.exit(1);
+});
+await new Promise<void>(resolve => { app.listen(Number(process.env.PORT) || 4330, '127.0.0.1', resolve); });
+// Not "localhost": the browser would mix up this login and its saved password with the real app's.
+const url = `http://127.0.0.1:${(app.address() as AddressInfo).port}`, owner = new Visitor(url);
 const send = async (method: string, path: string, body: object) => { const res = await owner.send(method, path, body); if (res.status !== 200) throw new Error(`${path}: ${res.text}`); };
 
 /** Minutes ago, as Indian time in a form. */
@@ -37,4 +44,12 @@ Object.defineProperty(fake, 'vehicles', { get: () => { const gone = (Date.now() 
 await tata.start();
 await send('POST', '/api/tata/connect', { host: fake.host, ...LOGIN });
 
-console.log(`\nTry Tata with made-up trucks: ${url}\n  Name: ${OWNER.username}\n  Password: ${OWNER.password}\n\nNothing here is saved. Close this window when you are done.`);
+// Opening /try logs in, so there is no password to type.
+const [pages] = app.listeners('request') as ((req: IncomingMessage, res: ServerResponse) => void)[];
+app.removeAllListeners('request').on('request', (req, res) => {
+  if (req.url === '/try') res.writeHead(302, { Location: '/fuel', 'Set-Cookie': `${owner.cookie}; Path=/; HttpOnly; SameSite=Strict` }).end();
+  else pages!(req, res);
+});
+if (process.env.TRY_OPEN) execFile('open', [`${url}/try`]);
+
+console.log(`\nTry Tata with made-up trucks: ${url}/try\nIt logs you in by itself.\n\nNothing here is saved. Close this window when you are done.`);
