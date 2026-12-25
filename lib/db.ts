@@ -322,7 +322,8 @@ const STEPS = [
    ALTER TABLE trip ADD COLUMN tata boolean NOT NULL DEFAULT false, -- its truck was on Tata when the trip was entered
      ADD COLUMN fuel_by text CHECK (fuel_by IN ('tata', 'mileage')); -- what the fuel figure was worked out from
    UPDATE trip SET fuel_by = 'mileage' WHERE fuel_milli IS NOT NULL;
-   ALTER TABLE change ALTER COLUMN person_id DROP NOT NULL; -- empty when the app did it by itself`
+   ALTER TABLE change ALTER COLUMN person_id DROP NOT NULL; -- empty when the app did it by itself`,
+  `ALTER TABLE truck ADD COLUMN tata_until timestamptz; -- when Tata was turned off again; empty while it is on. What it saw before then still counts`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

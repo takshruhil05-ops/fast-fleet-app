@@ -16,7 +16,7 @@ export type Options = {
   db: Db; vault?: Vault;
   /** Details set on the server itself. They cannot be changed on the page. */
   fixed?: Secrets;
-  /** Whether the older fuel app is running. It uses up to half of Tata's hourly limit. */
+  /** Whether the older fuel app is running, which is looked up unless this is given. It uses up to half of Tata's hourly limit. */
   otherAppRuns?: () => Promise<boolean>;
 };
 
@@ -25,8 +25,8 @@ const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const MOST_AN_HOUR = 50, ON_TRIP = 2, OTHERWISE = 5, KEEP_ALL = 92 * DAY, NOTICE_AFTER = 30 * MIN;
 
 /** The older fuel app answers on this port of the same computer. */
-export const fuelAppRuns = (port = 4310) => new Promise<boolean>(resolve => {
-  const socket = net.connect({ host: '127.0.0.1', port, timeout: 1000 });
+const fuelAppRuns = () => new Promise<boolean>(resolve => {
+  const socket = net.connect({ host: '127.0.0.1', port: 4310, timeout: 1000 });
   const answer = (runs: boolean) => { socket.destroy(); resolve(runs); };
   socket.on('connect', () => answer(true)).on('error', () => answer(false)).on('timeout', () => answer(false));
 });
@@ -36,6 +36,7 @@ export class Tata {
   #client: TataClient | null = null;
   #busy: Promise<void> | null = null;
   #timer: NodeJS.Timeout | undefined;
+  #turn: Promise<unknown> = Promise.resolve();
   #running = false;
   #began = Date.now();
   #slow = 0;
@@ -46,9 +47,9 @@ export class Tata {
   constructor(options: Options) { this.#o = options; }
 
   #newClient(secrets: Secrets) {
-    const { db, otherAppRuns } = this.#o;
+    const { db, otherAppRuns = fuelAppRuns } = this.#o;
     return new TataClient(secrets, async () => {
-      if (!onThisMac(secrets.host) && await otherAppRuns?.()) throw new TataTrouble('The older fuel app is still reading Tata, so this app leaves Tata alone. Stop the fuel app first.', 'failed');
+      if (!onThisMac(secrets.host) && await otherAppRuns()) throw new TataTrouble('The older fuel app is still reading Tata, so this app leaves Tata alone. Stop the fuel app first.', 'failed');
       const { n } = (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM tata_call WHERE at > now() - interval '1 hour'")).rows[0]!;
       if (n >= MOST_AN_HOUR) throw new TataTrouble('The app is waiting, to stay inside Tata\'s hourly limit.', 'slow');
     }, async (status, login) => { await db.query('INSERT INTO tata_call (status, login) VALUES ($1, $2)', [status, login]); });
@@ -58,7 +59,7 @@ export class Tata {
   async start() {
     this.#running = true;
     try {
-      const secrets = this.#o.fixed ?? await this.#o.vault?.load();
+      const { fixed } = this.#o, secrets = fixed ? readSecrets(fixed) : await this.#o.vault?.load();
       if (!secrets || this.#client) return;
       this.#client = this.#newClient(secrets);
       // A quick restart still leaves a minute between two readings.
@@ -76,7 +77,15 @@ export class Tata {
     if (this.#running && this.#client) this.#timer = setTimeout(() => this.read().catch(e => { if (!(e instanceof Bad)) console.error(e); }), ms);
   }
 
-  async connect(input: Input) {
+  /** Connecting and disconnecting wait for each other, so that the last one asked for is what stays. */
+  #inTurn<T>(run: () => Promise<T>) {
+    const done = this.#turn.then(run);
+    this.#turn = done.catch(() => {});
+    return done;
+  }
+  connect(input: Input) { return this.#inTurn(() => this.#connect(input)); }
+  disconnect() { return this.#inTurn(() => this.#disconnect()); }
+  async #connect(input: Input) {
     if (this.#o.fixed) throw new Bad('The Tata details are set on the server.');
     const secrets = readSecrets(input), client = this.#newClient(secrets);
     await this.#busy?.catch(() => {});
@@ -88,10 +97,12 @@ export class Tata {
     await this.#o.vault?.save(secrets);
     return { ok: true };
   }
-  async disconnect() {
+  async #disconnect() {
     if (this.#o.fixed) throw new Bad('The Tata details are set on the server.');
     clearTimeout(this.#timer);
-    this.#client = null; this.#error = null; this.#failures = []; this.#slow = 0;
+    this.#client = null;
+    await this.#busy?.catch(() => {});
+    this.#error = null; this.#failures = []; this.#slow = 0;
     await this.#o.vault?.forget();
     return { ok: true };
   }
@@ -115,8 +126,9 @@ export class Tata {
       this.#error = e instanceof Bad ? e.message : 'The readings could not be saved.';
       throw e;
     } finally {
-      const trips = await this.#o.db.query('SELECT 1 FROM trip WHERE ended_at IS NULL AND tata LIMIT 1');
-      this.#wait = Math.max(least, trips.rows.length ? ON_TRIP : OTHERWISE);
+      // Whatever goes wrong here, the next reading is still planned.
+      const onTrip = await this.#o.db.query('SELECT 1 FROM trip WHERE ended_at IS NULL AND tata LIMIT 1').then(r => r.rows.length > 0, () => true);
+      this.#wait = Math.max(least, onTrip ? ON_TRIP : OTHERWISE);
       if (this.#client === client) this.#plan(this.#wait * MIN);
     }
     if (Date.now() - this.#thinned > DAY) { this.#thinned = Date.now(); await this.thin(); }
@@ -141,7 +153,8 @@ export class Tata {
       const moments = (await db.query<{ at: string }>(
         `SELECT unnest(ARRAY[started_at, ended_at]) AS at FROM trip JOIN truck k ON k.id = truck_id WHERE k.registration = $1
          UNION SELECT filled_at FROM refill JOIN truck k ON k.id = truck_id WHERE k.registration = $1`, [registration])).rows.filter(r => r.at !== null).map(r => Date.parse(r.at));
-      const rows = await loadReadings(db, registration), kept = keepers(rows, moments);
+      const backups = (await db.query<{ ended_at: string }>("SELECT ended_at FROM trip JOIN truck k ON k.id = truck_id WHERE k.registration = $1 AND tata AND ended_at IS NOT NULL AND fuel_by IS DISTINCT FROM 'tata'", [registration])).rows;
+      const rows = await loadReadings(db, registration), kept = keepers(rows, moments, backups.map(b => Date.parse(b.ended_at)));
       await db.query('DELETE FROM tata_reading WHERE id = ANY($1)', [rows.filter(r => r.at < before && !kept.has(r.id)).map(r => r.id)]);
     }
   }

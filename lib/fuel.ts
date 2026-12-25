@@ -2,7 +2,7 @@
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { readPaidBy, readPayer, type PaidBy, type Trip } from './expenses.ts';
-import { balanceOf, ledger, odometerCheck, priceOf, refillChecks, sayDay, type FuelState, type Odometer, type Start } from './fuel-rules.ts';
+import { balanceOf, ledger, odometerCheck, priceOf, refillChecks, sayDay, type FuelState, type TripFuel, type Odometer, type Start } from './fuel-rules.ts';
 import type { Person } from './people.ts';
 import { loadReadings, lastAnswer } from './readings.ts';
 import { LIMITS, sameRefill, watchGauge } from './tata-rules.ts';
@@ -13,18 +13,19 @@ const NO_TRUCK = 'That truck was not found.', SAME_WITHIN = 24 * 3_600_000;
 type StartRow = Start & { id: number; truck_id: number };
 type Refill = {
   id: number; truck_id: number; filled_at: string; quantity_milli: number; pump_amount: number; paid_amount: number; full: boolean;
-  odometer_km: number | null; paid_by: PaidBy; driver_id: number | null;
+  odometer_km: number | null; odometer_by_tata?: boolean; paid_by: PaidBy; driver_id: number | null;
 };
-type Truck = { id: number; name: string; registration: string; fuel: 'CNG' | 'Diesel'; full_tank_milli: number | null; tata_from: string | null };
+type Truck = { id: number; name: string; registration: string; fuel: 'CNG' | 'Diesel'; full_tank_milli: number | null; tata_from: string | null; tata_until: string | null };
 type FuelTrip = Trip & { odometer_km: number | null; fuel_milli: number | null; fuel_cost: number | null; fuel_km: number | null; fuel_state: FuelState | null; fuel_by: 'tata' | 'mileage' | null; tata: boolean };
 
 const unitOf = (truck: Truck) => truck.fuel === 'Diesel' ? 'litre' : 'kg';
 const amountOf = (milli: number, truck: Truck) => `${milli / 1000} ${truck.fuel === 'Diesel' ? 'litres' : 'kg'}`;
 
 const billOf = (r: Refill) => ({ id: r.id, at: Date.parse(r.filled_at), quantity_milli: r.quantity_milli });
-/** Everything that decides one truck's fuel. A refill with quantity 0 was taken out, so it is left out here. An odometer that nobody entered is taken from Tata. */
-async function loadTruck(q: Queryable, id: number) {
-  const truck = (await q.query<Truck>('SELECT id, name, registration, fuel, full_tank_milli, tata_from FROM truck WHERE id = $1', [id])).rows[0];
+/** Everything that decides one truck's fuel. A refill with quantity 0 was taken out, so it is left out here. An odometer that nobody entered is taken from Tata.
+ * `moved` is a refill that is being changed, so the one Tata found there is waiting for a bill again. */
+async function loadTruck(q: Queryable, id: number, moved?: number) {
+  const truck = (await q.query<Truck>('SELECT id, name, registration, fuel, full_tank_milli, tata_from, tata_until FROM truck WHERE id = $1', [id])).rows[0];
   if (!truck) throw new Bad(NO_TRUCK);
   const start = (await q.query<StartRow>('SELECT * FROM fuel_start WHERE truck_id = $1', [id])).rows[0];
   const refills = (await q.query<Refill>('SELECT * FROM refill WHERE truck_id = $1 AND quantity_milli > 0 ORDER BY filled_at, id', [id])).rows;
@@ -32,12 +33,12 @@ async function loadTruck(q: Queryable, id: number) {
     `SELECT id, truck_id, driver_id, from_place, to_place, started_at, ended_at, odometer_km, fuel_milli, fuel_cost, fuel_km, fuel_state, fuel_by, tata
      FROM trip WHERE truck_id = $1 ORDER BY started_at, id`, [id])).rows;
   if (!truck.tata_from && !trips.some(t => t.tata)) return { truck, start, refills, trips, gauge: null };
-  const since = truck.tata_from ? Date.parse(truck.tata_from) : Infinity;
+  const since = truck.tata_from ? Date.parse(truck.tata_from) : Infinity, until = truck.tata_until ? Date.parse(truck.tata_until) : Infinity;
   const gauge = watchGauge({
-    rows: await loadReadings(q, truck.registration), bills: refills.map(billOf), fuel: truck.fuel, fullTank: truck.full_tank_milli,
-    counts: at => at >= since || trips.some(t => t.tata && at > Date.parse(t.started_at) && (!t.ended_at || at <= Date.parse(t.ended_at)))
+    rows: await loadReadings(q, truck.registration), bills: refills.filter(r => r.id !== moved).map(billOf), fuel: truck.fuel, fullTank: truck.full_tank_milli,
+    counts: at => (at >= since && at <= until) || trips.some(t => t.tata && at > Date.parse(t.started_at) && (!t.ended_at || at <= Date.parse(t.ended_at)))
   });
-  for (const r of refills) r.odometer_km ??= gauge.odometerAt(Date.parse(r.filled_at));
+  for (const r of refills) { r.odometer_by_tata = r.odometer_km === null; r.odometer_km ??= gauge.odometerAt(Date.parse(r.filled_at)); }
   for (const t of trips) if (t.tata && t.ended_at) t.odometer_km ??= gauge.odometerAt(Date.parse(t.ended_at));
   return { truck, start, refills, trips, gauge };
 }
@@ -58,14 +59,14 @@ function ledgerOf(records: Records, live = false) {
     if (!t.tata || !gauge) return { ...t, tata: null };
     const from = Date.parse(t.started_at), to = t.ended_at ? Date.parse(t.ended_at) : live && last && last.at > from ? last.at : null;
     return {
-      ...t, start_odometer_km: gauge.odometerAt(from), mileage: gauge.live(to ?? undefined)?.mileage ?? null,
+      ...t, start_odometer_km: gauge.odometerAt(from), mileage: to === null ? null : gauge.live(to)?.mileage ?? null,
       ...(to === null ? { tata: null } : { tata: gauge.useOf(from, to), ended_at: new Date(to).toISOString(), odometer_km: t.ended_at ? t.odometer_km : last!.odometer_km })
     };
   }));
 }
 
 /** What a trip used, as it is saved. Without a figure, only the reason why is known. */
-function figuresOf(used: NonNullable<ReturnType<typeof ledgerOf>>['trips'] extends Map<number, infer T> ? T | undefined : never) {
+function figuresOf(used: TripFuel | undefined) {
   const known = used && (used.state === 'real' || used.state === 'estimated');
   return {
     fuel_milli: known ? Math.round(used.quantity) : null, fuel_cost: known ? Math.round(used.cost) : null,
@@ -74,9 +75,9 @@ function figuresOf(used: NonNullable<ReturnType<typeof ledgerOf>>['trips'] exten
 }
 /** The fuel a running trip has used so far by Tata's last reading, or null when Tata cannot say. */
 export async function fuelSoFar(q: Queryable, trip: { id: number; truck_id: number }) {
-  const used = ledgerOf(await loadTruck(q, trip.truck_id), true)?.trips.get(trip.id);
-  return used?.by === 'tata' ? { ...figuresOf(used), fuel_state: 'estimated' as const } : null;
+  return soFar(ledgerOf(await loadTruck(q, trip.truck_id), true)?.trips.get(trip.id));
 }
+const soFar = (used: TripFuel | undefined) => used?.by === 'tata' ? { ...figuresOf(used), fuel_state: 'estimated' as const } : null;
 
 /** Works out the fuel of every trip of a truck again and saves what changed, so the trip's history keeps the old figure and names the cause. */
 export async function updateFuel(tx: Queryable, save: Save, truckId: number, cause: string) {
@@ -127,7 +128,7 @@ export const saveRefill = (db: Db, person: Person, input: Input, id?: number) =>
   if (old) refuseOldForm(input.version, (await latestChanges(tx, ['refill']))('refill', old.id));
   const truckId = readId(input.truckId, NO_TRUCK);
   if (!truckId) throw new Bad('Choose the truck.');
-  const records = await loadTruck(tx, truckId), { truck } = records, reason = readReason(input);
+  const records = await loadTruck(tx, truckId, id), { truck } = records, reason = readReason(input);
   const quantity_milli = readQuantity(input.quantity, 'the quantity');
   // Lowering a saved refill to zero is how a wrong one is taken out until records can be deleted.
   if (old && quantity_milli === 0) {
@@ -194,7 +195,7 @@ export async function fuelPage(db: Db) {
       truck: {
         ...truck, start: start ? { ...start, version: latest('fuel_start', start.id) } : null,
         ...(start && result && { price: Math.round(result.tank.price), average: result.average, learned: result.learned, short: result.short, balance: balanceOf(start, result) }),
-        tata: truck.tata_from && gauge ? {
+        tata: truck.tata_from && !truck.tata_until && gauge ? {
           at: gauge.level && new Date(gauge.level.at).toISOString(), percent: gauge.level?.percent ?? null, quantity_milli: gauge.level?.quantity_milli ?? null, learned: gauge.learned, live: gauge.live(),
           // A parked truck sends nothing new, so only one with its engine on can be silent.
           silent: Boolean(last?.ignition && answered && Date.parse(answered) - last.at > LIMITS.silentHours * 3_600_000)
@@ -205,7 +206,7 @@ export async function fuelPage(db: Db) {
       // Only a reading lower than an earlier one: a higher one is reported by the later entry that shows it.
       trips: trips.map(t => {
         const check = t.ended_at && odometerCheck(odometers(records, { trip: t.id }).filter(o => o.at <= t.ended_at!), t.ended_at, t.odometer_km);
-        return { ...t, ...(!t.ended_at && result?.trips.get(t.id)?.by === 'tata' && { ...figuresOf(result.trips.get(t.id)), fuel_state: 'estimated' }), checks: check ? [check.text] : [] };
+        return { ...t, ...(!t.ended_at && soFar(result?.trips.get(t.id))), checks: check ? [check.text] : [] };
       }),
       refills: refills.map(r => ({
         ...r, version: latest('refill', r.id), mileage: result?.mileages.get(r.id) ?? null, counted: Boolean(start && r.filled_at > start.at),

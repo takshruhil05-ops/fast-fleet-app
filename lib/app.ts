@@ -140,7 +140,7 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
       json(404, { error: 'Not found.' });
     } catch (e) {
       if (res.headersSent) return void res.destroy();
-      if (e instanceof Ask) return json(409, { question: e.message, key: e.key, answers: e.answers, leave: e.leave });
+      if (e instanceof Ask) return json(409, { question: e.message, key: e.key, answers: e.answers, leaveKey: e.leaveKey });
       if (e instanceof Bad) return json(400, { error: e.message });
       console.error(e);
       json(500, { error: 'Something went wrong. Nothing was saved.' });

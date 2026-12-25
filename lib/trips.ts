@@ -63,7 +63,7 @@ async function oneTrip(q: Queryable, id: number) {
 
 export const tripsPage = async (db: Db) => ({
   trips: await loadTrips(db, null, true),
-  trucks: (await db.query('SELECT id, name, fuel, tata_from IS NOT NULL AS tata FROM truck ORDER BY id')).rows,
+  trucks: (await db.query('SELECT id, name, fuel, tata_from IS NOT NULL AND tata_until IS NULL AS tata FROM truck ORDER BY id')).rows,
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
 
@@ -110,7 +110,7 @@ async function refuseOverlap(q: Queryable, truckId: number, start: string, end: 
   if (clash) throw new Bad(`These dates overlap with ${route(clash)} on ${clash.truck}. Correct the dates first.`);
 }
 
-const onTata = async (q: Queryable, truckId: number) => (await q.query('SELECT 1 FROM truck WHERE id = $1 AND tata_from IS NOT NULL', [truckId])).rows.length > 0;
+const onTata = async (q: Queryable, truckId: number) => (await q.query('SELECT 1 FROM truck WHERE id = $1 AND tata_from IS NOT NULL AND tata_until IS NULL', [truckId])).rows.length > 0;
 
 export const addTrip = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
   const values = readTrip(input);

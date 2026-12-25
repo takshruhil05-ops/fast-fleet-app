@@ -12,6 +12,8 @@ export async function fakeTata(t?: { after: (run: () => void) => void }) {
     vehicles: [] as Vehicle[], failures: [] as Vehicle[], calls: [] as string[], pageSize: 100,
     /** Answers the next reading with this code instead. */
     next: 0,
+    /** `expires_in` of each login. */
+    lifetime: 300,
     host: '',
     expireLogins: () => tokens.clear(),
     close: () => { server.closeAllConnections(); server.close(); }
@@ -27,7 +29,7 @@ export async function fakeTata(t?: { after: (run: () => void) => void }) {
         return send(401, { error: 'unauthorized_client', error_description: `Invalid secret ${sent.get('client_secret')}` });
       const token = `made-up-${tokens.size + fake.calls.length}`;
       tokens.add(token);
-      return send(200, { access_token: token, expires_in: 300, token_type: 'Bearer', scope: '' });
+      return send(200, { access_token: token, expires_in: fake.lifetime, token_type: 'Bearer', scope: '' });
     }
     if (req.method !== 'GET' || url.pathname !== '/api/vehicle-snapshots') return send(404, {});
     if (!tokens.has((req.headers.authorization ?? '').replace('Bearer ', ''))) return send(401, {});

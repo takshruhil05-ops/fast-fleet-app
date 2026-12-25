@@ -6,7 +6,7 @@ import { Tata } from '../lib/tata.ts';
 import { fakeTata, LOGIN, snapshot } from './fake-tata.ts';
 import { OWNER, Visitor } from './helpers.ts';
 
-const MIN = 60_000, db = await openDb(), fake = await fakeTata(), tata = new Tata({ db }), app = createApp({ db, allowSetup: true, tata });
+const MIN = 60_000, db = await openDb(), fake = await fakeTata(), tata = new Tata({ db, otherAppRuns: async () => true }), app = createApp({ db, allowSetup: true, tata });
 await new Promise<void>((resolve, reject) => { app.on('error', reject); app.listen(Number(process.env.PORT) || 4330, '127.0.0.1', resolve); });
 const url = `http://localhost:${(app.address() as AddressInfo).port}`, owner = new Visitor(url);
 const send = async (method: string, path: string, body: object) => { const res = await owner.send(method, path, body); if (res.status !== 200) throw new Error(`${path}: ${res.text}`); };

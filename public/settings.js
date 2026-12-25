@@ -13,7 +13,7 @@ export async function settingsPage() {
     [{ trucks, drivers }, tata] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata')]);
     showTata(tata);
     trucksBox.replaceChildren(...trucks.map(t => row(t.name,
-      `${t.registration}, ${t.fuel}, full tank ${tank(t.full_tank_milli, t.fuel)}${t.tata_from ? ', uses Tata' : ''}`,
+      `${t.registration}, ${t.fuel}, full tank ${tank(t.full_tank_milli, t.fuel)}${t.tata ? ', uses Tata' : ''}`,
       `Driver: ${drivers.find(d => d.truck_id === t.id)?.name ?? 'none'}`, () => editTruck(t))));
     if (!trucks.length) trucksBox.append(el('p', { className: 'pad mute' }, 'No trucks yet. Add your first one.'));
     driversBox.replaceChildren(...drivers.map(d => row(d.name, d.truck_id == null ? 'No truck now' : `Drives ${truckName(d.truck_id)}`, null, () => editDriver(d))));
@@ -26,7 +26,7 @@ export async function settingsPage() {
       t.error && say(t.error, true),
       ...t.failures.map(f => say(`${f.truck}: Tata gave no reading. ${f.message}`, true)),
       t.unknown.length ? say(`Tata also sends ${t.unknown.join(', ')}, which is not one of your trucks here. Check the truck number.`, true) : '',
-      t.connected && !trucks.some(truck => truck.tata_from) ? say('No truck uses Tata yet. Turn it on with Edit, above.') : '',
+      t.connected && !trucks.some(truck => truck.tata) ? say('No truck uses Tata yet. Turn it on with Edit, above.') : '',
       t.fixed ? el('p', { className: 'mute' }, 'The Tata details are set on the server.')
         : el('div', { className: 'acts' }, el('button', { className: t.connected ? '' : 'go', onclick: connectTata }, t.connected ? 'Change details' : 'Connect Tata'), t.connected && el('button', { onclick: disconnectTata }, 'Disconnect'))));
   }
@@ -59,11 +59,11 @@ export async function settingsPage() {
         textField('Name', 'name', truck?.name ?? `Truck ${trucks.length + 1}`),
         textField('Truck number', 'registration', truck?.registration, { autocapitalize: 'characters', maxLength: 20 }),
         el('fieldset', {}, el('legend', {}, 'Fuel'), el('div', { className: 'choices' }, fuel('CNG'), fuel('Diesel'))),
-        tankBox, tickField('This truck sends Tata Fleet Edge readings', 'tata', Boolean(truck?.tata_from)),
+        tankBox, tickField('This truck sends Tata Fleet Edge readings', 'tata', truck?.tata ?? false),
         el('p', { className: 'mute' }, 'Turning this on or off applies from the truck\'s next trip.'), reason(truck)
       ],
       extra: truck && historyOf(`/api/trucks/${truck.id}`, truck, (key, value, then) => ({
-        name: ['Name', value], registration: ['Truck number', value], fuel: ['Fuel', value], full_tank_milli: ['Full tank', tank(value, then.fuel)], tata_from: ['Uses Tata', value ? `since ${dateTime(value)}` : 'no']
+        name: ['Name', value], registration: ['Truck number', value], fuel: ['Fuel', value], full_tank_milli: ['Full tank', tank(value, then.fuel)], tata_from: ['Uses Tata since', value ? dateTime(value) : 'never'], tata_until: ['Tata turned off', value ? dateTime(value) : 'no']
       })[key]),
       save: values => store('truck', truck, values)
     });

@@ -116,6 +116,30 @@ test('a bill far from the gauge does not move the scale, and is flagged', () => 
   assert.match(gauge.check(bills[3]!, 'kg')!, /^Billed for 72 kg, but Tata shows only about 60 kg going in/);
 });
 
+test('two slips for one fill count together, and are not flagged when their sum fits', () => {
+  const rows = [...stop(0, 80, 1000), ...stop(5, 30, 1400), ...stop(5.5, 90, 1400), ...stop(10, 40, 1800)], bills = [bill(1, 5.5, 36), bill(2, 5.6, 18)];
+  const gauge = watch(rows, bills), use = gauge.useOf(at(0), at(10))!;
+  near(gauge.scaleAt(at(10)), 900);
+  assert.deepEqual(use.parts.map(Math.round), [45_000, 0, 45_000]);
+  assert.deepEqual(bills.map(b => gauge.check(b, 'kg')), [null, null]);
+});
+
+test('a wrong first bill does not hold the scale once two later ones agree', () => {
+  const { rows, bills } = days([36, 54, 54]), gauge = watch(rows, bills);
+  near(gauge.scaleAt(at(100)), 900);
+  // A scale that several bills agree on is not moved by two that are far off: they may both be short fills.
+  const known = days([54, 54, 54, 75, 75]);
+  near(watch(known.rows, known.bills).scaleAt(at(200)), 900);
+});
+
+test('a rise while driving leaves the trip estimated, and a rise across a gap in the readings is a refill', () => {
+  const learn = days([54]), later = (rows: Reading[]) => watch([...learn.rows, ...rows], learn.bills).useOf(at(24), at(34))!;
+  assert.equal(later([...stop(24, 80, 2000), row(28, 40, 2300, true), row(28.1, 60, 2305, true), row(28.2, 60, 2310, true), ...stop(34, 30, 2600)]).estimated, true);
+  const gap = [...stop(24, 80, 2000), row(27.9, 34, 2294, true), row(28, 33, 2300, true), row(28.97, 80, 2362, true), row(29, 80, 2363, true), ...stop(34, 40, 2700)];
+  assert.equal(watch([...learn.rows, ...gap], learn.bills).detected.length, 1);
+  assert.equal(later(gap).estimated, true);
+});
+
 test('a bill where the gauge did not rise is flagged, once Tata has had time to show it', () => {
   const rows = [...stop(0, 30, 1000), ...stop(0.5, 30, 1000)];
   assert.equal(watch(rows, [bill(1, 0.25, 50)]).check(bill(1, 0.25, 50), 'kg'), null);
@@ -142,9 +166,17 @@ test('live mileage appears after 100 km, and covers the last 500', () => {
 
 test('thinning old readings keeps one an hour and changes no figure', () => {
   const rows = [...stop(0, 80, 1000), ...Array.from({ length: 280 }, (_, i) => row(0.5 + i / 60, 80 - i / 7, 1000 + i, true)), ...stop(5.5, 30, 1400), ...stop(6, 90, 1400), ...stop(10, 40, 1800)];
-  const bills = [bill(1, 6, 54)], kept = keepers(rows, [at(0), at(6), at(10)]), few = rows.filter(r => kept.has(r.id));
+  const bills = [bill(1, 6, 54)], kept = keepers(rows, [at(0), at(6), at(10)], []), few = rows.filter(r => kept.has(r.id));
   assert.ok(few.length < rows.length / 2, `${few.length} of ${rows.length}`);
   for (let hour = 0; hour < 6; hour++) assert.ok(few.some(r => r.at >= at(hour) && r.at < at(hour + 1)), `hour ${hour}`);
   assert.deepEqual(watch(few, bills).useOf(at(0), at(10)), watch(rows, bills).useOf(at(0), at(10)));
   assert.equal(watch(few).detected.length, 1);
+});
+
+test('thinning keeps the driving a mileage was learned from, and never makes a slow rise into a refill', () => {
+  const drive = Array.from({ length: 121 }, (_, i) => row(i / 12, 95 - i * 0.6, 1000 + i * 5, true)), few = keepers(drive, [], [at(8)]);
+  assert.deepEqual(watch(drive.filter(r => few.has(r.id))).live(at(8)), watch(drive).live(at(8)));
+  const creep = Array.from({ length: 21 }, (_, i) => row(i / 4, 40 + i * 0.4, 1000)), kept = keepers(creep, [], []);
+  assert.equal(watch(creep).detected.length, 0);
+  assert.equal(watch(creep.filter(r => kept.has(r.id))).detected.length, 0);
 });

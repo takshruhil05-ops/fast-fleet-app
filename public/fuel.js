@@ -105,7 +105,7 @@ export async function fuelPage() {
       fields: [
         ...(r?.checks ?? []).map(text => el('p', { className: 'error' }, text)),
         seen?.quantity_milli && el('p', { className: 'mute' }, `Tata saw about ${amountOf(Math.round(seen.quantity_milli / 100) * 100, chosen().fuel)} go in on ${dateTime(seen.at)}. Enter the figures from the pump.`),
-        truck, quantity, pump, info, tickField('The tank was filled to full', 'full', r?.full ?? false), odometerField(r?.odometer_km ?? seen?.odometer_km, 'Odometer in km (blank: Tata\'s reading, if there is one)'),
+        truck, quantity, pump, info, tickField('The tank was filled to full', 'full', r?.full ?? false), odometerField((r?.odometer_by_tata ? null : r?.odometer_km) ?? seen?.odometer_km, 'Odometer in km (blank: Tata\'s reading, if there is one)'),
         r && el('p', { className: 'mute' }, 'To take this refill out, change the quantity to 0.'),
         moreFields(...paid.fields, moneyField('Amount paid, if different from the pump', 'paid', r && r.paid_amount !== r.pump_amount ? String(r.paid_amount / 100) : ''), filled, r && reasonField())
       ],

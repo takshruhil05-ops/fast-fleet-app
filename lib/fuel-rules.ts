@@ -14,7 +14,7 @@ export type LedgerTrip = { id: number; started_at: string; ended_at: string | nu
 export type FuelState = 'real' | 'estimated' | 'odometer' | 'before';
 type Used = { km: number; quantity: number; cost: number };
 /** `distance` is false when `km` is not all of the trip's own. */
-type TripFuel = Used & { state: FuelState; by: 'tata' | 'mileage'; distance: boolean };
+export type TripFuel = Used & { state: FuelState; by: 'tata' | 'mileage'; distance: boolean };
 
 const STRETCHES = 5;
 type Event = { at: string; order: number; odometer_km: number | null; refill?: LedgerRefill; begins?: LedgerTrip; ends?: LedgerTrip };

@@ -69,8 +69,10 @@ export class TataClient {
     if (!res.ok) throw new TataTrouble(`The Tata login failed (${await this.#why(res)}).`, 'failed');
     const body = await res.json().catch(() => null) as Sent | null;
     if (typeof body?.access_token !== 'string') throw new TataTrouble('Tata\'s login gave no answer this app understands. Check the address.', 'failed');
-    // The document says `expires_in` is in minutes, but this kind of login normally means seconds, which is also the safe reading.
-    this.#token = { value: body.access_token, until: Date.now() + Math.max(0, (Number(body.expires_in) || 60) - 20) * 1000 };
+    // The document says `expires_in` is in minutes, but this kind of login normally means seconds. Under 60 it can only be minutes.
+    // A login that ends sooner than expected is renewed anyway.
+    const lasts = Number(body.expires_in) || 60;
+    this.#token = { value: body.access_token, until: Date.now() + ((lasts < 60 ? lasts * 60 : lasts) - 20) * 1000 };
   }
   async #page(number: number) {
     for (let again = true; ; again = false) {

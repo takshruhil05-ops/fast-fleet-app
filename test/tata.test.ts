@@ -177,7 +177,7 @@ test('a refill entered for another time asks whether it is the one Tata found', 
   const res = await owner.post('/api/refills', late);
   assert.equal(res.status, 409);
   assert.match(res.json.question, /Tata saw about 54 kg.*10:20 am.*same one/);
-  await ok(owner.post('/api/refills', { ...late, [res.json.leave]: true }));
+  await ok(owner.post('/api/refills', { ...late, [res.json.leaveKey]: true }));
   let page = await fuel(owner);
   assert.deepEqual([page.refills[0].filled_at, page.found.length], ['2026-01-06T04:50:00.000Z', 0]);
   await ok(owner.put('/api/refills/1', { ...BILL, quantity: '0' }));
@@ -271,4 +271,73 @@ test('readings older than three months are thinned to one an hour, without chang
   assert.ok(left < all - 120 && left > 12, `${left} of ${all}`);
   await send(snapshot('2026-01-09T10:00', 20, 2200));
   assert.deepEqual(await used(owner), before);
+});
+
+test('moving a saved bill away from the refill Tata found asks again, so the fuel is not counted twice', async t => {
+  const { owner } = await watched(t);
+  await ok(owner.post('/api/refills', BILL));
+  const key = await asked(owner.put('/api/refills/1', { ...BILL, filledAt: '2026-01-06T13:00' }), /same one/);
+  assert.equal(key, 'otherRefill');
+  await ok(owner.put('/api/refills/1', { ...BILL, filledAt: '2026-01-06T13:00', foundRefill: true }));
+  assert.equal((await used(owner))[0], 90_000);
+});
+
+test('an odometer from Tata is marked, so that a form does not save it as typed', async t => {
+  const { owner } = await watched(t);
+  await ok(owner.post('/api/refills', BILL));
+  await ok(owner.post('/api/refills', { ...BILL, filledAt: '2026-01-07T18:35', quantity: '1', pump: '95', odometer: '1800' }));
+  assert.deepEqual((await fuel(owner)).refills.map((r: any) => [r.odometer_km, r.odometer_by_tata]), [[1800, false], [1400, true]]);
+});
+
+test('turning Tata off keeps the refills it had found between trips', async t => {
+  const { owner, app, send } = await watched(t, [...TRIP, ...parked('2026-01-07T20:00', 40, 1800), ...parked('2026-01-07T20:20', 80, 1800)]);
+  await app.db.query("UPDATE truck SET tata_from = '2026-01-01'"); // turned on before the trip
+  await send(snapshot('2026-01-07T21:00', 80, 1800));
+  const before = await fuel(owner);
+  assert.equal(before.found.length, 2);
+  await ok(owner.put('/api/trucks/1', { ...TRUCK, tata: undefined }));
+  const after = await fuel(owner);
+  assert.deepEqual([after.found.length, after.trucks[0].tata, after.trucks[0].balance], [2, null, before.trucks[0].balance]);
+  await ok(owner.post('/api/trips', { ...LOAD, startedAt: '2026-01-08T08:00' }));
+  assert.equal((await trip(owner, 2)).tata, false);
+  await ok(owner.put('/api/trucks/1', TRUCK));
+  assert.equal((await fuel(owner)).found.length, 2);
+});
+
+test('readings add nothing to the history of a running trip, also once a bill is entered', async t => {
+  const { owner, connect, send } = await fleet(t);
+  await ok(connect());
+  await ok(owner.post('/api/trips', LOAD));
+  await send(...TRIP.slice(0, 9));
+  await ok(owner.post('/api/refills', BILL));
+  const drive = (from: number) => Array.from({ length: 12 }, (_, i) => snapshot(`2026-01-06T${11 + Math.floor((from + i) / 6)}:${(from + i) % 6}0`, 90 - (from + i), 1400 + (from + i) * (10 + from), { ignitionOn: true, speed: 50 }));
+  await send(...drive(0));
+  const before = (await owner.get('/api/trips/1/history')).json.length;
+  await send(...drive(12));
+  assert.equal((await owner.get('/api/trips/1/history')).json.length, before);
+});
+
+test('disconnecting while a connection is being made still forgets the details', async t => {
+  let kept: Secrets | null = null;
+  const vault = { load: async () => kept, save: async (s: Secrets) => { kept = s; }, forget: async () => { kept = null; } };
+  const tata = await fakeTata(t), app = await startApp(t, { tata: { vault } });
+  await Promise.all([app.tata.connect({ host: tata.host, ...LOGIN }), app.tata.disconnect()]);
+  assert.equal(kept, null);
+  assert.equal((await app.tata.status()).connected, false);
+});
+
+test('a login lifetime given in minutes is not taken for seconds', async t => {
+  const { tata, app, connect } = await fleet(t);
+  tata.lifetime = 5;
+  await ok(connect());
+  await app.tata.read();
+  assert.deepEqual(tata.calls, ['login 200', 'read 200', 'read 200']);
+});
+
+test('details set on the server must use https', async t => {
+  const app = await startApp(t, { tata: { fixed: { host: 'http://tata.invalid', clientId: 'made-up', clientSecret: 'made-up' } } });
+  await app.tata.start();
+  const now = await app.tata.status();
+  assert.equal(now.connected, false);
+  assert.match(now.error!, /https/);
 });

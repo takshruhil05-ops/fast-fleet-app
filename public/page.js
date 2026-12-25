@@ -7,7 +7,7 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
-/** Sends a request and returns the answer. Throws an Error whose message can be shown to the person; a question to answer first comes as `asks`, with its `key` and two `answers`; `leave` is the key for the first answer when that one saves too. */
+/** Sends a request and returns the answer. Throws an Error whose message can be shown to the person; a question to answer first comes as `asks`, with its `key` and two `answers`; `leaveKey` is the key for the first answer when that one saves too. */
 export async function api(method, path, body) {
   let res;
   try { res = await fetch(path, { method, headers: { 'x-fast-fleet': '1' }, body: body && JSON.stringify(body) }); }
@@ -61,7 +61,7 @@ export function openForm({ title, fields, extra, save, action = 'Save', leave })
     catch (e) {
       error.textContent = e.message;
       const answer = key => () => { agreed[key] = true; submit(); };
-      if (e.asks) ask.append(el('button', { type: 'button', onclick: e.asks.leave ? answer(e.asks.leave) : e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
+      if (e.asks) ask.append(el('button', { type: 'button', onclick: e.asks.leaveKey ? answer(e.asks.leaveKey) : e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
         el('button', { type: 'button', onclick: answer(e.asks.key) }, e.asks.answers[1]));
     }
     button.hidden = ask.hasChildNodes();

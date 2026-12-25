@@ -7,6 +7,6 @@ export class Ask extends Error {
   /** The two answers offered: leave it, or save it anyway. */
   answers: [leave: string, save: string];
   /** Set when the first answer saves too, in another way: the key to send for it. */
-  leave: string | undefined;
-  constructor(question: string, key: string, answers: [leave: string, save: string], leave?: string) { super(question); this.key = key; this.answers = answers; this.leave = leave; }
+  leaveKey: string | undefined;
+  constructor(question: string, key: string, answers: [leave: string, save: string], leaveKey?: string) { super(question); this.key = key; this.answers = answers; this.leaveKey = leaveKey; }
 }
