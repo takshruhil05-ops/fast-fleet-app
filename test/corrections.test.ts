@@ -99,3 +99,20 @@ test('a forgotten trip inside idle time leaves the idle time around it', async t
   const [{ idle }] = (await owner.get('/api/trips')).json.trucks;
   assert.deepEqual([idle.started_at, idle.ended_at], ['2026-01-10T12:30:00.000Z', null]);
 });
+
+test('a typed reason does not skip the list when the entry is not the closed trip\'s own', async t => {
+  const owner = await closedExample(t), parking = { countsIn: 'trip', what: 'Parking', amount: '300', paidBy: 'business' };
+  await ok(owner.post('/api/trips', { ...LOAD, from: 'Town B', to: 'Town C', startedAt: '2026-01-12T08:00' }));
+  const { id } = await ok(owner.post('/api/expenses', { ...parking, tripId: '2' }));
+  assert.deepEqual(await listed(owner.put(`/api/expenses/${id}`, { ...parking, tripId: '1', reason: 'Wrong trip' })), [['Town A to Town B', 17460_00, 17160_00]]);
+});
+
+test('a forgotten trip begins after idle time that ended, and asks when idle time leaves the start unknown', async t => {
+  const owner = await example(t), { startedAt: _, ...load } = LOAD, idle = { truckId: '1', startedAt: '2026-01-08T08:00' };
+  await ok(owner.post('/api/unloading', { truckId: '1', ...DRIVEN }));
+  const { id: idleId } = await ok(owner.post('/api/idle', idle));
+  await refused(owner.post('/api/trips', { ...load, endedAt: '2026-01-14T18:00' }), /date and time the trip began/);
+  await ok(owner.put(`/api/idle/${idleId}`, { ...idle, endedAt: '2026-01-12T08:00' }));
+  const { id } = await ok(owner.post('/api/trips', { ...load, endedAt: '2026-01-14T18:00' }));
+  assert.equal((await trip(owner, id)).started_at, '2026-01-12T02:30:00.000Z');
+});

@@ -66,7 +66,7 @@ test('a closed trip stays closed when something changes, and its history keeps t
   assert.match((await latest())[2], /full refill on 7 Jan/);
   await ok(owner.post('/api/statements', { csv: statement(TOLL, toll({ at: '07-01-2026 10:00:00', id: '2', amount: 100 })) }));
   assert.deepEqual((await latest()).slice(0, 2), [16996_25, 16896_25]);
-  await ok(owner.put('/api/expenses/1', { ...DIARY, amount: '2000', reason: 'Page added up wrong' }));
+  await ok(owner.put('/api/expenses/1', { ...DIARY, amount: '2000', closedOk: true, closedReason: 'Page added up wrong' }));
   assert.deepEqual((await latest()).slice(0, 2), [16896_25, 16796_25]);
   await ok(owner.put('/api/trips/1', { ...EDIT, bhatta: '1600', reason: 'Paid more' }));
   assert.deepEqual((await latest()).slice(0, 2), [16796_25, 16696_25]);

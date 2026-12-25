@@ -81,13 +81,17 @@ export async function expenseItems(q: Queryable) {
   });
 }
 
-/** Notes again which trip each truck expense happened on, after the truck's trips changed. `without` is a trip about to be deleted. */
-export async function noteTrips(tx: Queryable, save: Save, truckId: number, without?: number) {
-  const trips = (await loadTripList(tx)).filter(t => t.id !== without);
+/** Notes again which trip each truck expense happened on, after the truck's trips changed. */
+export async function noteTrips(tx: Queryable, save: Save, truckId: number) {
+  const trips = await loadTripList(tx);
   for (const { id, trip_id, spent_on } of (await tx.query<ExpenseRow>("SELECT id, trip_id, spent_on FROM expense WHERE counts_in = 'truck' AND truck_id = $1 ORDER BY id", [truckId])).rows) {
     const on = tripOn(trips, truckId, spent_on)?.id ?? null;
     if (on !== trip_id) await save({ record: 'expense', id, values: { trip_id: on }, reason: 'The trips of the truck changed' });
   }
+}
+/** Takes a trip that is about to be deleted off the truck expenses that note it. */
+export async function dropTripNotes(tx: Queryable, save: Save, tripId: number) {
+  for (const { id } of (await tx.query<ExpenseRow>("SELECT id FROM expense WHERE counts_in = 'truck' AND trip_id = $1 ORDER BY id", [tripId])).rows) await save({ record: 'expense', id, values: { trip_id: null }, reason: 'The trip was deleted' });
 }
 
 /** Where an expense belongs. A truck expense also notes the trip the truck was on that day, but lowers only the truck's profit. */

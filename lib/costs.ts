@@ -9,7 +9,7 @@ import { latestChanges, refuseOldForm, transact } from './records.ts';
 /** `truck_id` is empty when all trucks share the cost. */
 type CostRow = Cost & { id: number; truck_id: number | null; kind: Kind; what: string | null };
 
-/** Every cost with its name and what it comes to in a month.  */
+/** Every cost with its name and what it comes to in a month. */
 export async function loadCosts(q: Queryable) {
   const latest = await latestChanges(q, ['monthly_cost']);
   return (await q.query<CostRow>('SELECT * FROM monthly_cost ORDER BY truck_id NULLS LAST, id')).rows

@@ -19,21 +19,37 @@ export async function afterIdle(q: Queryable, truckId: number) {
   const idle = await sinceLastTrip(q, truckId);
   return idle && (idle.ended_at ?? thisMinute());
 }
+const BEGAN = 'A trip began', INSIDE = 'A trip was added inside the idle time', ON_TRIP = 'The truck was on a trip';
 /** Ends a truck's idle time where a trip begins. Idle time from after that may still follow the trip, which only its end can tell: when `until` gives that, what is left after it stays idle. */
 export async function cutIdle(tx: Queryable, save: Save, truckId: number, at: string, until: string | null = null) {
   if (until) await dropIdle(tx, save, truckId, at, until, true);
   for (const { id, ended_at } of (await tx.query<Idle>('SELECT id, ended_at FROM idle_period WHERE truck_id = $1 AND started_at < $2 AND (ended_at IS NULL OR ended_at > $2)', [truckId, at])).rows) {
-    await save({ record: 'idle_period', id, values: { ended_at: at }, reason: 'A trip began' });
-    if (until && (!ended_at || ended_at > until)) await save({ record: 'idle_period', values: { truck_id: truckId, started_at: until, ended_at }, reason: 'A trip was added inside the idle time' });
+    await save({ record: 'idle_period', id, values: { ended_at: at }, reason: BEGAN });
+    if (until && (!ended_at || ended_at > until)) await save({ record: 'idle_period', values: { truck_id: truckId, started_at: until, ended_at }, reason: INSIDE });
   }
 }
 /** Takes out idle time that began during a trip which has ended. With `keepRest`, what lasted longer than the trip begins at its end. */
 export async function dropIdle(tx: Queryable, save: Save, truckId: number, from: string, to: string, keepRest = false) {
   for (const { id, started_at, ended_at } of (await tx.query<Idle>('SELECT id, started_at, ended_at FROM idle_period WHERE truck_id = $1 AND started_at >= $2 AND started_at < $3 AND ended_at IS DISTINCT FROM started_at', [truckId, from, to])).rows)
-    await save({ record: 'idle_period', id, values: keepRest && (!ended_at || ended_at > to) ? { started_at: to } : { ended_at: started_at }, reason: 'The truck was on a trip' });
+    await save({ record: 'idle_period', id, values: keepRest && (!ended_at || ended_at > to) ? { started_at: to } : { ended_at: started_at }, reason: ON_TRIP });
+}
+
+/** Undoes what a deleted trip did to idle time, unless a person has changed that idle time since. Other trips still come first. */
+export async function giveBackIdle(tx: Queryable, save: Save, truckId: number, from: string, to: string | null) {
+  const reason = 'The trip was deleted';
+  const cut = (await tx.query<Idle & { old_values: Partial<Idle> | null }>(
+    `SELECT i.*, c.old_values FROM idle_period i JOIN LATERAL (SELECT old_values, reason FROM change WHERE record = 'idle_period' AND record_id = i.id ORDER BY id DESC LIMIT 1) c ON true
+     WHERE i.truck_id = $1 AND ((c.reason = '${BEGAN}' AND i.ended_at = $2) OR (c.reason = '${INSIDE}' AND i.started_at = $3)
+       OR (c.reason = '${ON_TRIP}' AND (i.started_at = $3 OR (i.ended_at = i.started_at AND i.started_at >= $2 AND i.started_at < $3))))
+     ORDER BY c.old_values IS NOT NULL, i.id`, [truckId, from, to])).rows; // the part split off goes first, because a truck is idle only once at a time
+  for (const { id, started_at, old_values } of cut) await save({ record: 'idle_period', id, values: old_values ?? { ended_at: started_at }, reason });
+  if (cut.length) for (const t of (await tx.query<{ started_at: string; ended_at: string | null }>('SELECT started_at, ended_at FROM trip WHERE truck_id = $1 ORDER BY started_at', [truckId])).rows) await cutIdle(tx, save, truckId, t.started_at, t.ended_at);
 }
 
 type Truck = { id: number; name: string; fuel: 'CNG' | 'Diesel'; bhatta: number | null; tata: boolean; ended_at: string | null; running: boolean; moved_at: string | null };
+/** Every idle time of the trucks that was not taken out. */
+export const loadIdle = async (q: Queryable) => (await q.query<Idle>('SELECT id, truck_id, started_at, ended_at FROM idle_period WHERE ended_at IS DISTINCT FROM started_at ORDER BY started_at')).rows;
+
 /** The trucks, with their idle time since the last trip and whether to suggest marking one idle. */
 export async function parkedTrucks(q: Queryable) {
   const trucks = (await q.query<Truck>(

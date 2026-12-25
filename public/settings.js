@@ -25,16 +25,15 @@ export async function settingsPage() {
     const { id, title, about, amount } = item, small = text => el('small', {}, text), figure = text => el('span', { className: 'figure' }, text);
     const line = (onclick, ...lines) => el('button', { className: 'row', onclick }, el('span', {}, el('b', {}, title), ' ', ...lines.filter(Boolean).flatMap(text => [small(text), ' '])), figure(amount === null ? '' : rupees(Math.abs(amount))));
     if (item.erased_at) return line(() => openDetails(title, el('p', { className: 'pad' }, `Erased ${dateTime(item.erased_at)}. ${item.erase_reason}`)), `Erased ${shortDay(item.erased_at)}`);
-    const deleted = `Deleted ${dateTime(item.deleted_at)} by ${item.person}`;
     return line(() => openForm({
       title: `Restore ${title}?`, action: 'Restore', leave: 'Not now',
-      fields: [about && el('p', {}, about), el('p', { className: 'mute' }, `${deleted}.${item.reason ? ` Reason: ${item.reason}.` : ''}`), item.more > 0 && el('p', {}, 'Also restores what was deleted with it.')],
+      fields: [about && el('p', {}, about), item.reason && el('p', { className: 'mute' }, `Deleted because: ${item.reason}`), item.more > 0 && el('p', {}, 'Also restores what was deleted with it.')],
       extra: canErase && el('button', { type: 'button', className: 'danger', onclick: () => openForm({
         title: `Erase ${title}?`, action: 'Erase for good', actionClass: 'danger', leave: 'Keep it', fields: [textField('Reason', 'reason', '', { maxLength: 300 })],
         save: values => send('POST', `/api/bin/${id}/erase`, values, 'Erased for good.')
       }) }, 'Erase for good'),
       save: values => send('POST', `/api/bin/${id}/restore`, values, `Restored: ${title}.`)
-    }), about, deleted);
+    }), about, `Deleted ${dateTime(item.deleted_at)} by ${item.person}`);
   }
   function showTata(t) {
     const say = (text, bad) => bad ? el('div', {}, warn(text)) : el('div', {}, text);

@@ -43,7 +43,7 @@ screenTest('a closed trip is corrected with a reason, an expense and a trip are 
   await button('Edit trip').click();
   await form.getByLabel('Reason for the change').waitFor();
   await button('Delete').click();
-  await form.getByText('Also deletes its 1 expense and freight received. You can restore it in Settings.').waitFor();
+  await form.getByText('Also deletes its 1 expense, freight received, extras and deductions. You can restore it in Settings.').waitFor();
   await look('trip-delete');
   await button('Delete').click();
   await form.getByText('₹16,360, deleted').waitFor();

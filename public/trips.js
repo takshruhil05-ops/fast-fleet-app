@@ -1,5 +1,5 @@
 import { amountOf, api, box, choiceField, count, dateTime, dayField as day, deleteButton, el, facts, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, today, typed, typedOrZero, underForm, warn } from './page.js';
-import { daysSince } from './expense-rules.js';
+import { beganBefore, daysSince } from './expense-rules.js';
 import { MISSING, platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
 const STAGE = { running: 'Running', delivered: 'Unloaded', closed: 'Closed', cancelled: 'Cancelled' };
@@ -11,14 +11,14 @@ const LINE = { extra: 'Extra', deduction: 'Deduction' };
 export async function tripsPage() {
   const { notice, done, store } = saver(refresh);
   const parkedCard = el('section', { className: 'card' }), dueCard = el('section', { className: 'card', id: 'due' }), runningBox = el('section', { className: 'tiles' }), tripsBox = el('div'), dueBox = el('div'), dueTotal = el('b');
-  let trips = [], trucks = [], drivers = [];
+  let trips = [], trucks = [], drivers = [], idle = [];
   const truckName = id => trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
   const fuelOf = id => trucks.find(t => t.id === id)?.fuel;
   const driverName = id => id == null ? 'none' : drivers.find(d => d.id === id)?.name ?? 'an unknown driver';
   const runningOn = truckId => trips.find(t => t.truck_id === truckId && t.stage === 'running');
 
   async function refresh() {
-    ({ trips, trucks, drivers } = await api('GET', '/api/trips'));
+    ({ trips, trucks, drivers, idle } = await api('GET', '/api/trips'));
     const group = (stage, title, open) => {
       const list = trips.filter(t => t.stage === stage);
       return list.length ? el('details', { className: 'group', open }, el('summary', {}, title, el('span', { className: 'count' }, String(list.length))), ...list.map(tripRow)) : null;
@@ -182,10 +182,10 @@ export async function tripsPage() {
     began.addEventListener('input', () => { ownStart = true; });
     overBhatta.addEventListener('input', () => { ownBhatta = true; });
     function fillPast() {
-      const id = Number(box(truck, 'truckId').value), end = box(over, 'endedAt').value, before = trips.find(t => t.truck_id === id && t.ended_at && localTime(t.ended_at) <= end);
+      const id = Number(box(truck, 'truckId').value), end = box(over, 'endedAt').value, start = end && beganBefore(trips, idle, id, new Date(`${end}+05:30`).toISOString());
       overOdometer.firstChild.textContent = odometerLabel(id);
       if (!ownBhatta) box(overBhatta, 'bhatta').value = typedOrZero(trucks.find(t => t.id === id)?.bhatta);
-      if (!ownStart) box(began, 'startedAt').value = end && before ? localTime(before.ended_at) : '';
+      if (!ownStart) box(began, 'startedAt').value = start ? localTime(start) : '';
     }
     over.addEventListener('input', fillPast);
     truck.addEventListener('input', () => {
@@ -206,7 +206,8 @@ export async function tripsPage() {
       tickField('This trip has GST or TDS', 'tax', taxed, { onchange: e => { tax.hidden = !e.target.checked; } }), tax, trip && trip.stage !== 'closed' && reason());
     if (unloaded) unloaded.addEventListener('input', () => {
       past.hidden = !isPast();
-      if (isPast()) past.prepend(began); else box(others, 'stops').parentElement.before(began);
+      // Who drove it then is often not who drives the truck now, so the driver is asked too.
+      if (isPast()) { past.prepend(began); past.append(driver); } else { box(others, 'stops').parentElement.before(began); box(others, 'fee').parentElement.before(driver); }
       ownStart = false;
       truck.dispatchEvent(new Event('input'));
     });
@@ -230,8 +231,8 @@ export async function tripsPage() {
   }
   /** What is deleted along with a trip. */
   function alsoDeleted(t) {
-    const costs = t.expenses.filter(e => e.counts_in === 'trip').length, parts = [costs && count(costs, 'expense'), t.receipts.length && 'freight received'].filter(Boolean);
-    return parts.length ? `Also deletes its ${parts.join(' and ')}.` : '';
+    const costs = t.expenses.filter(e => e.counts_in === 'trip').length, parts = [costs && count(costs, 'expense'), t.receipts.length && 'freight received', t.lines.length && 'extras and deductions'].filter(Boolean);
+    return parts.length ? `Also deletes its ${parts.join(', ')}.` : '';
   }
   const cancelFields = trip => [textField('Where was the truck?', 'place', trip.cancel_place ?? ''), money('Compensation, if any', 'compensation', typed(trip.compensation)), money('Platform fee, if charged', 'cancelFee', typed(trip.cancel_fee))];
 

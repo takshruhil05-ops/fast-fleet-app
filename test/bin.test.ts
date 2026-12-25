@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closedExample, complete, DRIVEN, ENDED, example, LOAD, trip } from './example.ts';
-import { asked, listed, ok, refused, type Visitor } from './helpers.ts';
+import { asked, listed, ok, OWNER, refused, startApp, type Visitor } from './helpers.ts';
 import { statement, toll } from './statement.ts';
 
 const bin = async (owner: Visitor) => (await ok(owner.get('/api/bin'))).items;
@@ -65,7 +65,7 @@ test('a trip is deleted with its money, expenses and tolls, and all of it comes 
 test('deleting from a closed trip, or the closed trip itself, lists it and asks why', async t => {
   const owner = await closedExample(t);
   assert.deepEqual(await listed(owner.delete('/api/expenses/1')), [['Town A to Town B', 17460_00, 19360_00]]);
-  await ok(owner.delete('/api/expenses/1', { reason: 'Wrong trip' }));
+  await ok(owner.delete('/api/expenses/1', { closedOk: true, closedReason: 'Wrong trip' }));
   assert.equal((await trip(owner)).profit, 19360_00);
   assert.deepEqual(await listed(restore(owner)), [['Town A to Town B', 19360_00, 17460_00]]);
   await ok(restore(owner, 0, { closedOk: true, closedReason: 'It was right' }));
@@ -133,4 +133,54 @@ test('an amount cannot be changed to 0: the entry is deleted instead', async t =
   await refused(owner.put('/api/expenses/1', { ...PARKING, amount: '0' }), /more than ₹0/);
   await refused(owner.put('/api/receipts/1', { tripId: '1', amount: '0', receivedBy: 'bank', receivedOn: '2026-01-05' }), /more than ₹0/);
   await refused(owner.put('/api/refills/1', { ...REFILL, quantity: '0' }), /more than 0/);
+});
+
+test('deleting a trip gives back the idle time it had cut, and restoring cuts it again', async t => {
+  const owner = await example(t), idle = async () => (await ok(owner.get('/api/trips'))).trucks[0].idle;
+  await ok(owner.post('/api/unloading', { truckId: '1', ...DRIVEN }));
+  await ok(owner.post('/api/idle', { truckId: '1', startedAt: '2026-01-08T08:00' }));
+  const before = await idle();
+  for (const more of [{ startedAt: '2026-01-12T08:00' }, { startedAt: '2026-01-10T08:00', endedAt: '2026-01-11T08:00', odometer: '1700' }, { startedAt: '2026-01-07T19:00', endedAt: '2026-01-11T08:00', odometer: '1700' }]) {
+    const { id } = await ok(owner.post('/api/trips', { ...LOAD, ...more })), cut = await idle();
+    assert.notDeepEqual(cut, before);
+    for (const _ of [1, 2]) {
+      await ok(owner.delete(`/api/trips/${id}`));
+      assert.deepEqual(await idle(), before);
+      await ok(restore(owner));
+      const again = await idle();
+      assert.deepEqual([again?.started_at, again?.ended_at], [cut?.started_at, cut?.ended_at]);
+    }
+    await ok(owner.delete(`/api/trips/${id}`));
+  }
+});
+
+test('a closed trip that comes back with another profit is listed', async t => {
+  const owner = await closedExample(t);
+  await ok(owner.delete('/api/trips/1', { closedOk: true, closedReason: 'Mistake' }));
+  await ok(owner.post('/api/refills', { truckId: '1', quantity: '40', pump: '4000', odometer: '1320', filledAt: '2026-01-06T12:00', priceOk: true }));
+  const [[route, was, now]] = await listed(restore(owner)) as [[string, number, number]];
+  assert.deepEqual([route, was], ['Town A to Town B', 17460_00]);
+  assert.ok(now < was);
+});
+
+test('a trip without an odometer can be restored before a closed one, which is listed', async t => {
+  const owner = await example(t), first = { ...LOAD, from: 'Town C', to: 'Town A', startedAt: '2026-01-02T08:00', endedAt: '2026-01-04T18:00' };
+  await ok(owner.put('/api/trucks/1/fuel-start', { at: '2026-01-01T08:00', odometer: '1000', full: 'on', price: '92.75', mileage: '8' }));
+  const { id } = await ok(owner.post('/api/trips', first));
+  await ok(owner.delete(`/api/trips/${id}`));
+  await complete(owner);
+  await ok(owner.post('/api/trips/1/close'));
+  assert.equal((await listed(restore(owner))).length, 1);
+  await ok(restore(owner, 0, { closedOk: true, closedReason: 'It did run' }));
+  assert.equal((await trip(owner, id)).stage, 'delivered');
+});
+
+test('a truck expense that still notes a trip of another truck does not stop that trip from being deleted', async t => {
+  const app = await startApp(t), owner = app.visitor();
+  await owner.post('/api/setup', OWNER);
+  for (const n of [1, 2]) await ok(owner.post('/api/trucks', { name: `Truck ${n}`, registration: `HR00T000${n}`, fuel: 'CNG' }));
+  await ok(owner.post('/api/trips', LOAD));
+  await ok(owner.post('/api/expenses', { countsIn: 'truck', truckId: '2', what: 'Repair', amount: '4000', paidBy: 'business', spentOn: '2026-01-06' }));
+  await app.db.query('UPDATE expense SET trip_id = 1'); // as older versions of the app left it
+  await ok(owner.delete('/api/trips/1'));
 });

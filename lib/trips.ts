@@ -1,11 +1,11 @@
 // Trips and the freight money received for them: checks what was typed, then saves it.
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
-import { daysSince, sum } from './expense-rules.js';
-import { loadExpenses, noteTrips } from './expenses.ts';
+import { beganBefore, daysSince, sum } from './expense-rules.js';
+import { loadExpenses, loadTripList, noteTrips } from './expenses.ts';
 import { tollsByTrip, updateTolls } from './fastag.ts';
 import { coversTrip, type Statement } from './fastag-rules.ts';
-import { afterIdle, cutIdle, dropIdle, parkedTrucks } from './idle.ts';
+import { afterIdle, cutIdle, dropIdle, loadIdle, parkedTrucks } from './idle.ts';
 import { loadLimits } from './limits.ts';
 import { askAboutOdometer, fuelSoFar, updateFuel } from './fuel.ts';
 import type { FuelState } from './fuel-rules.ts';
@@ -13,7 +13,7 @@ import type { Person } from './people.ts';
 import { moneyOf, type MoneyRow } from './profit.ts';
 import { needMoney, readDay, readId, readMoney, readOdometer, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
 import { transact, type Save, type Values } from './records.ts';
-import type { Item } from './review-items.ts';
+import { sayWhen, type Item } from './review-items.ts';
 import { recordItems, stopping } from './review.ts';
 import { dueDate, isEstimated, MISSING, platformFee, SMALL_REST, SOURCES, stillMissing, tollsUntil } from './trip-money.js';
 
@@ -71,7 +71,7 @@ async function oneTrip(q: Queryable, id: number) {
 
 /** `review` is what is open on Needs review about the records, where a page has it already. */
 export const tripsPage = async (db: Db, review?: Item[]) => ({
-  trips: await loadTrips(db, { live: true, review: review ?? await recordItems(db, { truckIds: await unloadedTrucks(db) }) }), trucks: await parkedTrucks(db),
+  trips: await loadTrips(db, { live: true, review: review ?? await recordItems(db, { truckIds: await unloadedTrucks(db) }) }), trucks: await parkedTrucks(db), idle: await loadIdle(db),
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
 
@@ -120,7 +120,7 @@ export async function refuseOverlap(q: Queryable, truckId: number, start: string
   const running = end === null && others.find(o => !o.ended_at);
   if (running) throw new Bad(`${running.truck} is still on ${route(running)}. Finish that trip first.`);
   const clash = others.find(o => (!end || o.started_at < end) && (!o.ended_at || start < o.ended_at));
-  if (clash) throw new Bad(`These dates overlap with ${route(clash)} on ${clash.truck}. Correct the dates first.`);
+  if (clash) throw new Bad(`These dates overlap with ${route(clash)} on ${clash.truck}, ${clash.ended_at ? sayWhen(clash.started_at, clash.ended_at) : `running since ${sayWhen(clash.started_at)}`}. Correct one of them first.`);
 }
 
 const onTata = async (q: Queryable, truckId: number) => (await q.query('SELECT 1 FROM truck WHERE id = $1 AND tata_from IS NOT NULL AND tata_until IS NULL', [truckId])).rows.length > 0;
@@ -131,9 +131,10 @@ const wasOnTata = async (q: Queryable, truckId: number, from: string, to: string
 export const addTrip = (db: Db, person: Person, input: Input) => transact(db, person, input, async (tx, save) => {
   const values = readTrip(input), { truck_id } = values, ended_at = readTime(input.endedAt, 'of unloading');
   if (input.unloaded && !ended_at) throw new Bad('Enter the date and time of unloading.');
-  const last = (await tx.query<{ ended_at: string | null }>('SELECT ended_at FROM trip WHERE truck_id = $1 AND ($2::timestamptz IS NULL OR started_at < $2) ORDER BY started_at DESC, id DESC LIMIT 1', [truck_id, ended_at])).rows[0];
+  const last = (await tx.query<{ ended_at: string | null }>('SELECT ended_at FROM trip WHERE truck_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1', [truck_id])).rows[0];
   // A trip runs from the end of the previous unloading, so the empty run belongs to it. Idle time after that does not.
-  const started_at = readTime(input.startedAt, 'the trip began') ?? (ended_at ? null : await afterIdle(tx, truck_id)) ?? last?.ended_at ?? (ended_at ? null : thisMinute());
+  const started_at = readTime(input.startedAt, 'the trip began') 
+    ?? (ended_at ? beganBefore(await loadTripList(tx), await loadIdle(tx), truck_id, ended_at) : await afterIdle(tx, truck_id) ?? last?.ended_at ?? thisMinute());
   if (!started_at) throw new Bad('Enter the date and time the trip began.');
   if (ended_at && ended_at < started_at) throw new Bad('The trip cannot end before the trip began.');
   await refuseOverlap(tx, truck_id, started_at, ended_at);
@@ -288,7 +289,7 @@ export const saveLine = (db: Db, person: Person, input: Input, id?: number) => t
   const reason = text(input.reason).slice(0, 300);
   if (!reason) throw new Bad('Enter the reason.');
   if (id !== undefined) {
-    return save({ record: 'trip_line', id, values: { amount: needMoney(input.amount, 'the amount'), reason }, reason: text(input.closedReason) || null });
+    return save({ record: 'trip_line', id, values: { amount: needMoney(input.amount, 'the amount'), reason }, reason: readReason({ closedReason: input.closedReason }) });
   }
   const tripId = readId(input.tripId, NO_TRIP), { kind } = input;
   if (!tripId) throw new Bad('Choose the trip.');

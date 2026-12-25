@@ -3,11 +3,11 @@ import { Ask, Bad } from './bad.ts';
 import { KINDS, type Kind } from './cost-rules.js';
 import type { Db, Queryable } from './db.ts';
 import { leftToPay } from './expense-rules.js';
-import { noteTrips } from './expenses.ts';
+import { dropTripNotes, noteTrips } from './expenses.ts';
 import { reclaimTolls, releaseTolls, updateTolls, type Answer } from './fastag.ts';
 import { sayDay } from './fuel-rules.ts';
 import { updateFuel } from './fuel.ts';
-import { cutIdle, refuseIdle } from './idle.ts';
+import { cutIdle, giveBackIdle, refuseIdle } from './idle.ts';
 import type { Person } from './people.ts';
 import { readReason, rupees, text, type Input } from './read.ts';
 import { eraseHistory, transact, type RecordName, type Row, type Save } from './records.ts';
@@ -64,11 +64,12 @@ async function follow(tx: Queryable, save: Save, { record, row }: Part, done: 'd
 export const deleteRecord = (db: Db, person: Person, record: Deletable, id: number, input: Input) => transact(db, person, input, async (tx, save, { remove }) => {
   const reason = readReason(input), parts = await withParts(tx, record, id), main = parts[0]!, shown = await describe(tx, main);
   const answers = record === 'trip' ? await releaseTolls(tx, save, id) : [];
-  if (record === 'trip') await noteTrips(tx, save, main.row.truck_id as number, id);
+  if (record === 'trip') await dropTripNotes(tx, save, id);
   for (const { record, row } of parts.toReversed()) await remove(record, row.id, reason);
   const contents: Contents = { parts, answers };
   await tx.query('INSERT INTO deleted_record (record, record_id, title, about, amount, contents, reason, person_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
     [record, id, shown.title, shown.about, shown.amount, contents, reason, person.id]);
+  if (record === 'trip') await giveBackIdle(tx, save, main.row.truck_id as number, iso(main.row.started_at)!, iso(main.row.ended_at));
   await follow(tx, save, main, 'deleted');
   return { id };
 });
@@ -80,6 +81,9 @@ async function findItem(tx: Queryable, id: number) {
   return { ...item, contents: item.contents };
 }
 
+/** A time in a saved row, in the form that times are compared in. */
+const iso = (value: unknown) => value ? new Date(value as string).toISOString() : null;
+
 /** Refuses a record that no longer fits what was entered since it was deleted. */
 async function refuseMisfit(tx: Queryable, { record, row }: Part) {
   for (const [parent, id] of [['trip', record === 'expense' && row.counts_in !== 'trip' ? null : row.trip_id], ['expense', row.expense_id]] as const) {
@@ -87,10 +91,8 @@ async function refuseMisfit(tx: Queryable, { record, row }: Part) {
     const item = (await tx.query<{ title: string }>('SELECT title FROM deleted_record WHERE record = $1 AND record_id = $2 AND contents IS NOT NULL', [parent, id])).rows[0];
     throw new Bad(item ? `First restore ${item.title}, which this belongs to.` : 'What this belonged to is gone, so it cannot be restored.');
   }
-  // As text the database gave, times are not yet in the form that times are compared in.
-  const at = (value: unknown) => value ? new Date(value as string).toISOString() : null;
-  if (record === 'trip') await refuseOverlap(tx, row.truck_id as number, at(row.started_at)!, at(row.ended_at));
-  if (record === 'idle_period') await refuseIdle(tx, row.truck_id as number, at(row.started_at)!, at(row.ended_at));
+  if (record === 'trip') await refuseOverlap(tx, row.truck_id as number, iso(row.started_at)!, iso(row.ended_at));
+  if (record === 'idle_period') await refuseIdle(tx, row.truck_id as number, iso(row.started_at)!, iso(row.ended_at));
   if (record === 'payment') {
     const bill = (await tx.query<{ amount: number }>('SELECT amount FROM expense WHERE id = $1', [row.expense_id])).rows[0]!;
     const left = leftToPay(bill.amount, (await tx.query<{ amount: number }>('SELECT amount FROM payment WHERE expense_id = $1', [row.expense_id])).rows);
@@ -101,13 +103,12 @@ async function refuseMisfit(tx: Queryable, { record, row }: Part) {
 export const restoreRecord = (db: Db, person: Person, itemId: number, input: Input) => transact(db, person, input, async (tx, save, { putBack }) => {
   const { id, contents: { parts, answers } } = await findItem(tx, itemId), main = parts[0]!, { record, row } = main;
   await refuseMisfit(tx, main);
-  // Only a note of where the truck was, and that trip may be gone: `follow` notes it again.
-  if (record === 'expense' && row.counts_in === 'truck') row.trip_id = null;
+  // Only a note of where the truck was, and that trip may be gone. `follow` notes the right one.
+  if (record === 'expense' && row.counts_in === 'truck' && !(await tx.query('SELECT 1 FROM trip WHERE id = $1', [row.trip_id])).rows.length) row.trip_id = null;
   for (const part of parts) await putBack(part.record, part.row, readReason(input));
   await tx.query('DELETE FROM deleted_record WHERE id = $1', [id]);
   if (record === 'trip') {
-    const { started_at, ended_at } = (await tx.query<{ started_at: string; ended_at: string | null }>('SELECT started_at, ended_at FROM trip WHERE id = $1', [row.id])).rows[0]!;
-    await cutIdle(tx, save, row.truck_id as number, started_at, ended_at);
+    await cutIdle(tx, save, row.truck_id as number, iso(row.started_at)!, iso(row.ended_at));
     await reclaimTolls(tx, save, row.id, answers);
   }
   await follow(tx, save, main, 'restored');
