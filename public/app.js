@@ -8,9 +8,9 @@ const soon = (title, text) => el('section', { className: 'card' }, el('h2', {}, 
 async function homePage() {
   const tata = await api('GET', '/api/tata');
   return [
-    tata.silent && el('section', { className: 'card wide' }, el('h2', {}, 'Tata is not sending readings'), el('p', { className: 'pad' },
-      `${tata.last_answer ? `The last answer came on ${dateTime(tata.last_answer)}.` : 'No answer has come yet.'} ${tata.error ?? ''} Trips without readings go by mileage. `, el('a', { href: '/settings' }, 'Open Settings'))),
-    soon('Profit per truck', 'Profit will show here once trips are entered.'), soon('Needs review', 'Anything you need to check will show here.')
+    tata.silent && el('section', { className: 'card wide' }, el('h2', {}, 'No Tata readings'), el('p', { className: 'pad' },
+      `${tata.last_answer ? `Since ${dateTime(tata.last_answer)}.` : ''} ${tata.error ?? ''} `, el('a', { href: '/settings' }, 'Open Settings'))),
+    soon('Profit per truck', 'Coming soon.'), soon('Needs review', 'Coming soon.')
   ].filter(Boolean);
 }
 const PAGES = {

@@ -86,11 +86,11 @@ test('after too many requests the app waits longer each time, and says so', asyn
   const { tata, app, owner, connect } = await fleet(t);
   await ok(connect());
   const waits: number[] = [];
-  for (let i = 0; i < 2; i++) { tata.next = 429; await assert.rejects(app.tata.read(), /too many/); waits.push((await status(owner)).waitMinutes); }
+  for (let i = 0; i < 2; i++) { tata.next = 429; await assert.rejects(app.tata.read(), /Too many/); waits.push((await status(owner)).waitMinutes); }
   assert.deepEqual(waits, [15, 30]);
   const now = await status(owner);
   assert.equal(now.connected, true);
-  assert.match(now.error, /too many/);
+  assert.match(now.error, /Too many/);
   await app.tata.read();
   assert.deepEqual([(await status(owner)).error, (await status(owner)).waitMinutes], [null, 5]);
 });
@@ -118,7 +118,7 @@ test('the real Tata is not contacted while the older fuel app is running, but a 
   const app = await startApp(t, { tata: { otherAppRuns: async () => running } }), owner = app.visitor(), tata = await fakeTata(t);
   await owner.post('/api/setup', OWNER);
   const real = { host: 'https://tata.invalid', ...LOGIN };
-  await refused(owner.post('/api/tata/connect', real), /older fuel app/);
+  await refused(owner.post('/api/tata/connect', real), /fuel app/);
   assert.equal((await status(owner)).connected, false);
   assert.equal((await app.db.query('SELECT 1 FROM tata_call')).rows.length, 0);
   await ok(owner.post('/api/tata/connect', { host: tata.host, ...LOGIN }));
@@ -167,7 +167,7 @@ test('the real bill replaces the found refill, and the trip\'s history keeps the
 test('a bill for more than the gauge shows is flagged, and the trip keeps the billed amount', async t => {
   const { owner } = await watched(t);
   await ok(owner.post('/api/refills', { ...BILL, quantity: '80', pump: '7600' }));
-  assert.match((await fuel(owner)).refills[0].checks.join(), /Billed for 80 kg, but Tata shows only about 54 kg/);
+  assert.match((await fuel(owner)).refills[0].checks.join(), /80 kg billed, but only about 54 kg/);
   assert.equal((await used(owner))[0], 116_000);
 });
 

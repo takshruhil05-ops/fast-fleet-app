@@ -11,7 +11,7 @@ export function el(tag, props = {}, ...children) {
 export async function api(method, path, body) {
   let res;
   try { res = await fetch(path, { method, headers: { 'x-fast-fleet': '1' }, body: body && JSON.stringify(body) }); }
-  catch { throw new Error(method === 'GET' ? 'Fast Fleet could not be reached. Check that it is running, then reload this page.' : 'Fast Fleet could not be reached. Nothing was saved.'); }
+  catch { throw new Error(method === 'GET' ? 'Fast Fleet could not be reached. Start it, then reload.' : 'Fast Fleet could not be reached. Nothing was saved.'); }
   if (res.status === 401) { location.replace('/login'); return new Promise(() => {}); }
   const data = await res.json();
   if (!res.ok) throw Object.assign(new Error(data.error ?? data.question), { asks: res.status === 409 && data });
@@ -103,7 +103,7 @@ export function saver(refresh) {
     done.textContent = '';
     const result = await api(method, path, values);
     // The entry is saved by now, so a failed reload must not look like a failed save: that would invite a second entry.
-    try { await refresh(); notice.textContent = ''; done.textContent = typeof message === 'function' ? message(result) : message; } catch { notice.textContent = 'Saved, but the list could not be reloaded. Reload this page to see it.'; }
+    try { await refresh(); notice.textContent = ''; done.textContent = typeof message === 'function' ? message(result) : message; } catch { notice.textContent = 'Saved. Reload the page to see it.'; }
   }
   return { notice, done, store };
 }

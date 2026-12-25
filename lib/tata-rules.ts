@@ -187,12 +187,12 @@ export function watchGauge({ rows: sent, bills, fuel, fullTank, counts }: Facts)
     if (!scale) return null;
     if (rise !== null) {
       const shown = rise * scale, off = (shown / quantity - 1) * 100, limit = known ? LIMITS.billPercent : LIMITS.firstBillPercent;
-      if (off < -limit) return `Billed for ${kilos(quantity)}, but Tata shows only about ${kilos(shown)} going in.`;
-      return off > limit ? `${kilos(quantity)} was entered, but Tata shows about ${kilos(shown)} going in.` : null;
+      if (off < -limit) return `${kilos(quantity)} billed, but only about ${kilos(shown)} went in. Possible cause: wrong bill or wrong entry.`;
+      return off > limit ? `${kilos(quantity)} entered, but about ${kilos(shown)} went in. Possible cause: wrong entry or closed cylinder.` : null;
     }
     const near = (r: Timed) => away(r, b.at) <= MATCH, seen = !byBill.has(b.id) && b.quantity_milli > scale * LIMITS.refillRise * 2
       && gauge.some(r => r.at <= b.at && near(r)) && gauge.some(r => r.at > b.at && near(r)) && Math.max(last!.at, last!.until) >= b.at + MATCH;
-    return seen ? `${kilos(b.quantity_milli)} was entered, but Tata's fuel level did not rise. Check the amount and the time.` : null;
+    return seen ? `${kilos(b.quantity_milli)} entered, but fuel did not rise. Possible cause: wrong amount, time or bill.` : null;
   }
 
   return {

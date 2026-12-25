@@ -1,7 +1,7 @@
 import { api, count, dateTime, el, firstFew, folder, historyOf, openDetails, openForm, reasonField, route, row, rupees, selectField, shortDay, textField, choiceField, box, warn } from './page.js';
 
 const KIND = { toll: 'Toll', adjustment: 'Toll, charged later', refund: 'Refund', unclear: 'Not decided', ignored: 'Not a cost' };
-const CHECK = { change: 'Close to a trip change', none: 'Not on any trip', moved: 'The trips changed since this was settled' };
+const CHECK = { change: 'Close to a trip change', none: 'Not on any trip', moved: 'Trip dates changed' };
 
 /** The FASTag part of the Expenses page. `store` saves an entry and reloads the page. */
 export function fastagCard(store) {
@@ -19,17 +19,17 @@ export function fastagCard(store) {
 
   async function refresh() {
     data = await api('GET', '/api/fastag');
-    upTo.textContent = data.statement ? `Uploaded up to ${dateTime(data.statement.covers_to)}. Top-ups of ${rupees(data.topUps.total)} are not counted as a cost.` : 'No statement uploaded yet.';
+    upTo.textContent = data.statement ? `Uploaded up to ${dateTime(data.statement.covers_to)}. Top-ups ${rupees(data.topUps.total)}, not a cost.` : 'No statement uploaded yet.';
     const fold = folder(list), checks = checkRows(), tags = data.tags.filter(t => !t.removed), deleted = data.tags.filter(t => t.removed);
     const asked = tags.filter(t => unplaced(t) && t.count), order = t => asked.includes(t) ? 0 : unplaced(t) ? 1 : t.outside ? 3 : 2;
     const onTrips = data.trips.map(trip => ({ trip, tolls: data.totals.find(p => p.trip_id === trip.id) })).filter(x => x.tolls);
     list.replaceChildren(
-      fold('trucks', 'FASTag for trucks', 'All tolls of each truck', total(data.totals), data.trucks.map(truckRow)),
-      fold('trips', 'FASTag for trips', checks.length ? warn(`${checks.length} to check`) : 'Tolls on each trip', total(onTrips.map(x => x.tolls)), [
+      fold('trucks', 'FASTag for trucks', null, total(data.totals), data.trucks.map(truckRow)),
+      fold('trips', 'FASTag for trips', checks.length ? warn(`${checks.length} to check`) : null, total(onTrips.map(x => x.tolls)), [
         ...checks,
         ...onTrips.map(({ trip, tolls }) => lineTo(route(trip), `${truckName(trip.truck_id)}, ${shortDay(trip.started_at)}, ${count(tolls.count, 'toll')}`, rupees(tolls.total), () => showTolls(route(trip), `/api/trips/${trip.id}/tolls`))),
         ...data.notCosts.map(t => lineTo(t.wording, `${shortDay(t.at)}, not a cost`, rupees(t.amount), () => decide(t)))]),
-      fold('tags', 'Tags', asked.length ? warn(`${count(asked.length, 'tag')} to assign`) : 'Add, assign or delete tags', String(tags.length), [
+      fold('tags', 'Tags', asked.length ? warn(`${count(asked.length, 'tag')} to assign`) : null, String(tags.length), [
         el('div', { className: 'pad acts' }, el('button', { onclick: addTag }, 'Add tag')),
         ...tags.sort((a, b) => order(a) - order(b) || (a.truck_id ?? 0) - (b.truck_id ?? 0)).map(tagRow),
         ...(deleted.length ? [fold('deleted', 'Deleted tags', null, String(deleted.length), deleted.map(tag => lineTo(tagName(tag), heldBy(tag), 'Restore', () => restoreTag(tag))))] : [])])
@@ -70,10 +70,10 @@ export function fastagCard(store) {
       title: several ? `${count(tolls.length, 'toll')}, ${total(tolls)}` : `${first.plaza ?? KIND[first.kind]}, ${rupees(first.cost)}`,
       fields: [
         el('p', { className: 'mute' }, `${truck}, ${several ? days(tolls) : dateTime(first.at)}.${first.to_check ? ` ${CHECK[first.to_check]}.` : ''}`),
-        first.to_check === 'moved' && el('p', { className: 'mute' }, `Now counted as: ${placeName(first.trip_id, first.truck_id)}. By the times, it is ${first.auto_trip_id === null ? 'on no trip' : `on ${route(tripOf(first.auto_trip_id))}`}.`),
+        first.to_check === 'moved' && el('p', { className: 'mute' }, `Now: ${placeName(first.trip_id, first.truck_id)}. By time: ${first.auto_trip_id === null ? 'no trip' : route(tripOf(first.auto_trip_id))}.`),
         selectField(several ? 'Where do they belong?' : 'Where does it belong?', 'place', [['', 'Choose'], ['truck', `No trip: ${truck}'s own cost`], ...data.trips.filter(t => t.truck_id === first.truck_id)
           .map(t => [t.id, `${route(t)}, ${shortDay(t.started_at)}${t.ended_at ? ` to ${shortDay(t.ended_at)}` : ', still running'}`])], now),
-        first.to_check === 'none' && el('p', { className: 'mute' }, `If a trip is missing, add it in Trips first. ${several ? 'The tolls move' : 'The toll moves'} to it without you.`)
+        first.to_check === 'none' && el('p', { className: 'mute' }, 'Trip missing? Add it in Trips, and this settles by itself.')
       ],
       extra: several ? el('div', {}, ...firstFew(tolls.map(t => tollLine(t, () => place([t]))))) : el('div', { className: 'fields' },
         first.unfamiliar && el('button', { type: 'button', onclick: () => decide(first) }, 'Change what this is'), tollHistory(first)),
@@ -94,19 +94,19 @@ export function fastagCard(store) {
     update();
     openForm({
       title: `${toll.wording}, ${rupees(toll.amount)}`,
-      fields: [el('p', { className: 'mute' }, `${tagOf(toll.fastag_id)?.vehicle ?? 'No vehicle'}, ${dateTime(toll.at)}. The app has not seen this wording before. A refund lowers the toll cost.`), kind, truck],
+      fields: [el('p', { className: 'mute' }, `${tagOf(toll.fastag_id)?.vehicle ?? 'No vehicle'}, ${dateTime(toll.at)}.`), kind, truck],
       extra: tollHistory(toll),
       save: values => store('PUT', `/api/tolls/${toll.id}/kind`, { ...values, version: toll.version }, 'Saved.')
     });
   }
 
   const ownerField = (first, value) => selectField('Who does it belong to?', 'belongs', [first, ...data.trucks.map(t => [t.id, t.name]), ['outside', 'Outside the business']], value);
-  const FREE = ['none', 'Available: not on a truck'];
+  const FREE = ['none', 'Available'];
 
   function addTag() {
     openForm({
       title: 'Add tag',
-      fields: [textField('Tag ID', 'tag'), el('p', { className: 'mute' }, 'Tags in a statement are added by themselves. Add one here only if it has no tolls yet. Copy its Tag ID from the bank\'s website.'), ownerField(FREE, 'none')],
+      fields: [textField('Tag ID', 'tag'), el('p', { className: 'mute' }, 'Only for a new tag. Tags in a statement are added by themselves.'), ownerField(FREE, 'none')],
       save: values => store('POST', '/api/tags', values, 'Tag added.')
     });
   }
@@ -117,7 +117,7 @@ export function fastagCard(store) {
       fields: [
         el('p', { className: 'mute' }, `Tag ending ${tag.tag.slice(-6)}, ${count(tag.count, 'toll')}, ${rupees(tag.total)}.`),
         ownerField(tag.count ? ['', 'Choose'] : FREE, tag.outside ? 'outside' : tag.truck_id ?? (tag.count ? '' : 'none')),
-        tag.count > 0 && el('p', { className: 'mute' }, 'All its tolls, old ones too, move with it.'), reasonField()
+        tag.count > 0 && el('p', { className: 'mute' }, 'Its old tolls move too.'), reasonField()
       ],
       extra: el('div', { className: 'fields' },
         el('div', { className: 'acts' }, tag.count > 0 && el('button', { type: 'button', onclick: () => showTolls(tagName(tag), `/api/tags/${tag.id}/tolls`) }, 'See its tolls'), el('button', { type: 'button', onclick: () => deleteTag(tag) }, 'Delete tag')),
@@ -131,7 +131,7 @@ export function fastagCard(store) {
   function deleteTag(tag) {
     openForm({
       title: 'Delete this tag?', action: 'Delete tag',
-      fields: [el('p', {}, `${tagName(tag)}. ${tag.count ? 'Its tolls stay counted where they are now. ' : ''}You can restore it from Deleted tags. If a statement has new tolls on it, it comes back by itself.`)],
+      fields: [el('p', {}, `${tagName(tag)}. ${tag.count ? 'Its tolls stay counted. ' : ''}You can restore it later.`)],
       save: setRemoved(tag, true, `Deleted: ${tagName(tag)}.`)
     });
   }
@@ -147,7 +147,7 @@ export function fastagCard(store) {
     const file = textField('Statement file (CSV)', 'file', '', { type: 'file', accept: '.csv,text/csv' });
     openForm({
       title: 'Upload FASTag statement',
-      fields: [file, el('p', { className: 'mute' }, 'Download it from IDFC FIRSTforward and choose it here as it is. Tolls already saved are skipped, so the dates may overlap.')],
+      fields: [file, el('p', { className: 'mute' }, 'From IDFC FIRSTforward. Dates may overlap.')],
       save: async () => {
         const chosen = box(file, 'file').files[0];
         if (!chosen) throw new Error('Choose the statement file.');

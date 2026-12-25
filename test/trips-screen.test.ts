@@ -46,7 +46,7 @@ screenTest('a trip is started, unloaded and paid, and what is still due is right
   await form.getByRole('button', { name: 'Freight received' }).click();
   assert.equal(await form.getByLabel('Amount received').inputValue(), '30880');
   await form.getByLabel('Amount received').fill('19200');
-  await form.getByText('After: ₹11,680').waitFor();
+  await form.getByText('after this ₹11,680').waitFor();
   await save.click();
   await page.getByText('Freight received is saved.').waitFor();
 
@@ -60,14 +60,14 @@ screenTest('a trip is started, unloaded and paid, and what is still due is right
   await page.getByRole('button', { name: 'Freight received' }).click();
   await form.getByLabel('Trip').selectOption({ index: 1 });
   await form.getByLabel('Amount received').fill('11600');
-  await form.getByText('₹80 is left. What happens to it?').waitFor();
+  await form.getByText('₹80 is left.').waitFor();
   await form.getByLabel('Will never come').check();
   await save.click();
   await form.getByText('Enter the reason').waitFor();
   await form.getByLabel('Reason').fill('Rounded off');
   await look('trips-rest');
   await save.click();
-  await page.getByText('Nothing is due').waitFor();
+  await page.getByText('Nothing due').waitFor();
   await page.getByRole('button', { name: /Town A to Town B.*Fully settled/ }).click();
   await form.getByText('Written off').waitFor();
   await form.getByText('Still due', { exact: true }).waitFor();
@@ -95,7 +95,7 @@ screenTest('a trip is cancelled with its compensation and costs', async ({ page,
   await form.getByLabel('What was it for?').fill('Empty run');
   await form.getByLabel('Full amount').fill('1168');
   await form.getByLabel('Not known').check();
-  await form.getByText('Lowers the profit of the trip Town A to Town B.').waitFor();
+  await form.getByText('Lowers the trip\'s profit.').waitFor();
   await save.click();
   await page.getByText('Expense saved: Empty run.').waitFor();
   await page.getByRole('link', { name: 'Trips' }).click();
@@ -105,7 +105,7 @@ screenTest('a trip is cancelled with its compensation and costs', async ({ page,
   await form.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'New trip' }).click();
   await form.getByLabel('Truck').selectOption('Truck 1');
-  await form.getByText('The truck starts from Town D').waitFor();
+  await form.getByText('Truck is at Town D since').waitFor();
 });
 
 screenTest('an entry that looks wrong is asked about, and a change asks again', async ({ page, url, look }) => {
@@ -124,7 +124,7 @@ screenTest('an entry that looks wrong is asked about, and a change asks again', 
   await save.click();
   await form.getByText('₹19,120 more than is due').waitFor();
   await form.getByRole('button', { name: 'Yes, save it' }).click();
-  await page.getByRole('button', { name: /₹19,120 received beyond what is due/ }).waitFor();
+  await page.getByRole('button', { name: /₹19,120 extra received/ }).waitFor();
 
   await page.getByRole('button', { name: 'New trip' }).click();
   await form.getByLabel('Truck').selectOption('1');
@@ -178,7 +178,7 @@ screenTest('a trip shows its profit line by line, names what is missing, and is 
   await save.click();
   await page.getByRole('button', { name: /Town A to Town B.*Provisional, Estimated/ }).click();
   await form.getByText('Diary total not entered').waitFor();
-  await form.getByText(/FASTag statement needed for all of 5 Jan .* 9 Jan/).waitFor();
+  await form.getByText(/FASTag statement for 5 Jan .* 9 Jan/).waitFor();
   assert.equal(await form.getByRole('button', { name: 'Close this trip' }).count(), 0);
   await look('trips-provisional');
 
@@ -196,7 +196,7 @@ screenTest('a trip shows its profit line by line, names what is missing, and is 
   await look('trips-closed-list');
   await page.getByRole('button', { name: /Town A to Town B.*Closed, Estimated/ }).click();
   await form.getByRole('button', { name: 'Edit trip' }).click();
-  assert.equal(await form.getByLabel(/put it back to Running/).count(), 0);
+  assert.equal(await form.getByLabel(/put back to Running/).count(), 0);
   await form.getByLabel(/Driver bhatta/).fill('1600');
   await save.click();
   await page.getByText('Trip changed').waitFor();

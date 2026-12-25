@@ -93,7 +93,7 @@ screenTest('a saved entry is never reported as lost when only the list fails to 
   await page.route('**/api/settings', route => route.fulfill({ status: 400, json: { error: 'Made-up failure.' } }));
   await page.getByRole('dialog').getByLabel('Name').fill('Driver A');
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-  await page.getByText('Saved, but the list could not be reloaded.').waitFor();
+  await page.getByText('Saved. Reload the page to see it.').waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
   await page.reload();
   await page.getByText('Made-up failure.').waitFor();

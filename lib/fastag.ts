@@ -111,7 +111,7 @@ function readOwner(input: Input) {
 /** A tag typed in before any statement names it. Its vehicle stays blank until then. */
 export const addTag = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
   const tag = text(input.tag).toUpperCase().replace(/[ -]/g, '');
-  if (!/^(?=.*\d)[A-Z0-9]{8,40}$/.test(tag)) throw new Bad('Enter the whole Tag ID, letters and numbers, as in the bank\'s statement.');
+  if (!/^(?=.*\d)[A-Z0-9]{8,40}$/.test(tag)) throw new Bad('Enter the whole Tag ID, as in the statement.');
   const same = (await tx.query<Tag>('SELECT * FROM fastag WHERE upper(tag) = $1 ORDER BY removed LIMIT 1', [tag])).rows[0];
   if (same) throw new Bad(same.removed ? 'This tag is under Deleted tags. Restore it there.' : 'This tag is already saved.');
   return save({ record: 'fastag', values: { tag, vehicle: '', ...readOwner(input), removed: false } });
@@ -122,7 +122,7 @@ export const removeTag = (db: Db, person: Person, id: number, input: Input) => t
   const tag = (await tx.query<Tag>('SELECT * FROM fastag WHERE id = $1 FOR UPDATE', [id])).rows[0], removed = input.removed === true;
   if (!tag) throw new Bad(NO_TAG);
   await refuseOld(tx, 'fastag', [id], input.version);
-  if (removed && !tag.truck_id && !tag.outside && await hasTolls(tx, id)) throw new Bad('This tag has tolls. First choose its truck, or outside the business.');
+  if (removed && !tag.truck_id && !tag.outside && await hasTolls(tx, id)) throw new Bad('This tag has tolls. First choose whose it is.');
   return save({ record: 'fastag', id, values: { removed }, reason: readReason(input) });
 });
 
@@ -131,7 +131,7 @@ export const saveTag = (db: Db, person: Person, id: number, input: Input) => tra
   if (!tag) throw new Bad(NO_TAG);
   await refuseOld(tx, 'fastag', [id], input.version);
   const owner = readOwner(input);
-  if (!owner.truck_id && !owner.outside && await hasTolls(tx, id)) throw new Bad('This tag has tolls, so choose whose they are. If it is no longer used, delete it.');
+  if (!owner.truck_id && !owner.outside && await hasTolls(tx, id)) throw new Bad('This tag has tolls. Choose whose it is.');
   await giveTag(tx, save, tag, owner, readReason(input));
   return { id };
 });

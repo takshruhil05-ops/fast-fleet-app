@@ -170,7 +170,7 @@ export const saveStart = (db: Db, person: Person, truckId: number, input: Input)
   const odometer_km = readOdometer(input) ?? gauge?.odometerAt(Date.parse(at)) ?? null;
   if (odometer_km === null) throw new Bad('Enter the odometer at that time.');
   const quantity_milli = readQuantity(input.quantity, 'the fuel in the tank') ?? (full ? truck.full_tank_milli : level != null && scale ? Math.round(level * scale) : null);
-  if (quantity_milli === null) throw new Bad(`Enter the fuel in the tank${full ? '. This truck\'s full tank is not set in Settings.' : ', or tick that it was full.'}`);
+  if (quantity_milli === null) throw new Bad(`Enter the fuel in the tank${full ? '. The full tank is not set in Settings.' : ', or tick that it was full.'}`);
   const price = needMoney(input.price, `the price of one ${unitOf(truck)}`), mileage = readQuantity(input.mileage, 'the rough mileage') ?? (live ? Math.round(live.mileage * 1000) : null);
   if (!mileage) throw new Bad(`Enter the rough mileage in km per ${unitOf(truck)}, such as 8.`);
   const doubt = !(start?.at === at && start.odometer_km === odometer_km) && odometerCheck(odometers({ ...records, start: undefined }), at, odometer_km);
@@ -202,7 +202,7 @@ export async function fuelPage(db: Db) {
         } : null
       },
       found: foundRefills(records).filter(f => !start || f.at > start.at).map(f => ({ truck_id: truck.id, at: f.at, quantity_milli: f.quantity_milli, odometer_km: f.odometer_km })),
-      moving: (gauge?.moving ?? []).map(e => ({ truck_id: truck.id, at: new Date(e.after.at).toISOString(), from: e.before.percent, to: e.after.percent })),
+      moving: (gauge?.moving ?? []).map(e => ({ truck_id: truck.id, at: new Date(e.after.at).toISOString(), rise_milli: gauge!.scaleAt(e.after.at) === null ? null : Math.round(e.percent * gauge!.scaleAt(e.after.at)!) })),
       // Only a reading lower than an earlier one: a higher one is reported by the later entry that shows it.
       trips: trips.map(t => {
         const check = t.ended_at && odometerCheck(odometers(records, { trip: t.id }).filter(o => o.at <= t.ended_at!), t.ended_at, t.odometer_km);
@@ -210,7 +210,7 @@ export async function fuelPage(db: Db) {
       }),
       refills: refills.map(r => ({
         ...r, version: latest('refill', r.id), mileage: result?.mileages.get(r.id) ?? null, counted: Boolean(start && r.filled_at > start.at),
-        checks: [...checksOf(records, r).map(c => c.text), ...(r.odometer_km === null ? [`The odometer is missing${r.full ? ', so this full refill cannot correct any trip' : ''}.`] : []), ...[gauge?.check(billOf(r), unitOf(truck))].filter(c => c != null)]
+        checks: [...checksOf(records, r).map(c => c.text), ...(r.odometer_km === null ? ['Odometer missing.'] : []), ...[gauge?.check(billOf(r), unitOf(truck))].filter(c => c != null)]
       }))
     };
   });

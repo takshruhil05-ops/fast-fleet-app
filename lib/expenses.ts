@@ -96,7 +96,7 @@ export const saveExpense = (db: Db, person: Person, input: Input, id?: number) =
     if (part && now >= amount) throw new Bad('The amount paid now must be less than the full amount.');
     const paid_by = diary ? 'driver' : now || input.paidBy !== undefined ? readPaidBy(input) : 'unknown';
     paid = { amount: now, paid_by, driver_id: await readPayer(tx, input, paid_by, trip, truckId) };
-  } else if (sum(old.payments) > amount) throw new Bad(`${rupees(sum(old.payments))} is already paid on this bill, so it cannot be ${rupees(amount)}. Correct the payments first.`);
+  } else if (sum(old.payments) > amount) throw new Bad(`${rupees(sum(old.payments))} is already paid on this bill. Correct the payments first.`);
 
   if (input.notSame !== true && amount) {
     const others = (await loadExpenses(tx)).filter(e => e.id !== id && e.amount);

@@ -153,8 +153,8 @@ test('an expense form opened before a payment was made cannot wipe the payment',
   await ok(owner.post('/api/expenses', bill));
   const [{ version }] = await expenses(owner);
   await ok(owner.post('/api/payments', { expenseId: '1', amount: '600', paidBy: 'business', paidOn: '2026-01-20' }));
-  await refused(owner.put('/api/expenses/1', { ...bill, version }), /changed since/);
-  await refused(owner.put('/api/payments/1', { amount: '500', paidBy: 'business', version }), /changed since/);
+  await refused(owner.put('/api/expenses/1', { ...bill, version }), /has changed/);
+  await refused(owner.put('/api/payments/1', { amount: '500', paidBy: 'business', version }), /has changed/);
   const [saved] = await expenses(owner);
   assert.equal(saved.left, 17900_00);
   await ok(owner.put('/api/payments/1', { amount: '500', paidBy: 'business', version: saved.version }));

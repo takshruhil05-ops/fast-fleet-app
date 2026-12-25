@@ -75,7 +75,7 @@ screenTest('a statement is uploaded, and everything to check is settled', async 
   await look('fastag-place');
   await save.click();
   await page.getByText('2 tolls saved: Truck 1\'s own cost.').waitFor();
-  await page.getByText('Tolls on each trip').waitFor();
+  assert.equal(await page.getByText(/\d+ to check/).count(), 0);
 
   await page.getByRole('button', { name: /Town A to Town B.*3 tolls.*₹150/ }).click();
   await form.getByRole('button', { name: /North Plaza/ }).waitFor();
@@ -96,14 +96,14 @@ screenTest('a statement is uploaded, and everything to check is settled', async 
   await page.request.post(url + '/api/trips', { headers: { 'x-fast-fleet': '1' }, data: { truckId: '1', from: 'Town B', to: 'Town C', source: 'FR8', freight: '32000', feeKept: 'on' } });
   await page.reload();
   await fold('FASTag for trips').click();
-  await page.getByRole('button', { name: /The trips changed since this was settled.*2 tolls/ }).click();
-  await form.getByText('Now counted as: Truck 1\'s own cost. By the times, it is on Town B to Town C.').waitFor();
+  await page.getByRole('button', { name: /Trip dates changed.*2 tolls/ }).click();
+  await form.getByText('Now: Truck 1\'s own cost. By time: Town B to Town C.').waitFor();
   await look('fastag-again');
   await save.click();
   await page.getByText('2 tolls saved: Town B to Town C.').waitFor();
 
   await page.goto(url + '/trips');
   await page.getByRole('button', { name: /Town A to Town B/ }).first().click();
-  await form.getByText('3 tolls from the FASTag statement').waitFor();
+  await form.getByText('3 tolls').waitFor();
   await look('trip-tolls');
 });

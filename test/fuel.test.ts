@@ -69,10 +69,10 @@ test('a refill is paid by the business with the pump amount, unless something el
 test('pump and payment gap, unusual price, tank size and odometer are each asked about, saved, and stay marked', async t => {
   const owner = await fleet(t);
   for (const [change, message, key] of [
-    [{ paid: '5315' }, /pump says ₹5,225 but ₹5,315 was paid/, 'gapOk'],
+    [{ paid: '5315' }, /Pump ₹5,225, paid ₹5,315/, 'gapOk'],
     [{ pump: '6000' }, /₹109\.09 per kg.*₹90/, 'priceOk'],
     [{ quantity: '101', pump: '9090' }, /101 kg is more than the full tank, 100 kg/, 'tankOk'],
-    [{ odometer: '1399' }, /1,399 km, is lower than 1,400 km on 9 Jan/, 'odometerOk']
+    [{ odometer: '1399' }, /1,399 km is lower than 1,400 km on 9 Jan/, 'odometerOk']
   ] as const) {
     assert.equal(await asked(owner.post('/api/refills', { ...FILL, ...change }), message), key);
     assert.equal((await fuel(owner)).refills.length, 0);
@@ -108,7 +108,7 @@ test('an old refill form cannot undo a newer change', async t => {
   await ok(owner.post('/api/refills', FILL));
   const { version } = (await fuel(owner)).refills[0];
   await ok(owner.put('/api/refills/1', { ...FILL, quantity: '56', version }));
-  await refused(owner.put('/api/refills/1', { ...FILL, version }), /changed since/);
+  await refused(owner.put('/api/refills/1', { ...FILL, version }), /has changed/);
   assert.equal((await owner.get('/api/refills/1/history')).json[0].old_values.quantity_milli, 55_000);
 });
 
@@ -172,7 +172,7 @@ test('a refill moved to the right truck leaves the wrong one as it was', async t
 
 test('a starting odometer that does not fit the trips is asked about', async t => {
   const owner = await fleet(t, null);
-  assert.equal(await asked(owner.put('/api/trucks/1/fuel-start', { ...START, odometer: '10000' }), /10,000 km, is higher than 1,240 km/), 'odometerOk');
+  assert.equal(await asked(owner.put('/api/trucks/1/fuel-start', { ...START, odometer: '10000' }), /10,000 km is higher than 1,240 km/), 'odometerOk');
   await ok(owner.put('/api/trucks/1/fuel-start', { ...START, odometer: '10000', odometerOk: true }));
   await ok(owner.put('/api/trucks/1/fuel-start', { ...START, odometer: '10000', price: '91' })); // already answered
 });
@@ -181,5 +181,5 @@ test('a low odometer accepted at unloading is listed to check', async t => {
   const owner = await fleet(t);
   assert.deepEqual((await fuel(owner)).trips.flatMap((x: any) => x.checks), []);
   await ok(owner.put('/api/trips/2', { ...LOAD, from: 'Town B', to: 'Town C', startedAt: '2026-01-07T18:30', endedAt: '2026-01-09T18:30', odometer: '1200', odometerOk: true }));
-  assert.match((await fuel(owner)).trips.flatMap((x: any) => x.checks).join(), /^The odometer, 1,200 km, is lower than 1,240 km/);
+  assert.match((await fuel(owner)).trips.flatMap((x: any) => x.checks).join(), /^Odometer 1,200 km is lower than 1,240 km/);
 });

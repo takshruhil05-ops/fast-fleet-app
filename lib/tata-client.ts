@@ -27,11 +27,11 @@ export function readSecrets(input: Sent): Secrets {
 
 /** Why no answer came at all. Never repeats the address. */
 function noAnswer(e: Error & { cause?: { code?: string; message?: string } }) {
-  if (e.name === 'TimeoutError') return 'Tata did not answer in 20 seconds. Check the internet and try again.';
+  if (e.name === 'TimeoutError') return 'Tata did not answer. Check the internet.';
   const code = e.cause?.code ?? '';
-  if (code === 'ENOTFOUND') return 'That Tata API address was not found. Check it for a typing mistake, and check that this computer is online.';
-  if (['EAI_AGAIN', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH'].includes(code)) return 'This computer seems to be offline. Check the internet.';
-  if (/redirect/i.test(e.cause?.message ?? '')) return 'That address sends visitors to another page, so it is probably a website and not the API address.';
+  if (code === 'ENOTFOUND') return 'Tata API address not found. Check the address and the internet.';
+  if (['EAI_AGAIN', 'ENETUNREACH', 'ENETDOWN', 'EHOSTUNREACH'].includes(code)) return 'This computer is offline.';
+  if (/redirect/i.test(e.cause?.message ?? '')) return 'That looks like a website, not the API address.';
   return `Tata could not be reached${code ? ` (${code})` : ''}. Check the address and the internet.`;
 }
 
@@ -51,7 +51,7 @@ export class TataClient {
     try { res = await fetch(this.#secrets.host + path, { ...options, redirect: 'error', signal: AbortSignal.timeout(20_000) }); }
     catch (e) { await this.#after(0, path === LOGIN); throw new TataTrouble(noAnswer(e as Parameters<typeof noAnswer>[0]), 'away'); }
     await this.#after(res.status, path === LOGIN);
-    if (res.status === 429) throw new TataTrouble('Tata says there were too many requests. The app waits before it asks again.', 'slow');
+    if (res.status === 429) throw new TataTrouble('Too many requests to Tata. Trying again later.', 'slow');
     return res;
   }
   /** Tata's own explanation, with anything secret taken out. */
@@ -68,7 +68,7 @@ export class TataClient {
     if (res.status === 400 || res.status === 401) throw new TataTrouble(`Tata refused the login (${await this.#why(res)}).`, 'login');
     if (!res.ok) throw new TataTrouble(`The Tata login failed (${await this.#why(res)}).`, 'failed');
     const body = await res.json().catch(() => null) as Sent | null;
-    if (typeof body?.access_token !== 'string') throw new TataTrouble('Tata\'s login gave no answer this app understands. Check the address.', 'failed');
+    if (typeof body?.access_token !== 'string') throw new TataTrouble('Tata\'s login gave an unknown answer. Check the address.', 'failed');
     // The document says `expires_in` is in minutes, but this kind of login normally means seconds. Under 60 it can only be minutes.
     // A login that ends sooner than expected is renewed anyway.
     const lasts = Number(body.expires_in) || 60;
@@ -81,7 +81,7 @@ export class TataClient {
       if (res.status === 401 && again) { this.#token = null; continue; }
       if (!res.ok) throw new TataTrouble(`Tata gave no readings (${await this.#why(res)}).`, res.status === 401 ? 'login' : 'failed');
       const body = await res.json().catch(() => null) as { vehicles?: Sent[]; failures?: Sent[]; pageable?: { totalPages?: number } } | null;
-      if (!Array.isArray(body?.vehicles)) throw new TataTrouble('Tata sent an answer this app does not understand.', 'failed');
+      if (!Array.isArray(body?.vehicles)) throw new TataTrouble('Tata sent an unknown answer.', 'failed');
       return { vehicles: body.vehicles, failures: Array.isArray(body.failures) ? body.failures : [], pages: Number(body.pageable?.totalPages) || 1 };
     }
   }

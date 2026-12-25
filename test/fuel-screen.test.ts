@@ -23,14 +23,14 @@ screenTest('starting fuel and a full refill are entered, and the trip shows its 
   const { form, save } = await openFuel(page, url);
   await page.getByText('No refills yet.').waitFor();
   await look('fuel-empty');
-  await page.getByRole('button', { name: /Truck 1.*Starting fuel is not entered/ }).click();
+  await page.getByRole('button', { name: /Truck 1.*Starting fuel missing/ }).click();
   await form.getByRole('button', { name: 'Enter starting fuel' }).click();
   // The truck's first trip is where its records begin.
   assert.equal(await form.locator('[name=at]').inputValue(), '2026-01-05T08:00');
   await form.getByLabel('Odometer in km').fill('1000');
-  await form.getByLabel('The tank was full').check();
+  await form.getByLabel('Tank was full').check();
   assert.equal(await form.getByLabel('Fuel in the tank in kg').inputValue(), '100');
-  await form.getByLabel('Price of one kg').fill('90');
+  await form.getByLabel('Last price per kg').fill('90');
   await form.getByLabel('Rough mileage in km per kg').fill('8');
   await look('fuel-start');
   await save.click();
@@ -41,7 +41,7 @@ screenTest('starting fuel and a full refill are entered, and the trip shows its 
   await form.getByLabel('Quantity in kg').fill('55');
   await form.getByLabel('Amount on the pump').fill('5225');
   await form.getByText('₹95 per kg').waitFor();
-  await form.getByLabel('The tank was filled to full').check();
+  await form.getByLabel('Filled to full').check();
   await form.getByLabel('Odometer in km').fill('1400');
   await look('refill-new');
   if (size === 'phone') await form.getByText('More details').click();
@@ -78,7 +78,7 @@ screenTest('a doubtful refill asks, is listed to check, and can be corrected or 
   await form.getByLabel('Amount on the pump').fill('5225');
   await form.getByLabel('Odometer in km').fill('1300');
   await save.click();
-  await form.getByText('The odometer, 1,300 km, is lower than 1,400 km').waitFor();
+  await form.getByText('Odometer 1,300 km is lower than 1,400 km').waitFor();
   await look('refill-asks');
   await form.getByRole('button', { name: 'Yes, save it' }).click();
   await page.getByRole('heading', { name: 'Fuel to check 1' }).waitFor();
@@ -100,7 +100,7 @@ screenTest('a truck without odometers says why its trips have no fuel figure', a
   const { send, form, save } = await openFuel(page, url);
   await page.getByRole('link', { name: 'Trips' }).click();
   await page.getByRole('button', { name: /Town A to Town B.*Truck 1/ }).first().click();
-  await form.getByText('Enter Truck 1\'s starting fuel in the Fuel tab').waitFor();
+  await form.getByText('Enter the starting fuel in the Fuel tab').waitFor();
   await form.getByRole('button', { name: 'Close' }).click();
 
   await send('PUT', '/api/trucks/1/fuel-start', START);
@@ -110,6 +110,6 @@ screenTest('a truck without odometers says why its trips have no fuel figure', a
   await form.getByLabel('Odometer in km').waitFor(); // in view on a phone too
   await save.click();
   await page.getByRole('button', { name: /Town C to Town D.*Truck 1/ }).first().click();
-  await form.getByText('The odometer when it ended, or when the trip before it ended, is missing').waitFor();
+  await form.getByText('Odometer missing or too low').waitFor();
   await look('trip-no-odometer');
 });

@@ -20,7 +20,7 @@ export async function expensesPage() {
     const bills = data.expenses.filter(e => e.left > 0);
     billsTotal.textContent = rupees(sum(bills.map(e => ({ amount: e.left }))));
     billsBox.replaceChildren(...firstFew(bills.map(e => row(e.what, [`${place(e)}, ${shortDay(e.spent_on)}`, `Full bill ${rupees(e.amount)}`], rupees(e.left), () => details(e)))));
-    if (!bills.length) billsBox.append(el('p', { className: 'pad mute' }, 'No bills are waiting to be paid.'));
+    if (!bills.length) billsBox.append(el('p', { className: 'pad mute' }, 'No bills to pay.'));
 
     const fold = folder(groupsBox), { trip, truck, other } = groupExpenses(data.expenses);
     // Trips follow the order they ran in, newest first.
@@ -35,15 +35,15 @@ export async function expensesPage() {
     const paid = e.payments.filter(p => p.amount), by = [...new Set(paid.map(payer))].join(', ');
     return el('button', { className: 'line', onclick: () => details(e) }, el('span', {}, e.what,
       el('small', {}, `${shortDay(e.spent_on)}${by && !paid.some(p => p.paid_by === 'unknown') ? `, paid by ${by}` : ''}`),
-      paid.some(p => p.paid_by === 'unknown') ? warn('Who paid is not known') : null, e.left > 0 ? el('small', {}, `${rupees(e.left)} left to pay`) : null), el('span', {}, rupees(e.amount)));
+      paid.some(p => p.paid_by === 'unknown') ? warn('Paid by: not known') : null, e.left > 0 ? el('small', {}, `${rupees(e.left)} left to pay`) : null), el('span', {}, rupees(e.amount)));
   };
-  const lowers = (group, tripId, truckId) => group === 'trip' ? `Lowers the profit of the trip ${tripName(tripId)}`
-    : group === 'truck' ? `Lowers ${truckName(truckId)}'s monthly profit, not a trip's` : 'Not for one truck or trip, so all trucks will share it equally';
+  const lowers = group => group === 'trip' ? 'Lowers the trip\'s profit'
+    : group === 'truck' ? 'Lowers the truck\'s monthly profit' : 'Shared by all trucks';
 
   function details(e) {
     const line = (label, amount) => el('div', { className: 'line' }, el('span', {}, label), el('span', {}, rupees(amount)));
     openDetails(e.what,
-      el('p', { className: 'pad mute' }, `${place(e)}, ${shortDay(e.spent_on)}${e.counts_in === 'truck' && e.trip_id ? `, during ${tripName(e.trip_id)}` : ''}. ${lowers(e.counts_in, e.trip_id, e.truck_id)}.`),
+      el('p', { className: 'pad mute' }, `${place(e)}, ${shortDay(e.spent_on)}${e.counts_in === 'truck' && e.trip_id ? `, during ${tripName(e.trip_id)}` : ''}. ${lowers(e.counts_in)}.`),
       line(e.diary ? 'Diary total' : 'Full bill', e.amount),
       ...e.payments.map(p => el(e.diary ? 'div' : 'button', { className: 'line', ...(!e.diary && { onclick: () => pay(e, p) }) }, el('span', {}, 'Paid', el('small', {}, `${payer(p)}, ${shortDay(p.paid_on)}`)), el('span', {}, rupees(-p.amount), e.diary ? null : ' ', e.diary ? null : el('span', { className: 'edit' }, 'Edit')))),
       e.diary ? null : el('div', { className: 'line total' }, el('span', {}, 'Left to pay'), el('span', {}, rupees(e.left))),
@@ -59,7 +59,7 @@ export async function expensesPage() {
 
   const driverOf = (truckId, tripId) => tripOf(tripId)?.driver_id ?? data.drivers.find(d => d.truck_id === truckId)?.id;
   const endDay = trip => trip?.ended_at ? dayInIndia(trip.ended_at) : today();
-  const takeOut = () => el('p', { className: 'mute' }, 'To take it out, change the amount to 0.');
+  const takeOut = () => el('p', { className: 'mute' }, 'To remove it, enter 0.');
 
   function editDiary(e) {
     const trip = selectField('Trip', 'tripId', [['', 'Choose'], ...tripChoices()], e?.trip_id), chosen = () => tripOf(Number(box(trip, 'tripId').value));
@@ -71,7 +71,7 @@ export async function expensesPage() {
       title: e ? 'Edit diary total' : 'Diary total',
       fields: [
         trip, moneyField('Total from the diary', 'amount', e ? String(e.amount / 100) : ''),
-        el('p', { className: 'mute' }, 'Leave out fuel, FASTag tolls, bhatta, freight the driver received and money you sent. The whole total lowers this trip\'s profit.'),
+        el('p', { className: 'mute' }, 'Leave out fuel, FASTag tolls, bhatta, freight received and money you sent.'),
         spentOn, driver.field, e && takeOut(), e && reasonField()
       ],
       save: values => store(e ? 'PUT' : 'POST', `/api/expenses${e ? `/${e.id}` : ''}`, { ...values, diary: true, version: e?.version }, `${e ? 'Diary total changed' : 'Diary total saved'}: ${tripName(Number(values.tripId))}.`)
@@ -80,11 +80,11 @@ export async function expensesPage() {
 
   function editExpense(e, preset) {
     const several = e?.payments.length > 1, only = e?.payments[0];
-    const group = choiceField('What kind of expense?', 'countsIn', [['trip', 'Trip'], ['truck', 'Truck'], ['other', 'Other']], e?.counts_in ?? (preset && 'trip'));
+    const group = choiceField('Expense for', 'countsIn', [['trip', 'Trip'], ['truck', 'Truck'], ['other', 'Other']], e?.counts_in ?? (preset && 'trip'));
     const trip = selectField('Trip', 'tripId', [['', 'Choose'], ...tripChoices()], e?.trip_id ?? preset?.id);
     const truck = selectField('Truck', 'truckId', [['', 'Choose'], ...data.trucks.map(t => [t.id, t.name])], e?.truck_id);
     const amount = moneyField('Full amount', 'amount', e ? String(e.amount / 100) : ''), spentOn = dayField('Date', 'spentOn', e?.spent_on ?? endDay(preset));
-    const part = tickField('Only part is paid so far', 'part', Boolean(e?.left)), now = moneyField('Paid now', 'paidNow', e?.left ? String((only?.amount ?? 0) / 100) : ''), info = el('p', { className: 'mute' });
+    const part = tickField('Only part is paid', 'part', Boolean(e?.left)), now = moneyField('Paid now', 'paidNow', e?.left ? String((only?.amount ?? 0) / 100) : ''), info = el('p', { className: 'mute' });
     const kind = () => group.querySelector(':checked')?.value, tripId = () => Number(box(trip, 'tripId').value) || null;
     const truckId = () => kind() === 'trip' ? tripOf(tripId())?.truck_id : kind() === 'truck' ? Number(box(truck, 'truckId').value) || undefined : undefined;
     const paid = several ? null : paidByFields(data.drivers, only?.paid_by, only?.driver_id, () => driverOf(truckId(), kind() === 'trip' ? tripId() : null));
@@ -98,7 +98,7 @@ export async function expensesPage() {
       now.hidden = !partly;
       paid?.update();
       info.textContent = [
-        kind() === 'other' || truckId() ? `${lowers(kind(), tripId(), truckId())}.` : '',
+        kind() === 'other' || truckId() ? `${lowers(kind())}.` : '',
         partly && full ? `Left to pay: ${rupees(Math.max(0, leftToPay(full, [{ amount: paiseIn(box(now, 'paidNow')) }])))}.` : ''
       ].filter(Boolean).join(' ');
     }
@@ -108,7 +108,7 @@ export async function expensesPage() {
       title: e ? 'Edit expense' : 'Add expense',
       fields: [
         group, trip, truck, textField('What was it for?', 'what', e?.what ?? '', { maxLength: 400, placeholder: 'Such as clutch repair or parking' }), amount,
-        ...(several ? [el('p', { className: 'mute' }, `${count(e.payments.length, 'payment')} were made on this bill, ${rupees(sum(e.payments))} in all. Change them one by one from the bill.`)] : [...paid.fields, part, now]),
+        ...(several ? [el('p', { className: 'mute' }, `${count(e.payments.length, 'payment')}, ${rupees(sum(e.payments))} in all. Edit them from the bill.`)] : [...paid.fields, part, now]),
         info, e && takeOut(), moreFields(spentOn, e && reasonField())
       ],
       save: values => store(e ? 'PUT' : 'POST', `/api/expenses${e ? `/${e.id}` : ''}`, { ...values, version: e?.version }, `${e ? 'Expense changed' : 'Expense saved'}: ${values.what}.`)
@@ -119,13 +119,13 @@ export async function expensesPage() {
     const before = leftWithout(e.amount, e.payments, payment?.id), after = el('p', { className: 'mute' });
     const amount = moneyField('Amount paid', 'amount', payment ? String(payment.amount / 100) : typed(e.left));
     const paid = paidByFields(data.drivers, payment?.paid_by ?? 'business', payment?.driver_id, () => driverOf(e.truck_id, e.trip_id));
-    const update = () => { after.textContent = `Full bill ${rupees(e.amount)}. Left before this: ${rupees(before)}. After: ${rupees(Math.max(0, before - paiseIn(box(amount, 'amount'))))}.`; };
+    const update = () => { after.textContent = `Left now ${rupees(before)}, after this ${rupees(Math.max(0, before - paiseIn(box(amount, 'amount'))))}.`; };
     amount.addEventListener('input', update);
     update();
     openForm({
       title: payment ? 'Edit payment' : `Pay for ${e.what}`,
       fields: [amount, after, ...paid.fields, dayField('Paid on', 'paidOn', payment?.paid_on ?? today()),
-        payment && el('p', { className: 'mute' }, 'If this was never paid, change the amount to 0.'), payment && reasonField()],
+        payment && el('p', { className: 'mute' }, 'If never paid, enter 0.'), payment && reasonField()],
       extra: payment && historyOf(`/api/payments/${payment.id}`, payment, (key, value) => ({
         amount: () => ['Amount', rupees(value)], paid_by: () => ['Paid by', PAID_BY[value]], driver_id: () => ['Driver', driverName(value)], paid_on: () => ['Paid on', shortDay(value)], expense_id: () => ['Bill', String(value)]
       })[key]()),

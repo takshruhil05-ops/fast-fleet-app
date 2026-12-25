@@ -113,7 +113,7 @@ test('a bill far from the gauge does not move the scale, and is flagged', () => 
   near(gauge.scaleAt(at(100)), 1000);
   assert.equal(gauge.check(bills[1]!, 'kg'), null);
   assert.match(gauge.check(bills[2]!, 'kg')!, /27 kg.*about 60 kg/);
-  assert.match(gauge.check(bills[3]!, 'kg')!, /^Billed for 72 kg, but Tata shows only about 60 kg going in/);
+  assert.match(gauge.check(bills[3]!, 'kg')!, /^72 kg billed, but only about 60 kg went in/);
 });
 
 test('two slips for one fill count together, and are not flagged when their sum fits', () => {

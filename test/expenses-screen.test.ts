@@ -35,7 +35,7 @@ screenTest('a diary total is entered, and opens under its trip', async ({ page, 
   await form.getByLabel('What was it for?').fill('Parking');
   await form.getByLabel('Full amount').fill('400');
   await form.getByLabel('Driver', { exact: true }).check();
-  await form.getByText('Lowers the profit of the trip Town B to Town C.').waitFor();
+  await form.getByText('Lowers the trip\'s profit.').waitFor();
   await save.click();
   await page.getByText('Expense saved: Parking.').waitFor();
 
@@ -63,9 +63,9 @@ screenTest('a part-paid repair goes under its truck, and the rest is paid', asyn
   assert.equal(await form.locator('[name=driverId] option:checked').innerText(), 'Driver A');
   await form.getByLabel('Business').check();
   assert.equal(await form.locator('[name=driverId]').isVisible(), false);
-  await form.getByLabel('Only part is paid so far').check();
+  await form.getByLabel('Only part is paid').check();
   await form.getByLabel('Paid now').fill('8500');
-  await form.getByText('Lowers Truck 1\'s monthly profit, not a trip\'s. Left to pay: ₹10,000.').waitFor();
+  await form.getByText('Lowers the truck\'s monthly profit. Left to pay: ₹10,000.').waitFor();
   await look('expense-new');
   if (size === 'phone') { await form.getByText('More details').click(); await form.getByLabel('Date').waitFor(); }
   await save.click();
@@ -82,17 +82,17 @@ screenTest('a part-paid repair goes under its truck, and the rest is paid', asyn
   await save.click();
   await form.getByText('Only ₹10,000 is left on this bill.').waitFor();
   await form.getByLabel('Amount paid').fill('10000');
-  await form.getByText('After: ₹0.').waitFor();
+  await form.getByText('after this ₹0.').waitFor();
   await look('expense-pay');
   await save.click();
-  await page.getByText('No bills are waiting to be paid.').waitFor();
+  await page.getByText('No bills to pay.').waitFor();
 });
 
 screenTest('an other expense needs no truck or trip', async ({ page, url }) => {
   const { form, save } = await openExpenses(page, url);
   await page.getByRole('button', { name: 'Add expense' }).click();
   await form.getByLabel('Other', { exact: true }).check();
-  await form.getByText('all trucks will share it equally').waitFor();
+  await form.getByText('Shared by all trucks').waitFor();
   await form.getByLabel('What was it for?').fill('Stationery');
   await form.getByLabel('Full amount').fill('900');
   await form.getByLabel('Business').check();

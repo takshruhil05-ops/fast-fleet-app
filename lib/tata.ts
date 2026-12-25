@@ -49,9 +49,9 @@ export class Tata {
   #newClient(secrets: Secrets) {
     const { db, otherAppRuns = fuelAppRuns } = this.#o;
     return new TataClient(secrets, async () => {
-      if (!onThisMac(secrets.host) && await otherAppRuns()) throw new TataTrouble('The older fuel app is still reading Tata, so this app leaves Tata alone. Stop the fuel app first.', 'failed');
+      if (!onThisMac(secrets.host) && await otherAppRuns()) throw new TataTrouble('The fuel app is using Tata. Stop it first.', 'failed');
       const { n } = (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM tata_call WHERE at > now() - interval '1 hour'")).rows[0]!;
-      if (n >= MOST_AN_HOUR) throw new TataTrouble('The app is waiting, to stay inside Tata\'s hourly limit.', 'slow');
+      if (n >= MOST_AN_HOUR) throw new TataTrouble('Waiting for Tata\'s hourly limit.', 'slow');
     }, async (status, login) => { await db.query('INSERT INTO tata_call (status, login) VALUES ($1, $2)', [status, login]); });
   }
 

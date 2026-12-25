@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fakeTata, LOGIN, parked } from './fake-tata.ts';
+import { fakeTata, LOGIN, parked, snapshot } from './fake-tata.ts';
 import { OWNER } from './helpers.ts';
 import { screenTest } from './screens.ts';
 
@@ -22,7 +22,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await form.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByText('Tata is connected.').waitFor();
     await page.getByRole('button', { name: /Truck 1.*HR00T0001/ }).click();
-    await form.getByLabel('This truck sends Tata Fleet Edge readings').check();
+    await form.getByLabel('Uses Tata').check();
     await look('truck-tata');
     await form.getByRole('button', { name: 'Save' }).click();
     await page.getByRole('button', { name: /Truck 1.*uses Tata/ }).waitFor();
@@ -37,7 +37,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await page.getByRole('link', { name: 'Fuel' }).click();
     await page.getByRole('button', { name: /Truck 1.*40%, 36 kg/ }).waitFor();
     await look('fuel-tata');
-    await page.getByRole('button', { name: /Tata found a refill of about 54 kg/ }).click();
+    await page.getByRole('button', { name: /54 kg refill found/ }).click();
     assert.equal(await form.getByLabel('Odometer in km').inputValue(), '1400');
     assert.equal(await form.locator('[name=filledAt]').inputValue(), '2026-01-06T10:20');
     await form.getByLabel('Quantity in kg').fill('54');
@@ -53,7 +53,8 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await page.getByText('Refill saved: 54 kg for Truck 1.').waitFor();
     await page.getByText('Nothing to check.').waitFor();
     await page.getByRole('button', { name: /Truck 1.*40%/ }).click();
-    await form.getByText('Real bills have set').waitFor();
+    await form.getByText('Left in the tank').waitFor();
+    assert.equal(await form.getByText('live, estimated').count(), 0); // the real bill has set the scale
     await look('fuel-tata-balance');
     await form.getByRole('button', { name: 'Close' }).click();
 
@@ -67,6 +68,16 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await form.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('link', { name: 'Home' }).click();
     await page.getByText('Profit per truck').waitFor();
-    assert.equal(await page.getByText('Tata is not sending readings').count(), 0);
+    assert.equal(await page.getByText('No Tata readings').count(), 0);
+
+    // Fuel that rises while driving is told in kg, with its possible cause.
+    await send('POST', '/api/trips', { truckId: '1', from: 'Town B', to: 'Town C', source: 'FR8', freight: '32000', startedAt: '2026-01-08T07:00' });
+    for (const [time, percent, km] of [['08:00', 40, 1805], ['08:06', 39, 1810], ['08:12', 60, 1815], ['08:18', 60, 1820]] as const) {
+      const v = snapshot(`2026-01-08T${time}`, percent, km, { ignitionOn: true, speed: 50 });
+      await tata.save([v], Date.parse(`${String(v.eventDateTime).slice(0, 19)}Z`) + 60_000);
+    }
+    await page.getByRole('link', { name: 'Fuel' }).click();
+    await page.getByRole('button', { name: /Truck 1, 8 Jan.*Fuel rose 18\.9 kg while driving\. Possible cause: closed cylinder opened\./ }).waitFor();
+    await look('fuel-rose');
   } finally { fake.close(); }
 });

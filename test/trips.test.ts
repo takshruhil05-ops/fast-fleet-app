@@ -202,6 +202,6 @@ test('an edit form opened before the trip was unloaded cannot wipe what was ente
   const owner = await fleet(t);
   await ok(owner.post('/api/trips', LOAD));
   await ok(owner.post('/api/unloading', { truckId: '1', endedAt: ENDED, odometer: '45,200' }));
-  await refused(owner.put('/api/trips/1', LOAD), /changed since/);
+  await refused(owner.put('/api/trips/1', LOAD), /has changed/);
   assert.equal((await trips(owner))[0].odometer_km, 45200);
 });

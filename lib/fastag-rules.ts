@@ -36,12 +36,12 @@ function readAmount(value: string | null, row: number) {
 /** The rows that matter, and the time from the first to the last entry the bank had processed. Refuses a file that is not whole. */
 export function readStatement(csv: string) {
   const [head = [], ...lines] = readCsv(csv);
-  if (COLUMNS.some(c => !head.includes(c))) throw new Bad('This is not the FASTag statement. Choose the CSV file downloaded from IDFC FIRSTforward.');
+  if (COLUMNS.some(c => !head.includes(c))) throw new Bad('This is not the FASTag statement. Choose the CSV from IDFC FIRSTforward.');
   const cellOf = (line: string[]) => (column: Column) => { const value = line[head.indexOf(column)] ?? ''; return value === 'NA' || value === '' ? null : value; };
 
   const last = lines.pop(), total = last && cellOf(last);
   if (!total || total('Activity') || total('Unique Transaction ID') || SUMS.every(c => total(c) === null))
-    throw new Bad('This statement is cut short: its last row, with the totals, is missing. Download it again.');
+    throw new Bad('This statement is cut short. Download it again.');
   if (!lines.length) throw new Bad('This statement has no entries.');
 
   const sums = SUMS.map(() => 0), rows: StatementRow[] = [], times: string[] = [];
@@ -57,7 +57,7 @@ export function readStatement(csv: string) {
     // A known wording without its usual amount is as unfamiliar as a new wording.
     rows.push(known && amount && (known === 'top_up' || row.vehicle && row.tag) ? { ...row, kind: known, amount } : { ...row, kind: 'unclear', amount: Math.max(...amounts) });
   });
-  if (SUMS.some((c, i) => readAmount(total(c), lines.length + 2) !== sums[i])) throw new Bad('The rows of this statement do not add up to its own total. Download it again.');
+  if (SUMS.some((c, i) => readAmount(total(c), lines.length + 2) !== sums[i])) throw new Bad('The amounts do not add up. Download it again.');
   times.sort();
   return { rows, from: times[0]!, to: times.at(-1)! };
 }

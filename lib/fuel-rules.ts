@@ -134,7 +134,7 @@ export const sayDay = (at: string) => new Date(at).toLocaleDateString('en-IN', {
 export function odometerCheck(others: Odometer[], at: string, reading: number | null): Check | null {
   if (reading === null) return null;
   const before = others.filter(o => o.at <= at).sort((a, b) => b.km - a.km)[0], after = others.filter(o => o.at > at).sort((a, b) => a.km - b.km)[0];
-  const say = (word: string, o: Odometer) => ({ key: 'odometerOk', text: `The odometer, ${km(reading)}, is ${word} than ${km(o.km)} on ${sayDay(o.at)}.` });
+  const say = (word: string, o: Odometer) => ({ key: 'odometerOk', text: `Odometer ${km(reading)} is ${word} than ${km(o.km)} on ${sayDay(o.at)}.` });
   if (before && reading < before.km) return say('lower', before);
   return after && reading > after.km ? say('higher', after) : null;
 }
@@ -143,9 +143,9 @@ type Entered = { at: string; quantity_milli: number; pump_amount: number; paid_a
 /** `lastPrice` is the truck's last price for one kg or litre before this refill. `odometers` leaves out this refill's own. */
 export function refillChecks(r: Entered, known: { unit: string; fullTank: number | null; lastPrice: number | null; odometers: Odometer[] }): Check[] {
   const price = priceOf(r.pump_amount, r.quantity_milli), { unit, fullTank, lastPrice } = known, found: (Check | null)[] = [];
-  if (Math.abs(r.pump_amount - r.paid_amount) > GAP) found.push({ key: 'gapOk', text: `The pump says ${rupees(r.pump_amount)} but ${rupees(r.paid_amount)} was paid.` });
+  if (Math.abs(r.pump_amount - r.paid_amount) > GAP) found.push({ key: 'gapOk', text: `Pump ${rupees(r.pump_amount)}, paid ${rupees(r.paid_amount)}.` });
   if (lastPrice && Math.abs(price - lastPrice) > lastPrice * PRICE_CHANGE + 1e-6)
-    found.push({ key: 'priceOk', text: `The price is ${rupees(Math.round(price))} per ${unit}, far from the last one, ${rupees(Math.round(lastPrice))}.` });
+    found.push({ key: 'priceOk', text: `${rupees(Math.round(price))} per ${unit}, last time ${rupees(Math.round(lastPrice))}.` });
   if (fullTank && r.quantity_milli > fullTank) found.push({ key: 'tankOk', text: `${r.quantity_milli / 1000} ${unit} is more than the full tank, ${fullTank / 1000} ${unit}.` });
   found.push(odometerCheck(known.odometers, r.at, r.odometer_km));
   return found.filter(c => c !== null);

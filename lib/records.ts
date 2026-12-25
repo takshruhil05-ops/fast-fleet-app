@@ -88,7 +88,7 @@ export async function latestChanges(q: Queryable, records: RecordName[]) {
   return (record: RecordName, id: number | null) => found.get(`${record} ${id}`) ?? 0;
 }
 export function refuseOldForm(sent: unknown, version: number) {
-  if (sent !== undefined && sent !== version) throw new Bad('This has changed since the form was opened. Reload the page and try again.');
+  if (sent !== undefined && sent !== version) throw new Bad('This has changed. Reload the page and try again.');
 }
 
 /** Every change to one record, newest first. */

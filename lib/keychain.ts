@@ -22,7 +22,7 @@ export function keychain(service = 'Fast Fleet app, Tata'): Vault {
   const load = async (): Promise<Secrets | null> => {
     const { code, out, failed } = await security(['find-generic-password', '-s', service, '-a', ACCOUNT, '-w']);
     if (code === NOT_THERE) return null;
-    if (failed) throw new Bad('The saved Tata details could not be read from the Keychain. Enter them again.');
+    if (failed) throw new Bad('The saved Tata details could not be read. Enter them again.');
     return JSON.parse(Buffer.from(out.trim(), 'base64').toString()) as Secrets;
   };
   return {

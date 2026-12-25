@@ -77,8 +77,8 @@ function readPlace(value: unknown, message: string) {
 function readTrip(input: Input) {
   const truckId = readId(input.truckId, NO_TRUCK), source = SOURCES.find(s => s === input.source);
   if (!truckId) throw new Bad('Choose the truck.');
-  const from_place = readPlace(input.from, 'Enter the place the load comes from, up to 60 letters.');
-  const to_place = readPlace(input.to, 'Enter the place the load goes to, up to 60 letters.');
+  const from_place = readPlace(input.from, 'Enter where the load comes from.');
+  const to_place = readPlace(input.to, 'Enter where the load goes to.');
   if (!source) throw new Bad('Choose FR8, Raaho or Transporter.');
   const freight = needMoney(input.freight, 'the full freight'), taxed = Boolean(input.tax);
   return {
@@ -91,7 +91,7 @@ function readTrip(input: Input) {
 
 function askAboutFreight(input: Input, freight: number) {
   if (input.freightOk !== true && (freight < USUAL_FREIGHT[0] || freight > USUAL_FREIGHT[1]))
-    throw new Ask(`Is ${rupees(freight)} right? It is far from the usual freight.`, 'freightOk', ['No, change it', 'Yes, save it']);
+    throw new Ask(`Is ${rupees(freight)} right? It is far from usual.`, 'freightOk', ['No, change it', 'Yes, save it']);
 }
 
 /** After a trip changes, works out again which fuel and tolls belong to the truck's trips. */
@@ -133,11 +133,11 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
   if (input.driverId !== undefined) values.driver_id = readId(input.driverId, 'That driver was not found.');
   // A form opened before the trip was unloaded, cancelled or reopened lacks boxes, and saving it would wipe them.
   if ((trip.stage !== 'running') !== (input.endedAt !== undefined || Boolean(input.reopen)))
-    throw new Bad('This trip has changed since the form was opened. Reload the page and try again.');
+    throw new Bad('This trip has changed. Reload the page and try again.');
   if (truckId !== trip.truck_id) values.tata = await onTata(tx, truckId);
   let ended_at: string | null = null;
   if (trip.stage !== 'running' && input.reopen) {
-    if (trip.stage === 'closed') throw new Bad('This trip is closed, so it cannot go back to running. Correct its details instead.');
+    if (trip.stage === 'closed') throw new Bad('A closed trip cannot go back to running.');
     Object.assign(values, { bhatta: null, odometer_km: null, proof_sent: null, proof_approved: null, cancel_place: null, compensation: 0, cancel_fee: 0 });
     if (trip.stage === 'cancelled') Object.assign(values, NO_WRITE_OFF); // it was compensation that was written off
   } else if (trip.stage !== 'running') {
@@ -146,11 +146,11 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
     Object.assign(values, { odometer_km: readOdometer(input) }, trip.stage === 'cancelled' ? readCancelled(input) : readProof(input));
     if (input.bhatta !== undefined) values.bhatta = readBhatta(input);
     if (trip.stage === 'closed' && values.bhatta === null) throw new Bad('Enter the driver bhatta. Use 0 if there was none.');
-    if (trip.stage === 'closed' && trip.fuel_by !== 'tata' && trip.odometer_km !== null && values.odometer_km === null) throw new Bad('Enter the odometer. Without it, this closed trip would lose its fuel cost.');
+    if (trip.stage === 'closed' && trip.fuel_by !== 'tata' && trip.odometer_km !== null && values.odometer_km === null) throw new Bad('Enter the odometer. The fuel cost needs it.');
   }
   if (trip.written_off && input.writtenOff !== undefined && values.written_off === undefined) {
     const left = readMoney(input.writtenOff, 'the amount written off') ?? 0;
-    if (left > trip.written_off) throw new Bad(`The write-off can only be lowered here. It is ${rupees(trip.written_off)} now.`);
+    if (left > trip.written_off) throw new Bad(`The write-off cannot be more than ${rupees(trip.written_off)}.`);
     Object.assign(values, { written_off: left, write_off_reason: left ? readWhy(input) : null });
   }
   await refuseOverlap(tx, truckId, started_at, ended_at, id);
@@ -169,7 +169,7 @@ function readProof(input: Input) {
   return { proof_sent, proof_approved };
 }
 const readCancelled = (input: Input) => ({
-  cancel_place: readPlace(input.place, 'Enter where the truck was when the trip was cancelled, up to 60 letters.'),
+  cancel_place: readPlace(input.place, 'Enter where the truck was.'),
   compensation: readMoney(input.compensation, 'the compensation') ?? 0, cancel_fee: readMoney(input.cancelFee, 'the platform fee') ?? 0
 });
 function readWhy(input: Input) {
@@ -210,13 +210,13 @@ export const closeTrip = (db: Db, person: Person, id: number) => transact(db, pe
   if (trip.stage === 'running') throw new Bad('This trip is not unloaded yet.');
   if (trip.stage === 'cancelled') throw new Bad('A cancelled trip is not closed.');
   if (trip.stage === 'closed') throw new Bad('This trip is already closed.');
-  if (trip.missing.length) throw new Bad(`This trip cannot close yet. ${trip.missing.map(name => MISSING[name]).join('. ')}.`);
+  if (trip.missing.length) throw new Bad(`Cannot close yet. ${trip.missing.map(name => MISSING[name]).join('. ')}.`);
   return save({ record: 'trip', id, values: { closed_at: thisMinute(), profit: trip.profit } });
 });
 
 export const writeOff = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
   const trip = await oneTrip(tx, id);
-  if (trip.due <= 0 || trip.due > SMALL_REST) throw new Bad(`Only ${rupees(SMALL_REST)} or less that is still due can be written off.`);
+  if (trip.due <= 0 || trip.due > SMALL_REST) throw new Bad(`Only ${rupees(SMALL_REST)} or less can be written off.`);
   return save({ record: 'trip', id, values: { written_off: trip.written_off + trip.due, write_off_reason: readWhy(input) } });
 });
 
