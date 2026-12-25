@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { USUAL } from '../lib/limit-rules.js';
 import { balanceOf, ledger, refillChecks, type LedgerRefill, type LedgerTrip, type Start } from '../lib/fuel-rules.ts';
 
 const near = (a: number, b: number, within = 0.5) => assert.ok(Math.abs(a - b) <= within, `${a} is not ${b}`);
@@ -166,7 +167,7 @@ test('fuel balances in quantity and rupees over 20,000 random histories', () => 
 test('a refill is checked for its price, payment, tank and odometer', () => {
   const usual = { at: at(5), quantity_milli: 50_000, pump_amount: 4750_00, paid_amount: 4750_00, odometer_km: 1200 };
   const known = { unit: 'kg', fullTank: 75_000, lastPrice: 95_00, odometers: [{ at: at(1), km: 1000 }, { at: at(9), km: 1400 }] };
-  const keys = (change: object, more: object = {}) => refillChecks({ ...usual, ...change }, { ...known, ...more }).map(c => c.key);
+  const keys = (change: object, more: object = {}) => refillChecks({ ...usual, ...change }, { ...known, limits: USUAL, ...more }).map(c => c.key);
   assert.deepEqual(keys({}), []);
   assert.deepEqual(keys({ paid_amount: 4760_00 }), []);
   assert.deepEqual(keys({ paid_amount: 4760_01 }), ['gapOk']);

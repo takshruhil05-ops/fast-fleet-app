@@ -359,7 +359,28 @@ const STEPS = [
      started_at timestamptz NOT NULL,
      ended_at timestamptz CHECK (ended_at >= started_at) -- empty while the truck is idle; the same as the start when it was taken out
    );
-   CREATE UNIQUE INDEX idle_now ON idle_period (truck_id) WHERE ended_at IS NULL;`
+   CREATE UNIQUE INDEX idle_now ON idle_period (truck_id) WHERE ended_at IS NULL;`,
+  `CREATE TABLE review_limits ( -- one row, from the first time the owner changes a limit; what each means is in limit-rules.js
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     "refillRise" integer NOT NULL, "billPercent" integer NOT NULL, "firstBillPercent" integer NOT NULL, "lossPercent" integer NOT NULL, "fastPercent" integer NOT NULL,
+     "mileagePercent" integer NOT NULL, "silentKm" integer NOT NULL, "silentMinutes" integer NOT NULL, "silentHours" integer NOT NULL, "pumpGap" integer NOT NULL,
+     "pricePercent" integer NOT NULL, "sameDays" integer NOT NULL, "tollMinutes" integer NOT NULL, "sameTollMinutes" integer NOT NULL, "statementDays" integer NOT NULL,
+     "proofDays" integer NOT NULL, "diaryDays" integer NOT NULL, "tripDays" integer NOT NULL, "stillDays" integer NOT NULL
+   );
+   CREATE TABLE review_check ( -- something on Needs review that a person looked at and found to be fine
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     item text NOT NULL,
+     figures text NOT NULL, -- the item returns when these change
+     title text NOT NULL, -- as it was shown
+     words text NOT NULL,
+     note text,
+     checked_at timestamptz NOT NULL,
+     CONSTRAINT review_check_once UNIQUE (item, figures)
+   );
+   CREATE TABLE tata_thinned ( -- up to when a truck's readings were thinned, so that nothing is judged by the few that are left
+     registration text PRIMARY KEY,
+     before timestamptz NOT NULL
+   );`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

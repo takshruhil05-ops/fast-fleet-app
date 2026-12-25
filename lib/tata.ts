@@ -3,6 +3,7 @@ import net from 'node:net';
 import { Bad } from './bad.ts';
 import type { Db } from './db.ts';
 import { updateFuel } from './fuel.ts';
+import { loadLimits } from './limits.ts';
 import { lastAnswer, loadReadings, saveReading } from './readings.ts';
 import type { Input } from './read.ts';
 import { transact } from './records.ts';
@@ -147,15 +148,16 @@ export class Tata {
 
   /** Keeps one reading an hour once they are three months old, and all those that a trip or refill was worked out from. */
   async thin(now = Date.now()) {
-    const { db } = this.#o, before = now - KEEP_ALL;
-    await db.query("DELETE FROM tata_call WHERE at < now() - interval '7 days'");
+    const { db } = this.#o, before = now - KEEP_ALL, { refillRise } = await loadLimits(db);
+    await db.query('DELETE FROM tata_call WHERE at < $1', [new Date(before).toISOString()]); // they tell a silent truck from an app that was off
     for (const { registration } of (await db.query<{ registration: string }>('SELECT DISTINCT registration FROM tata_reading WHERE at < $1', [new Date(before).toISOString()])).rows) {
       const moments = (await db.query<{ at: string }>(
         `SELECT unnest(ARRAY[started_at, ended_at]) AS at FROM trip JOIN truck k ON k.id = truck_id WHERE k.registration = $1
          UNION SELECT filled_at FROM refill JOIN truck k ON k.id = truck_id WHERE k.registration = $1`, [registration])).rows.filter(r => r.at !== null).map(r => Date.parse(r.at));
       const backups = (await db.query<{ ended_at: string }>("SELECT ended_at FROM trip JOIN truck k ON k.id = truck_id WHERE k.registration = $1 AND tata AND ended_at IS NOT NULL AND fuel_by IS DISTINCT FROM 'tata'", [registration])).rows;
-      const rows = await loadReadings(db, registration), kept = keepers(rows, moments, backups.map(b => Date.parse(b.ended_at)));
+      const rows = await loadReadings(db, registration), kept = keepers(rows, moments, backups.map(b => Date.parse(b.ended_at)), refillRise);
       await db.query('DELETE FROM tata_reading WHERE id = ANY($1)', [rows.filter(r => r.at < before && !kept.has(r.id)).map(r => r.id)]);
+      await db.query('INSERT INTO tata_thinned VALUES ($1, $2) ON CONFLICT (registration) DO UPDATE SET before = excluded.before', [registration, new Date(before).toISOString()]);
     }
   }
 

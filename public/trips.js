@@ -1,7 +1,7 @@
 import { amountOf, api, box, choiceField, count, dateTime, dayField as day, el, facts, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, today, typed, typedOrZero, warn } from './page.js';
+import { daysSince } from './expense-rules.js';
 import { MISSING, platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
-const daysSince = day => Math.round((Date.parse(today()) - Date.parse(day)) / 86_400_000);
 const STAGE = { running: 'Running', delivered: 'Unloaded', closed: 'Closed', cancelled: 'Cancelled' };
 const BY = { bank: 'Bank', driver: 'Driver' };
 const FUEL_STATE = { real: 'settled', estimated: 'estimated', odometer: 'none, odometer missing', before: 'none, before the starting fuel' };
@@ -68,12 +68,12 @@ export async function tripsPage() {
     if (t.stage === 'running') return null;
     const need = name => ({ wait: `Late tolls can come until ${dateTime(t.tolls_until)}`, tolls: `FASTag statement for ${shortDay(t.started_at)} to ${shortDay(t.tolls_until)}` })[name] ?? MISSING[name];
     return el('div', { className: 'pad labels' }, el('div', { className: 'acts' }, ...labelsFor(t).map(text => el('span', { className: 'tag' }, text))),
-      t.missing.length ? el('div', {}, t.stage === 'delivered' ? 'Before closing:' : 'Still missing:', el('ul', {}, ...t.missing.map(name => el('li', {}, need(name))))) : null,
+      t.missing.length ? el('div', {}, t.stage === 'delivered' ? 'Before closing:' : 'Still missing:', el('ul', {}, ...t.missing.flatMap(name => name === 'review' ? t.to_review.map(text => el('li', {}, 'Check on Home: ', text)) : [el('li', {}, need(name))]))) : null,
       t.estimated ? el('div', { className: 'mute' }, `Fuel cost may change ${changesWhen(t)}.`) : null);
   }
 
   const changesWhen = t => t.fuel_by === 'tata' ? 'when the real pump bills are entered' : 'at the next full refill';
-  const lateProof = t => t.stage === 'delivered' && !t.proof_sent && daysSince(localTime(t.ended_at).slice(0, 10)) > 2 ? warn('Delivery proof not sent') : null;
+  const lateProof = t => t.proof_late ? warn('Delivery proof not sent') : null;
   const overText = t => t.receipts.some(r => r.amount) ? 'extra received' : 'we owe';
   function dueText(t) {
     if (t.due_on) {
@@ -302,8 +302,10 @@ export async function tripsPage() {
   }
 
   await refresh();
-  const wanted = trips.find(t => String(t.id) === new URLSearchParams(location.search).get('trip'));
-  if (wanted) { history.replaceState(null, '', '/trips'); details(wanted); }
+  const link = new URLSearchParams(location.search), wanted = trips.find(t => String(t.id) === link.get('trip')), still = trucks.find(t => String(t.id) === link.get('idle'));
+  if (link.size) history.replaceState(null, '', '/trips');
+  if (wanted) details(wanted);
+  else if (still) markIdle(still, lastOf(still.id));
   dueCard.append(el('h2', { className: 'split' }, 'Money still due ', dueTotal), dueBox);
   if (location.hash === '#due') requestAnimationFrame(() => dueCard.scrollIntoView());
   return [

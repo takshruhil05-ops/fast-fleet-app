@@ -6,12 +6,12 @@ import { changeSalary, driverBalances, saveDriverMoney } from './drivers.ts';
 import { expensesPage, saveExpense, savePayment } from './expenses.ts';
 import { addTag, fastagPage, listTolls, placeTolls, removeTag, saveTag, saveTollKind, uploadStatement } from './fastag.ts';
 import { fuelPage, saveRefill, saveStart, startHistory } from './fuel.ts';
-import { homePage } from './home.ts';
+import { checkItem, homePage } from './home.ts';
 import { saveIdle } from './idle.ts';
 import { saveCost } from './costs.ts';
 import { history } from './records.ts';
 import type { Input } from './read.ts';
-import { saveDriver, saveTruck, settings } from './settings.ts';
+import { saveDriver, saveLimits, saveTruck, settings } from './settings.ts';
 import { addTrip, cancelTrip, changeTrip, closeTrip, saveLine, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
 import { Tata } from './tata.ts';
 import { can, People, SESSION_DAYS, type Permission, type Person } from './people.ts';
@@ -27,6 +27,7 @@ const PAGE: File = ['index.html', 'text/html'];
 const PAGES: Record<string, File> = { '/': PAGE, '/trips': PAGE, '/fuel': PAGE, '/expenses': PAGE, '/settings': PAGE };
 const FILES: Record<string, File> = {
   ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
+  '/limit-rules.js': ['../lib/limit-rules.js', 'text/javascript'], '/review.js': ['review.js', 'text/javascript'],
   '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript'],
   '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript'],
   '/cost-rules.js': ['../lib/cost-rules.js', 'text/javascript'], '/home.js': ['home.js', 'text/javascript'], '/costs.js': ['costs.js', 'text/javascript'],
@@ -54,12 +55,15 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
   const people = new People(db);
   const routes: Route[] = [
     { method: 'GET', path: /^\/api\/settings$/, needs: 'settings', run: () => settings(db) },
+    { method: 'PUT', path: /^\/api\/limits$/, needs: 'settings', run: ({ person, input }) => saveLimits(db, person, input) },
+    { method: 'GET', path: /^\/api\/limits\/history$/, needs: 'settings', run: () => history(db, 'review_limits', 1) },
     ...([['truck', saveTruck], ['driver', saveDriver]] as const).flatMap(([record, store]): Route[] => [
       { method: 'POST', path: new RegExp(`^/api/${record}s$`), needs: 'settings', run: ({ person, input }) => store(db, person, input) },
       { method: 'PUT', path: new RegExp(`^/api/${record}s/(\\d{1,9})$`), needs: 'settings', run: ({ person, id, input }) => store(db, person, input, id) },
       { method: 'GET', path: new RegExp(`^/api/${record}s/(\\d{1,9})/history$`), needs: 'settings', run: ({ id }) => history(db, record, id) }
     ]),
     { method: 'GET', path: /^\/api\/home$/, needs: 'profit', run: ({ input }) => homePage(db, input) },
+    { method: 'POST', path: /^\/api\/review\/check$/, needs: 'profit', run: ({ person, input }) => checkItem(db, person, input) },
     { method: 'GET', path: /^\/api\/trips$/, needs: 'trips', run: () => tripsPage(db) },
     { method: 'POST', path: /^\/api\/trips$/, needs: 'trips', run: ({ person, input }) => addTrip(db, person, input) },
     { method: 'PUT', path: /^\/api\/trips\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => changeTrip(db, person, id, input) },
@@ -90,7 +94,7 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
     { method: 'PUT', path: /^\/api\/tags\/(\d{1,9})\/removed$/, needs: 'expenses', run: ({ person, id, input }) => removeTag(db, person, id, input) },
     ...([['tolls', 'toll'], ['tags', 'fastag']] as const).map(([name, record]): Route => (
       { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'expenses', run: ({ id }) => history(db, record, id) })),
-    ...(['trip', 'truck', 'tag'] as const).map((owner): Route => (
+    ...(['trip', 'truck', 'tag', 'toll'] as const).map((owner): Route => (
       { method: 'GET', path: new RegExp(`^/api/${owner}s/(\\d{1,9})/tolls$`), needs: 'expenses', run: ({ id }) => listTolls(db, owner, id) })),
     { method: 'GET', path: /^\/api\/driver-balances$/, needs: 'drivers', run: () => driverBalances(db) },
     { method: 'POST', path: /^\/api\/driver-money$/, needs: 'drivers', run: ({ person, input }) => saveDriverMoney(db, person, input) },
@@ -98,7 +102,7 @@ export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: {
     { method: 'PUT', path: /^\/api\/salaries\/(\d{1,9})$/, needs: 'drivers', run: ({ person, id, input }) => changeSalary(db, person, id, input) },
     ...([['driver-money', 'driver_money'], ['salaries', 'salary']] as const).map(([name, record]): Route => (
       { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'drivers', run: ({ id }) => history(db, record, id) })),
-    { method: 'GET', path: /^\/api\/fuel$/, needs: 'fuel', run: () => fuelPage(db) },
+    { method: 'GET', path: /^\/api\/fuel$/, needs: 'fuel', run: async () => { const { items: _, ...page } = await fuelPage(db); return page; } },
     { method: 'POST', path: /^\/api\/refills$/, needs: 'fuel', run: ({ person, input }) => saveRefill(db, person, input) },
     { method: 'PUT', path: /^\/api\/refills\/(\d{1,9})$/, needs: 'fuel', run: ({ person, id, input }) => saveRefill(db, person, input, id) },
     { method: 'GET', path: /^\/api\/refills\/(\d{1,9})\/history$/, needs: 'fuel', run: ({ id }) => history(db, 'refill', id) },

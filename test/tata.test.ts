@@ -167,7 +167,7 @@ test('the real bill replaces the found refill, and the trip\'s history keeps the
 test('a bill for more than the gauge shows is flagged, and the trip keeps the billed amount', async t => {
   const { owner } = await watched(t);
   await ok(owner.post('/api/refills', { ...BILL, quantity: '80', pump: '7600' }));
-  assert.match((await fuel(owner)).refills[0].checks.join(), /80 kg billed, but only about 54 kg/);
+  assert.match((await fuel(owner)).review.map((i: any) => i.text).join('|'), /80 kg billed, but only about 54 kg/);
   assert.equal((await used(owner))[0], 116_000);
 });
 
@@ -250,7 +250,7 @@ test('a truck that went silent with its engine on is named, and a parked one is 
   await send(...parked('2026-01-05T08:00', 80, 1000));
   assert.equal((await fuel(owner)).trucks[0].tata.silent, false);
   await send(snapshot('2026-01-05T09:00', 79, 1010, { ignitionOn: true, speed: 40 }));
-  assert.equal((await fuel(owner)).trucks[0].tata.silent, true);
+  assert.equal((await fuel(owner)).trucks[0].tata.silent, 2);
 });
 
 test('a truck Tata sends that is not in Settings is named', async t => {

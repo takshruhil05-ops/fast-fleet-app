@@ -2,11 +2,13 @@
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { addSalaries } from './drivers.ts';
-import { giveTagsByNumber } from './fastag.ts';
+import { giveTagsByNumber, updateTolls } from './fastag.ts';
 import { updateFuel } from './fuel.ts';
+import { LIMITS, USUAL } from './limit-rules.js';
+import { loadLimits } from './limits.ts';
 import type { Person } from './people.ts';
 import { readMoney, readReason, text, thisMinute, type Input } from './read.ts';
-import { transact, type Values } from './records.ts';
+import { latestChanges, refuseOldForm, transact, type Values } from './records.ts';
 
 function readName(input: Input, whose: string) {
   const name = text(input.name);
@@ -59,7 +61,30 @@ export const saveDriver = (db: Db, person: Person, input: Input, id?: number) =>
   return save({ record: 'driver', id, values, reason: readReason(input) });
 });
 
+const limitsVersion = async (q: Queryable) => (await latestChanges(q, ['review_limits']))('review_limits', 1);
+/** Changes the limits behind Needs review. What the app worked out with the old ones follows. */
+export const saveLimits = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
+  const old = await loadLimits(tx), limits = { ...old };
+  refuseOldForm(input.version, await limitsVersion(tx));
+  for (const name of Object.keys(LIMITS) as (keyof typeof LIMITS)[]) {
+    const [label, unit, , least, most] = LIMITS[name], typed = text(input[name]);
+    if (input[name] === undefined) continue; // a form opened before this limit existed leaves it alone
+    if (!/^\d{1,4}$/.test(typed) || Number(typed) < least || Number(typed) > most) throw new Bad(`${label}: enter a whole number from ${least} to ${most} ${unit}.`);
+    limits[name] = Number(typed);
+  }
+  const [row] = (await tx.query<{ id: number }>('SELECT id FROM review_limits')).rows;
+  // The usual limits come first, so the history shows what a change replaced.
+  const { id } = row ?? await save({ record: 'review_limits', values: USUAL, reason: 'The usual limits' });
+  await save({ record: 'review_limits', id, values: limits, reason: readReason(input) });
+  for (const truck of (await tx.query<{ id: number }>('SELECT id FROM truck ORDER BY id')).rows) {
+    if (limits.refillRise !== old.refillRise) await updateFuel(tx, save, truck.id, 'a limit was changed in Settings');
+    if (limits.tollMinutes !== old.tollMinutes) await updateTolls(tx, save, truck.id, 'a limit was changed in Settings');
+  }
+  return { id };
+});
+
 export const settings = async (db: Db) => ({
+  limits: await loadLimits(db), limits_version: await limitsVersion(db),
   trucks: (await db.query('SELECT id, name, registration, fuel, full_tank_milli, bhatta, salary, tata_from, tata_until, tata_from IS NOT NULL AND tata_until IS NULL AS tata FROM truck ORDER BY id')).rows,
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY id')).rows
 });

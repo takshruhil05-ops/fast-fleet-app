@@ -1,5 +1,6 @@
 import { addDays, firstDayOf, lastDayOf } from './cost-rules.js';
-import { api, closeDialog, count, dateTime, dayField, el, folder, openDetails, route, row, rupees, shortDay, today, warn } from './page.js';
+import { api, closeDialog, count, dateTime, dayField, el, firstFew, folder, openDetails, route, row, rupees, saver, shortDay, today, warn } from './page.js';
+import { reviewRow } from './review.js';
 import { MISSING } from './trip-money.js';
 
 const inRupees = paise => rupees(Math.round(paise / 100) * 100);
@@ -9,11 +10,11 @@ const DATES = {
   last: ['Last month', () => { const end = addDays(firstDayOf(today()), -1); return [firstDayOf(end), end]; }],
   week: ['Last 7 days', () => [addDays(today(), -6), today()]]
 };
-const CHECKS = { fuel: ['Fuel', '/fuel'], fastag: ['FASTag tolls', '/expenses#fastag'], drivers: ['Drivers', '/expenses#drivers'] };
+const GROUPS = { 1: 'Possible loss', 2: 'Profit may be wrong', 3: 'Money to collect', 4: 'Tidy up' };
 
 export async function homePage() {
   const tataBox = el('div'), datesButton = el('button', { className: 'dates', onclick: chooseDates }), boxes = el('div', { className: 'boxes' }), profitCard = el('section', { className: 'card' }), checkCard = el('section', { className: 'card' });
-  const error = el('p', { className: 'error', role: 'alert' });
+  const error = el('p', { className: 'error', role: 'alert' }), { notice, done, store } = saver(refresh);
 
   function chosen() {
     const query = new URLSearchParams(location.search), from = query.get('from'), to = query.get('to');
@@ -84,13 +85,20 @@ export async function homePage() {
       `${tata.last_answer ? `Since ${dateTime(tata.last_answer)}.` : ''} ${tata.error ?? ''} `, el('a', { href: '/settings' }, 'Open Settings')))] : []));
     datesButton.replaceChildren(el('b', {}, name), ' ', el('small', {}, range({ from, to })));
 
-    const waiting = Object.values(page.to_check).reduce((sum, n) => sum + n, 0), now = to === page.today ? '' : ' today';
+    const waiting = page.review.length, now = to === page.today ? '' : ' today';
     const folds = [folder(profitCard), folder(checkCard)];
     const state = `${page.final ? 'Final' : 'Provisional'}${page.estimated ? ', estimated' : ''}`;
     profitCard.replaceChildren(folds[0]('profit', 'Profit per truck', el('small', {}, state), String(page.trucks.length), page.trucks.map(k =>
       row(k.name, [whereIs(k), k.last && count(k.trips.length, 'trip')], el('span', { className: k.profit < 0 ? 'loss' : '' }, inRupees(k.profit)), () => details(k, page))), 5, 'Add your trucks in Settings first.'));
-    checkCard.replaceChildren(folds[1]('review', 'Needs review', null, String(waiting), Object.entries(page.to_check).filter(([, n]) => n).map(([key, n]) =>
-      row(CHECKS[key][0], [], String(n), () => { location.href = CHECKS[key][1]; })), 5, 'Nothing to check.'));
+    checkCard.replaceChildren(folds[1]('review', 'Needs review', null, String(waiting), [
+      ...(waiting ? [] : [el('p', { className: 'pad mute' }, 'Nothing to check.')]),
+      ...Object.entries(GROUPS).flatMap(([group, name]) => {
+        const items = page.review.filter(i => i.group === Number(group));
+        return items.length ? [el('h3', {}, `${name} (${items.length})`), ...firstFew(items.map(i => reviewRow(i, store)), 5)] : [];
+      }),
+      ...(page.checked.length ? [folds[1]('checked', 'Already checked', null, String(page.checked.length), page.checked.map(c =>
+        el('div', { className: 'line' }, el('span', {}, `${c.title}. ${c.words}`, el('small', {}, `Checked ${shortDay(c.checked_at)}${c.note ? `. ${c.note}` : ''}`)))), 5)] : [])
+    ], Infinity));
 
     const box = (tag, colour, label, figure, props, small) => el(tag, { className: `box ${colour}`, ...props }, el('span', {}, label), ' ', el('b', {}, figure), small && el('small', {}, small));
     const open = card => ({ onclick: () => { card.querySelector('details').open = true; card.scrollIntoView({ block: 'nearest' }); } });
@@ -101,5 +109,5 @@ export async function homePage() {
   }
 
   await refresh();
-  return [error, tataBox, datesButton, boxes, profitCard, checkCard];
+  return [error, notice, done, tataBox, datesButton, boxes, profitCard, checkCard];
 }

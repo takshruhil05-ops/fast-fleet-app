@@ -1,15 +1,21 @@
-// The Home page: each truck's profit between two dates, and how much waits to be checked.
+// The Home page: each truck's profit between two dates, and Needs review.
 import { Bad } from './bad.ts';
 import { addDays, firstDayOf, lastDayOf } from './cost-rules.js';
 import { loadCosts } from './costs.ts';
 import type { Db } from './db.ts';
 import { driverBalances, salariesBetween } from './drivers.ts';
-import { dayInIndia } from './expense-rules.js';
+import { dayInIndia, daysSince } from './expense-rules.js';
 import { loadExpenses } from './expenses.ts';
-import { fastagPage, idleTolls } from './fastag.ts';
+import { idleTolls, keepTolls } from './fastag.ts';
 import { coversTrip, type Statement } from './fastag-rules.ts';
 import { fuelPage } from './fuel.ts';
-import { readDay, today, type Input } from './read.ts';
+import type { Limits } from './limit-rules.js';
+import { loadLimits } from './limits.ts';
+import type { Person } from './people.ts';
+import { readDay, rupees, text, today, type Input } from './read.ts';
+import { transact } from './records.ts';
+import { openItems, reviewItem, type Item } from './review-items.ts';
+import { recordItems } from './review.ts';
 import { tripsPage } from './trips.ts';
 import { endedWithin, steadyTotal, truckProfit } from './truck-profit.ts';
 
@@ -25,11 +31,60 @@ async function laterChanges(db: Db) {
   return new Map([...Map.groupBy(late, r => r.id)].map(([id, list]) => [id, { on: dayInIndia(list.at(-1)!.at), was: list[0]!.was }]));
 }
 
+type Trips = Awaited<ReturnType<typeof tripsPage>>;
+type Balances = Awaited<ReturnType<typeof driverBalances>>;
+/** What the trips, trucks, drivers and statements still wait for. */
+function tripItems({ trips, trucks }: Trips, balances: Balances, limits: Limits, uploadedTo: string | null) {
+  const items: Item[] = [], add = (item: Parameters<typeof reviewItem>[0]) => { items.push(reviewItem(item)); };
+  for (const t of trips) {
+    const about = { key: [t.id], truck_id: t.truck_id, fix: ['Open trip', `/trips?trip=${t.id}`] as [string, string] }, name = `${t.from_place} to ${t.to_place}`;
+    if (t.stage === 'running') {
+      const days = daysSince(t.started_at);
+      if (days >= limits.tripDays) add({ ...about, kind: 'long-trip', figures: [t.started_at], group: 4, from: t.started_at, text: `${name}: still running after ${days} days.` });
+      continue;
+    }
+    if (t.due > 0 && t.due_on && t.due_on < today()) add({ ...about, kind: 'overdue', figures: [t.due, t.due_on], group: 3, from: t.due_on, text: `${name}: ${rupees(t.due)} overdue.` });
+    if (t.proof_late) add({ ...about, kind: 'proof', figures: [t.ended_at!], group: 3, from: t.ended_at!, text: `${name}: delivery proof not sent.` });
+    if (t.stage === 'delivered' && t.missing.includes('diary') && daysSince(t.ended_at!) >= limits.diaryDays)
+      add({ ...about, kind: 'diary', figures: [t.ended_at!], group: 4, from: t.ended_at!, text: `${name}: diary total not entered.`, fix: ['Enter diary total', `/expenses?diary=${t.id}`] });
+    if (t.stage === 'delivered' && t.missing.includes('bhatta')) add({ ...about, kind: 'bhatta', group: 2, from: t.ended_at!, text: `${name}: driver bhatta not entered.` });
+  }
+  for (const k of trucks) if (k.suggest_idle) add({ kind: 'still', key: [k.id], figures: [k.still_since!], group: 4, truck_id: k.id, from: k.still_since!, text: 'Not moving since then. Idle?', fix: ['Mark idle', `/trips?idle=${k.id}`] });
+  for (const d of balances.drivers) if (d.salary_missing) add({ kind: 'salary', key: [d.id], group: 2, truck_id: d.truck_id, from: today(), when: '', text: `${d.name}: salary not set.`, fix: ['Open Settings', '/settings'] });
+  const { nobody } = balances;
+  if (nobody.length) add({ kind: 'no-driver', key: [], figures: [nobody.length, nobody.at(-1)!.balance], group: 2, truck_id: null, from: nobody[0]!.on, when: '', text: 'Driver not chosen on some trips.', fix: ['Open Drivers', '/expenses#drivers'] });
+  const last = uploadedTo ?? trips.at(-1)?.started_at;
+  if (last && daysSince(last) >= limits.statementDays) add({ kind: 'statement', key: [], figures: [uploadedTo ?? 'none'], group: 4, truck_id: null, from: last, when: '', text: uploadedTo ? `FASTag statement not uploaded since ${dayInWords(uploadedTo)}.` : 'No FASTag statement uploaded yet.', fix: ['Upload statement', '/expenses?upload#fastag'] });
+  return items;
+}
+const dayInWords = (at: string) => new Date(at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+
+/** The whole list of Needs review, in the order of the spec: by group, and in each the oldest first. The pages that Home also needs come with it. */
+async function needsReview(db: Db) {
+  const balances = await driverBalances(db), fuel = await fuelPage(db), records = await recordItems(db, { fuel: fuel.items }), trips = await tripsPage(db, records);
+  const uploadedTo = (await db.query<{ at: string | null }>('SELECT max(covers_to) AS at FROM statement')).rows[0]!.at, names = new Map(trips.trucks.map(k => [k.id, k.name]));
+  const items = [...records, ...await openItems(db, tripItems(trips, balances, await loadLimits(db), uploadedTo))].sort((a, b) => a.group - b.group || a.at.localeCompare(b.at));
+  return { balances, fuel, trips, items: items.map(i => ({ ...i, title: i.truck_id === null ? 'All trucks' : names.get(i.truck_id)! })) };
+}
+
+/** A person looked at something and found it to be fine. It returns only if its figures change. */
+export async function checkItem(db: Db, person: Person, input: Input) {
+  const item = (await needsReview(db)).items.find(i => i.id === input.id), note = text(input.note).slice(0, 300) || null;
+  if (!item || item.figures !== input.figures) throw new Bad('This has changed. Reload the page and try again.');
+  if (!item.can_check) throw new Bad('This cannot be marked as fine. Put the record right.');
+  if (item.group === 1 && !note) throw new Bad('Write what you found.');
+  return transact(db, person, async (tx, save) => {
+    if (item.toll_ids.length) await keepTolls(tx, save, item.toll_ids, note);
+    return save({ record: 'review_check', reason: note, values: { item: item.id, figures: item.figures, title: item.title, words: [item.when, item.text].filter(Boolean).join(': '), note, checked_at: new Date().toISOString() } });
+  });
+}
+
 export async function homePage(db: Db, input: Input) {
   const now = today(), from = readDay(input.from, 'to start from') ?? firstDayOf(now), to = readDay(input.to, 'to end on') ?? now;
   if (to < from) throw new Bad('The To date cannot be before the From date.');
-  const balances = await driverBalances(db); // first, because it also adds the salaries of finished months
-  const [fuel, { trips, trucks }, fastag, tolls, costs, expenses, changes] = await Promise.all([fuelPage(db), tripsPage(db), fastagPage(db), idleTolls(db), loadCosts(db), loadExpenses(db), laterChanges(db)]);
+  // First, because it also adds the salaries of finished months.
+  const { balances, fuel, trips: { trips, trucks }, items } = await needsReview(db);
+  const [tolls, costs, expenses, changes] = await Promise.all([idleTolls(db), loadCosts(db), loadExpenses(db), laterChanges(db)]);
   const dates = { from, to }, month = { from: firstDayOf(now), to: lastDayOf(now) }, salaries = await salariesBetween(db, from, to);
   const ended = endedWithin(trips, dates).reverse(), facts = { trips, costs, salaries, expenses: expenses.toReversed(), idleFuel: fuel.idle, idleTolls: tolls };
   // Only for the month so far, which still grows.
@@ -55,9 +110,6 @@ export async function homePage(db: Db, input: Input) {
     from, to, today: now, trucks: perTruck, profit: perTruck.reduce((all, k) => all + k.profit, 0),
     final, estimated: ended.some(t => t.estimated), checking: Boolean(full && now <= full),
     trips_done: ended.filter(t => t.stage !== 'cancelled').length, due: trips.reduce((all, t) => all + (t.stage === 'running' ? 0 : Math.max(0, t.due)), 0),
-    to_check: {
-      fuel: fuel.found.length + fuel.moving.length + fuel.trucks.filter(k => 'short' in k && k.short).length + fuel.refills.filter(r => r.checks.length).length + fuel.trips.filter(t => t.checks.length).length,
-      fastag: fastag.toCheck.length, drivers: balances.nobody.length + balances.drivers.filter(d => d.salary_missing || d.bhatta_missing).length
-    }
+    review: items, checked: (await db.query('SELECT id, title, words, note, checked_at FROM review_check ORDER BY id DESC LIMIT 100')).rows
   };
 }

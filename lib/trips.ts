@@ -1,17 +1,20 @@
 // Trips and the freight money received for them: checks what was typed, then saves it.
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
-import { sum } from './expense-rules.js';
+import { daysSince, sum } from './expense-rules.js';
 import { loadExpenses } from './expenses.ts';
 import { tollsByTrip, updateTolls } from './fastag.ts';
 import { coversTrip, type Statement } from './fastag-rules.ts';
 import { afterIdle, cutIdle, dropIdle, parkedTrucks } from './idle.ts';
+import { loadLimits } from './limits.ts';
 import { askAboutOdometer, fuelSoFar, updateFuel } from './fuel.ts';
 import type { FuelState } from './fuel-rules.ts';
 import type { Person } from './people.ts';
 import { moneyOf, type MoneyRow } from './profit.ts';
 import { needMoney, readDay, readId, readMoney, readOdometer, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
 import { transact, type Save, type Values } from './records.ts';
+import type { Item } from './review-items.ts';
+import { recordItems, stopping } from './review.ts';
 import { dueDate, isEstimated, MISSING, platformFee, SMALL_REST, SOURCES, stillMissing, tollsUntil } from './trip-money.js';
 
 const USUAL_FREIGHT = [5000_00, 200000_00] as const;
@@ -28,44 +31,52 @@ type Line = { id: number; trip_id: number; kind: 'extra' | 'deduction'; amount: 
 
 const route = (t: { from_place: string; to_place: string }) => `${t.from_place} to ${t.to_place}`;
 
-/** Trips with their stage, receipts, lines and money worked out, newest first. Only one trip when `id` is given. `live` adds what Tata says a running trip has used so far. */
-async function loadTrips(q: Queryable, id: number | null = null, live = false) {
+/** Trips with their stage, receipts, lines and money worked out, newest first. Only one trip when `id` is given. `live` adds what Tata says a running trip has used so far.
+ * Without `review`, what is open on Needs review is left out of `missing`. */
+async function loadTrips(q: Queryable, { id = null, live = false, review = [] }: { id?: number | null; live?: boolean; review?: Item[] } = {}) {
   const trips = (await q.query<TripRow>('SELECT * FROM trip WHERE $1::int IS NULL OR id = $1 ORDER BY started_at DESC, id DESC', [id])).rows;
   if (live) for (const t of trips) if (t.tata && !t.ended_at) Object.assign(t, await fuelSoFar(q, t));
   const receipts = Map.groupBy((await q.query<Receipt>('SELECT * FROM freight_receipt WHERE $1::int IS NULL OR trip_id = $1 ORDER BY received_on, id', [id])).rows, r => r.trip_id);
   const lines = Map.groupBy((await q.query<Line>('SELECT * FROM trip_line WHERE $1::int IS NULL OR trip_id = $1 ORDER BY id', [id])).rows, l => l.trip_id);
   const expenses = Map.groupBy((await loadExpenses(q)).filter(e => e.trip_id !== null).reverse(), e => e.trip_id), tolls = await tollsByTrip(q);
   const statements = (await q.query<Statement>('SELECT covers_from, covers_to FROM statement')).rows, now = new Date().toISOString();
+  const stops = stopping(review), { proofDays } = await loadLimits(q);
   return trips.map(t => {
     const paid = receipts.get(t.id) ?? [], more = lines.get(t.id) ?? [], cancelled = t.cancel_place !== null;
     const expensesOfTrip = (expenses.get(t.id) ?? []).filter(e => e.truck_id === t.truck_id), costs = sum(expensesOfTrip.filter(e => e.counts_in === 'trip'));
     const of = (kind: Line['kind']) => sum(more.filter(l => l.kind === kind));
     const { earned, due, fee, spent, profit } = moneyOf(t, { extras: of('extra'), deductions: of('deduction'), received: sum(paid), costs });
     const stage = cancelled ? 'cancelled' : t.closed_at ? 'closed' : t.ended_at ? 'delivered' : 'running';
+    const toReview = stage === 'delivered' ? stops.get(t.id)?.map(s => s.text) ?? [] : [];
     const missing = t.ended_at === null ? [] : stillMissing({
       cancelled, endedAt: t.ended_at, now, covered: coversTrip(t.started_at, t.ended_at, statements), diary: expensesOfTrip.some(e => e.diary && e.amount),
-      bhatta: t.bhatta, fuelState: t.fuel_state, due
+      bhatta: t.bhatta, fuelState: t.fuel_state, due, toReview: toReview.length > 0
     });
     return {
       ...t, stage, lines: more, earned, due, fee, spent,
       receipts: paid, expenses: expensesOfTrip, costs, toll_count: tolls.get(t.id)?.count ?? 0, tolls_to_check: tolls.get(t.id)?.to_check ?? 0,
       // A running trip has costs so far, but no profit. After that, `missing` says what the profit does not hold yet.
-      profit: stage === 'running' ? null : profit, estimated: isEstimated(t.fuel_state), missing, can_close: stage === 'delivered' && !missing.length,
+      profit: stage === 'running' ? null : profit, estimated: isEstimated(t.fuel_state), missing, to_review: toReview, can_close: stage === 'delivered' && !missing.length,
       tolls_until: t.ended_at && tollsUntil(t.ended_at),
+      proof_late: stage === 'delivered' && !t.proof_sent && daysSince(t.ended_at!) > proofDays,
       due_on: dueDate({ terms: t.due_terms, proofApproved: t.proof_approved })
     };
   });
 }
 async function oneTrip(q: Queryable, id: number) {
-  const [trip] = await loadTrips(q, id);
+  const [trip] = await loadTrips(q, { id });
   if (!trip) throw new Bad(NO_TRIP);
   return trip;
 }
 
-export const tripsPage = async (db: Db) => ({
-  trips: await loadTrips(db, null, true), trucks: await parkedTrucks(db),
+/** `review` is what is open on Needs review about the records, where a page has it already. */
+export const tripsPage = async (db: Db, review?: Item[]) => ({
+  trips: await loadTrips(db, { live: true, review: review ?? await recordItems(db, { truckIds: await unloadedTrucks(db) }) }), trucks: await parkedTrucks(db),
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
+
+/** The trucks with a trip that is still to be closed. */
+const unloadedTrucks = async (q: Queryable) => (await q.query<{ truck_id: number }>('SELECT DISTINCT truck_id FROM trip WHERE ended_at IS NOT NULL AND closed_at IS NULL AND cancel_place IS NULL ORDER BY truck_id')).rows.map(t => t.truck_id);
 
 function readPlace(value: unknown, message: string) {
   const place = text(value);
@@ -225,7 +236,8 @@ export const closeTrip = (db: Db, person: Person, id: number) => transact(db, pe
   if (trip.stage === 'running') throw new Bad('This trip is not unloaded yet.');
   if (trip.stage === 'cancelled') throw new Bad('A cancelled trip is not closed.');
   if (trip.stage === 'closed') throw new Bad('This trip is already closed.');
-  if (trip.missing.length) throw new Bad(`Cannot close yet. ${trip.missing.map(name => MISSING[name]).join('. ')}.`);
+  const [{ missing, to_review }] = await loadTrips(tx, { id, review: await recordItems(tx, { truckIds: [trip.truck_id] }) }) as [typeof trip];
+  if (missing.length) throw new Bad(`Cannot close yet. ${missing.map(name => name === 'review' ? to_review.join(' ') : `${MISSING[name]}.`).join(' ')}`);
   return save({ record: 'trip', id, values: { closed_at: thisMinute(), profit: trip.profit } });
 });
 

@@ -21,6 +21,7 @@ async function fleet(t: TestContext, start: object | null = START) {
 }
 const fuel = async (owner: Visitor) => (await owner.get('/api/fuel')).json;
 const trip = async (owner: Visitor, id: number) => (await owner.get('/api/trips')).json.trips.find((x: any) => x.id === id);
+const texts = (page: any) => page.review.map((i: any) => i.text).join('|');
 const used = async (owner: Visitor, id: number) => { const t = await trip(owner, id); return [t.fuel_milli, t.fuel_cost, t.fuel_km, t.fuel_state]; };
 
 test('a full refill corrects both trips since the last one, and the old figures stay in their history', async t => {
@@ -77,7 +78,7 @@ test('pump and payment gap, unusual price, tank size and odometer are each asked
     assert.equal(await asked(owner.post('/api/refills', { ...FILL, ...change }), message), key);
     assert.equal((await fuel(owner)).refills.length, 0);
     const { id } = await ok(owner.post('/api/refills', { ...FILL, ...change, [key]: true }));
-    assert.match((await fuel(owner)).refills[0].checks.join(), message);
+    assert.match(texts(await fuel(owner)), message);
     // The same figures are not asked about again, and quantity 0 takes the refill out.
     await ok(owner.put(`/api/refills/${id}`, { ...FILL, ...change }));
     await ok(owner.put(`/api/refills/${id}`, { ...FILL, quantity: '0' }));
@@ -179,7 +180,7 @@ test('a starting odometer that does not fit the trips is asked about', async t =
 
 test('a low odometer accepted at unloading is listed to check', async t => {
   const owner = await fleet(t);
-  assert.deepEqual((await fuel(owner)).trips.flatMap((x: any) => x.checks), []);
+  assert.doesNotMatch(texts(await fuel(owner)), /lower than/);
   await ok(owner.put('/api/trips/2', { ...LOAD, from: 'Town B', to: 'Town C', startedAt: '2026-01-07T18:30', endedAt: '2026-01-09T18:30', odometer: '1200', odometerOk: true }));
-  assert.match((await fuel(owner)).trips.flatMap((x: any) => x.checks).join(), /^Odometer 1,200 km is lower than 1,240 km/);
+  assert.match(texts(await fuel(owner)), /Odometer 1,200 km is lower than 1,240 km/);
 });

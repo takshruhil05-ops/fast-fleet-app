@@ -1,18 +1,20 @@
 // What Tata's gauge and odometer say about a truck: its fuel level, its refills, and the fuel a trip used. No database, network or page code.
 // Times are in milliseconds, fuel in thousandths (grams or millilitres), and the gauge in percent.
+import { USUAL, type Limits } from './limit-rules.js';
+
 const MIN = 60_000, HOUR = 60 * MIN;
-/** The limits of these rules, in one place so that they can become settings. */
-export const LIMITS = { refillRise: 5, windowMinutes: 15, gapMinutes: 30, liveKm: 500, liveFromKm: 100, billPercent: 10, firstBillPercent: 25, silentHours: 2 };
+/** The fixed limits of these rules. Those the owner can change are in `limit-rules.js`. */
+const FIXED = { windowMinutes: 15, gapMinutes: 30, liveKm: 500, liveFromKm: 100 };
 
 /** `seen` is when Tata last sent this same reading. A parked truck can repeat one for hours. */
 export type Reading = {
   id: number; at: number; received: number; seen: number; percent: number | null; capacity: number | null; odometer_km: number | null; ignition: boolean | null; speed: number | null;
 };
-type Gauged = Reading & { percent: number };
+export type Gauged = Reading & { percent: number };
 /** A refill that a person entered. */
 export type Bill = { id: number; at: number; quantity_milli: number };
 /** A refill as the gauge saw it: the last reading before it and the first one after. */
-type Rise = { before: Gauged; after: Gauged; percent: number };
+export type Rise = { before: Gauged; after: Gauged; percent: number };
 /** Fuel used on a trip: up to its first refill, then up to each next one, then to its end. */
 export type Use = { parts: number[]; estimated: boolean };
 
@@ -37,14 +39,14 @@ export function gaugePercent(level: number | null, capacity: number | null) {
   return percent !== null && percent <= 105 ? percent : null;
 }
 
-const median = (list: number[]) => {
+export const median = (list: number[]) => {
   const s = [...list].sort((a, b) => a - b), m = s.length >> 1;
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 };
 const stopped = (r: Reading) => r.ignition === false || r.speed === 0;
 /** A parked reading holds until it was last seen, but never past the next one. */
 const settleTimes = (rows: Reading[]) => rows.map((r, i) => ({ ...r, until: r.ignition === false && !r.speed ? Math.max(r.at, Math.min(r.seen, rows[i + 1]?.at ?? Infinity)) : r.at }));
-type Timed = ReturnType<typeof settleTimes>[number];
+export type Timed = ReturnType<typeof settleTimes>[number];
 const away = (r: Timed, t: number) => t < r.at ? r.at - t : Math.max(0, t - r.until);
 
 /** Drops a single wild reading that jumps away and straight back. */
@@ -54,9 +56,12 @@ const steady = <T extends Gauged>(rows: T[]) => rows.filter((r, i) => {
 });
 const drove = (e: Rise) => e.after.odometer_km !== null && e.before.odometer_km !== null ? e.after.odometer_km - e.before.odometer_km : 0;
 /** Up while the truck was being driven: more likely a closed cylinder that was opened than a pump. After a gap in the readings nobody can say, so that is a refill. */
-const whileDriving = (e: Rise) => e.after.at - e.before.at <= LIMITS.gapMinutes * MIN && drove(e) >= 1 && (e.after.at - e.before.at) / MIN - (drove(e) - 1) / 55 * 60 < 4;
+export const whileDriving = (e: Rise) => e.after.at - e.before.at <= FIXED.gapMinutes * MIN && drove(e) >= 1 && (e.after.at - e.before.at) / MIN - (drove(e) - 1) / 55 * 60 < 4;
 
-function findRises(rows: Gauged[]) {
+/** One new reading could be a glitch, so it waits for a second one, or for a parked reading to hold for ten minutes. */
+export const isHeld = (rows: Gauged[], i: number) => i < rows.length - 1 || rows[i]!.seen - rows[i]!.received >= 10 * MIN;
+
+export function findRises<T extends Gauged>(rows: T[], least: number) {
   const found: { from: number; to: number }[] = [], close = 20 * MIN;
   for (let i = 1; i < rows.length; i++) {
     if (rows[i]!.percent - rows[i - 1]!.percent < 1.5) continue;
@@ -65,15 +70,14 @@ function findRises(rows: Gauged[]) {
     const paused = last && rows[from]!.at - rows[last.to]!.at <= close && Math.abs((rows[from]!.odometer_km ?? 0) - (rows[last.to]!.odometer_km ?? 0)) <= 2;
     if (paused) last.to = i; else found.push({ from, to: i });
   }
-  // One new reading could be a glitch, so it waits for a second one, or for a parked reading to hold for ten minutes.
-  return found.filter(f => f.to < rows.length - 1 || rows[f.to]!.seen - rows[f.to]!.received >= 10 * MIN)
-    .map((f): Rise => ({ before: rows[f.from]!, after: rows[f.to]!, percent: rows[f.to]!.percent - rows[f.from]!.percent })).filter(e => e.percent >= LIMITS.refillRise);
+  return found.filter(f => isHeld(rows, f.to))
+    .map((f): Rise => ({ before: rows[f.from]!, after: rows[f.to]!, percent: rows[f.to]!.percent - rows[f.from]!.percent })).filter(e => e.percent >= least);
 }
 
 /** The last driving up to a time that readings followed closely, with the first reading it needed. */
 function watchedDriving(gauge: Gauged[], until: number) {
   let km = 0, fall = 0, i = gauge.findLastIndex(r => r.at <= until);
-  for (; i > 0 && km < LIMITS.liveKm; i--) {
+  for (; i > 0 && km < FIXED.liveKm; i--) {
     const a = gauge[i - 1]!, b = gauge[i]!, down = a.percent - b.percent;
     if (a.odometer_km === null || b.odometer_km === null || b.odometer_km < a.odometer_km || b.at - a.at > HOUR || down <= -1.5) continue;
     km += b.odometer_km - a.odometer_km; fall += down;
@@ -95,12 +99,12 @@ function pair(bills: Bill[], rises: Rise[]) {
 }
 
 /** `counts` says whether a rise at that time, with no bill, counts as a refill: only while the truck relies on Tata. */
-type Facts = { rows: Reading[]; bills: Bill[]; fuel: 'CNG' | 'Diesel'; fullTank: number | null; counts: (at: number) => boolean };
+type Facts = { rows: Reading[]; bills: Bill[]; fuel: 'CNG' | 'Diesel'; fullTank: number | null; counts: (at: number) => boolean; limits?: Limits };
 
 /** Everything the readings of one truck say, next to the refills entered for it. `rows` and `bills` are in order of time. */
-export function watchGauge({ rows: sent, bills, fuel, fullTank, counts }: Facts) {
+export function watchGauge({ rows: sent, bills, fuel, fullTank, counts, limits = USUAL }: Facts) {
   const rows = settleTimes(sent), gauge = steady(rows.filter((r): r is Timed & Gauged => r.percent !== null)), last = gauge.at(-1);
-  const capacity = last?.capacity ?? null, rises = findRises(gauge), { byBill, free } = pair(bills, rises);
+  const capacity = last?.capacity ?? null, rises = findRises(gauge, limits.refillRise), { byBill, free } = pair(bills, rises);
   // Until a real bill sets the scale: the full tank from Settings, or Tata's cylinder litres, which hold about 0.16 kg of CNG each.
   const full = fullTank ?? (capacity && capacity * (fuel === 'CNG' ? 160 : 1000)), guess = full && full / 100;
 
@@ -145,10 +149,10 @@ export function watchGauge({ rows: sent, bills, fuel, fullTank, counts }: Facts)
   function percentAt(t: number) {
     let from = -Infinity, to = Infinity;
     for (const f of fillings) if (f.at <= t) from = Math.max(from, f.ended); else to = Math.min(to, f.began);
-    const usable = gauge.filter(r => r.at >= from && r.at <= to), window = LIMITS.windowMinutes * MIN, close = usable.filter(r => away(r, t) <= window);
+    const usable = gauge.filter(r => r.at >= from && r.at <= to), window = FIXED.windowMinutes * MIN, close = usable.filter(r => away(r, t) <= window);
     if (close.length) return middle(close);
     const prev = usable.findLast(r => r.at <= t), next = usable.find(r => r.at > t), nearest = prev && next ? (away(prev, t) <= away(next, t) ? prev : next) : prev ?? next;
-    if (!nearest || (away(nearest, t) > LIMITS.gapMinutes * MIN && !stoodStill(t))) return null;
+    if (!nearest || (away(nearest, t) > FIXED.gapMinutes * MIN && !stoodStill(t))) return null;
     return middle(usable.filter(r => (r.at <= t) === (nearest.at <= t) && Math.abs(r.at - nearest.at) <= window));
   }
 
@@ -173,7 +177,7 @@ export function watchGauge({ rows: sent, bills, fuel, fullTank, counts }: Facts)
    * Leaves out refills, and gaps of more than an hour, because a refill could hide in one. */
   function live(until = Infinity) {
     const { km, fall } = watchedDriving(gauge, until), scale = scaleAt(until);
-    return scale && km >= LIMITS.liveFromKm && fall > 0 ? { km, mileage: km / (fall * scale) * 1000, estimated: !learned } : null;
+    return scale && km >= FIXED.liveFromKm && fall > 0 ? { km, mileage: km / (fall * scale) * 1000, estimated: !learned } : null;
   }
 
   function odometerAt(t: number) {
@@ -181,42 +185,45 @@ export function watchGauge({ rows: sent, bills, fuel, fullTank, counts }: Facts)
     return nearest && (away(nearest, t) <= 20 * MIN || stoodStill(t)) ? nearest.odometer_km : null;
   }
 
-  /** Says how a bill disagrees with the gauge, or null when it does not. */
-  function check(b: Bill, unit: string) {
+  /** Says how a bill disagrees with the gauge, or null when it does not. `more`: more was billed than went in. */
+  function check(b: Bill, unit: string): { more: boolean; text: string } | null {
     const kilos = (milli: number) => `${(milli / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} ${unit}`, known = before.get(b.id), scale = known ?? guess, rise = riseOf(b), quantity = billed(b);
     if (!scale) return null;
     if (rise !== null) {
-      const shown = rise * scale, off = (shown / quantity - 1) * 100, limit = known ? LIMITS.billPercent : LIMITS.firstBillPercent;
-      if (off < -limit) return `${kilos(quantity)} billed, but only about ${kilos(shown)} went in. Possible cause: wrong bill or wrong entry.`;
-      return off > limit ? `${kilos(quantity)} entered, but about ${kilos(shown)} went in. Possible cause: wrong entry or closed cylinder.` : null;
+      const shown = rise * scale, off = (shown / quantity - 1) * 100, limit = known ? limits.billPercent : limits.firstBillPercent;
+      if (off < -limit) return { more: true, text: `${kilos(quantity)} billed, but only about ${kilos(shown)} went in. Possible cause: wrong bill or wrong entry.` };
+      return off > limit ? { more: false, text: `${kilos(quantity)} entered, but about ${kilos(shown)} went in. Possible cause: wrong entry or closed cylinder.` } : null;
     }
-    const near = (r: Timed) => away(r, b.at) <= MATCH, seen = !byBill.has(b.id) && b.quantity_milli > scale * LIMITS.refillRise * 2
+    const near = (r: Timed) => away(r, b.at) <= MATCH, seen = !byBill.has(b.id) && b.quantity_milli > scale * limits.refillRise * 2
       && gauge.some(r => r.at <= b.at && near(r)) && gauge.some(r => r.at > b.at && near(r)) && Math.max(last!.at, last!.until) >= b.at + MATCH;
-    return seen ? `${kilos(b.quantity_milli)} entered, but fuel did not rise. Possible cause: wrong amount, time or bill.` : null;
+    return seen ? { more: true, text: `${kilos(b.quantity_milli)} entered, but fuel did not rise. Possible cause: wrong amount, time or bill.` } : null;
   }
 
   return {
-    scaleAt, learned, detected, moving, percentAt, useOf, live, odometerAt, check, last: rows.at(-1) ?? null,
+    /** Every reading with a level, without wild ones. */
+    rows: gauge as Gauged[],
+    /** By refill entered: what the gauge saw of it. */
+    seen: byBill as ReadonlyMap<number, Rise>, scaleAt, learned, detected, moving, percentAt, useOf, live, odometerAt, check, last: rows.at(-1) ?? null,
     level: last ? { at: last.at, percent: last.percent, quantity_milli: guess === null ? null : Math.round(last.percent * scaleAt(last.at)!) } : null
   };
 }
 
 /** Which old readings to keep: one an hour, all that decide the level at these moments or at a refill, and the driving that the mileage at the times in `learned` came from. */
-export function keepers(sent: Reading[], moments: number[], learned: number[]) {
+export function keepers(sent: Reading[], moments: number[], learned: number[], refillRise = USUAL.refillRise) {
   const rows = settleTimes(sent), gauge = steady(rows.filter((r): r is Timed & Gauged => r.percent !== null)), good = new Set(gauge.map(r => r.id));
-  const kept = new Set<number>(), hours = new Set<number>(), window = LIMITS.windowMinutes * MIN;
+  const kept = new Set<number>(), hours = new Set<number>(), window = FIXED.windowMinutes * MIN;
   for (const r of gauge) { const hour = Math.floor(r.at / HOUR); if (!hours.has(hour)) { hours.add(hour); kept.add(r.id); } }
-  const around = [...moments, ...findRises(gauge).flatMap(e => [e.before.at, e.after.at])];
+  const around = [...moments, ...findRises(gauge, refillRise).flatMap(e => [e.before.at, e.after.at])];
   for (const t of around) {
     const prev = rows.findLast(r => r.at <= t && good.has(r.id)), next = rows.find(r => r.at > t && good.has(r.id));
     for (const r of rows) if (away(r, t) <= HOUR || [prev, next].some(n => n && Math.abs(r.at - n.at) <= window)) kept.add(r.id);
   }
   for (const until of learned) { const { from } = watchedDriving(gauge, until); for (const r of rows) if (r.at >= from && r.at <= until) kept.add(r.id); }
   // With readings left out, a slow rise can look like a sudden one. Those are kept whole.
-  const real = findRises(gauge), known = (e: Rise) => real.some(r => r.before.at <= e.after.at && r.after.at >= e.before.at);
+  const real = findRises(gauge, refillRise), known = (e: Rise) => real.some(r => r.before.at <= e.after.at && r.after.at >= e.before.at);
   for (let more = true; more;) {
     more = false;
-    for (const e of findRises(gauge.filter(r => kept.has(r.id)))) if (!known(e))
+    for (const e of findRises(gauge.filter(r => kept.has(r.id)), refillRise)) if (!known(e))
       for (const r of gauge) if (r.at > e.before.at && r.at < e.after.at && !kept.has(r.id)) { kept.add(r.id); more = true; }
   }
   return kept;

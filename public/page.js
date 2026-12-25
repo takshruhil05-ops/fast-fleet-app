@@ -49,8 +49,8 @@ export const openDetails = (title, ...content) => show(el('div', {}, formTop(tit
 
 /** Opens a form in a window over the page. `save` gets the typed values; its error, if any, is shown in the form.
  * If something looks wrong but may be right, the form asks, and the second answer saves again with that question's key. */
-export function openForm({ title, fields, extra, save, action = 'Save', leave }) {
-  const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: 'go' }, action), ask = el('div', { className: 'ask' });
+export function openForm({ title, fields, extra, save, action = 'Save', actionClass = 'go', leave }) {
+  const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: actionClass }, action), ask = el('div', { className: 'ask' });
   let agreed = {}; // the questions already answered for this entry
   const form = el('form', { noValidate: true },
     formTop(title, leave),

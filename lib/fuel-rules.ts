@@ -1,5 +1,6 @@
 // The fuel each trip used and what it cost, by Tata's figure or by mileage, and the checks on a refill. No database, network or page code.
 // Money is in paise; fuel is in thousandths, so grams of CNG or millilitres of diesel. Figures are rounded only when saved or shown.
+import type { Limits } from './limit-rules.js';
 import { rupees } from './read.ts';
 import type { Use } from './tata-rules.ts';
 
@@ -111,7 +112,12 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
     short: lowest < -1,
     bought: { quantity: counted.reduce((sum, r) => sum + r.quantity_milli, 0), value: counted.reduce((sum, r) => sum + r.amount, 0) },
     /** By refill: the mileage of the stretch that a full refill ended. */
-    mileages: new Map(stretches.map(s => [placed[s.to]!.refill!.id, s.mileage]))
+    mileages: new Map(stretches.map(s => [placed[s.to]!.refill!.id, s.mileage])),
+    /** From one full refill to the next, with the average of up to five stretches before it. */
+    stretches: stretches.map((s, i) => {
+      const earlier = stretches.slice(Math.max(0, i - STRETCHES), i), sum = (key: 'km' | 'quantity') => earlier.reduce((all, e) => all + e[key], 0);
+      return { refill: placed[s.to]!.refill!.id, from: placed[s.from]?.at ?? start.at, to: placed[s.to]!.at, km: s.km, quantity: s.quantity, sure: s.sure, usual: earlier.length ? sum('km') / sum('quantity') * 1000 : null };
+    })
   };
 }
 
@@ -127,7 +133,6 @@ export function balanceOf(start: Start, { trips, outside, bought }: ReturnType<t
 /** The price of one kg or litre. */
 export const priceOf = (amount: number, milli: number) => amount / milli * 1000;
 
-const GAP = 10_00, PRICE_CHANGE = 0.15;
 export type Odometer = { at: string; km: number };
 /** Something about an entry that may be a mistake. `key` answers "save it anyway". */
 export type Check = { key: string; text: string };
@@ -145,10 +150,10 @@ export function odometerCheck(others: Odometer[], at: string, reading: number | 
 
 type Entered = { at: string; quantity_milli: number; pump_amount: number; paid_amount: number; odometer_km: number | null };
 /** `lastPrice` is the truck's last price for one kg or litre before this refill. `odometers` leaves out this refill's own. */
-export function refillChecks(r: Entered, known: { unit: string; fullTank: number | null; lastPrice: number | null; odometers: Odometer[] }): Check[] {
-  const price = priceOf(r.pump_amount, r.quantity_milli), { unit, fullTank, lastPrice } = known, found: (Check | null)[] = [];
-  if (Math.abs(r.pump_amount - r.paid_amount) > GAP) found.push({ key: 'gapOk', text: `Pump ${rupees(r.pump_amount)}, paid ${rupees(r.paid_amount)}.` });
-  if (lastPrice && Math.abs(price - lastPrice) > lastPrice * PRICE_CHANGE + 1e-6)
+export function refillChecks(r: Entered, known: { unit: string; fullTank: number | null; lastPrice: number | null; odometers: Odometer[]; limits: Pick<Limits, 'pumpGap' | 'pricePercent'> }): Check[] {
+  const price = priceOf(r.pump_amount, r.quantity_milli), { unit, fullTank, lastPrice, limits } = known, found: (Check | null)[] = [];
+  if (Math.abs(r.pump_amount - r.paid_amount) > limits.pumpGap * 100) found.push({ key: 'gapOk', text: `Pump ${rupees(r.pump_amount)}, paid ${rupees(r.paid_amount)}.` });
+  if (lastPrice && Math.abs(price - lastPrice) > lastPrice * limits.pricePercent / 100 + 1e-6)
     found.push({ key: 'priceOk', text: `${rupees(Math.round(price))} per ${unit}, last time ${rupees(Math.round(lastPrice))}.` });
   if (fullTank && r.quantity_milli > fullTank) found.push({ key: 'tankOk', text: `${r.quantity_milli / 1000} ${unit} is more than the full tank, ${fullTank / 1000} ${unit}.` });
   found.push(odometerCheck(known.odometers, r.at, r.odometer_km));

@@ -1,5 +1,6 @@
 // Reads the bank's FASTag statement and matches tolls to trips. Money is in paise. No database, network or page code.
 import { Bad } from './bad.ts';
+import { USUAL } from './limit-rules.js';
 import { tollsUntil } from './trip-money.js';
 
 /** 'unclear' is a row with unfamiliar wording. A person says whether it is a toll, a refund, or not a cost. */
@@ -70,12 +71,17 @@ export const COST_SIGN: Record<TollKind, 1 | -1 | 0> = { toll: 1, adjustment: 1,
 export type Check = 'change' | 'none' | 'moved';
 /** A trip, or idle time when `id` is null. Trips come first, so that a trip wins where the two overlap. */
 export type Span = { id: number | null; started_at: string; ended_at: string | null };
-const NEAR_CHANGE = 30 * 60_000;
+/** How close to a trip change is too close to be sure, in minutes. */
+const NEAR = USUAL.tollMinutes;
+const apart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b));
+
+/** The trips that began or ended close to a toll. */
+export const tripsAround = (at: string, trips: Span[], minutes = NEAR) => trips.flatMap(t => t.id !== null && [t.started_at, t.ended_at].some(change => change && apart(change, at) <= minutes * 60_000) ? [t.id] : []);
 
 /** The trip a truck was on when it passed a toll. `trips` are that truck's. Idle time explains a toll on no trip. */
-export function matchToll(at: string, trips: Span[]): { tripId: number | null; check: Check | null } {
+export function matchToll(at: string, trips: Span[], minutes = NEAR): { tripId: number | null; check: Check | null } {
   const during = trips.find(t => t.started_at <= at && (!t.ended_at || at < t.ended_at)), tripId = during?.id ?? null;
-  const near = trips.some(t => t.id !== null && [t.started_at, t.ended_at].some(change => change && Math.abs(Date.parse(change) - Date.parse(at)) <= NEAR_CHANGE));
+  const near = tripsAround(at, trips, minutes).length > 0;
   return { tripId, check: near ? 'change' : during ? null : 'none' };
 }
 
@@ -83,20 +89,20 @@ export function matchToll(at: string, trips: Span[]): { tripId: number | null; c
 export type Place = { tripId: number | null; autoTripId: number | null; check: Check | null; settled: string | null };
 
 /** What a person's answer rested on: what the times said, and the end of the chosen trip that the toll lies beyond. */
-function basis(at: string, trips: Span[], tripId: number | null) {
-  const { tripId: auto, check } = matchToll(at, trips), chosen = tripId === null ? undefined : trips.find(t => t.id === tripId);
+function basis(at: string, trips: Span[], tripId: number | null, minutes: number) {
+  const { tripId: auto, check } = matchToll(at, trips, minutes), chosen = tripId === null ? undefined : trips.find(t => t.id === tripId);
   const edge = !chosen ? null : at < chosen.started_at ? chosen.started_at : chosen.ended_at && at >= chosen.ended_at ? chosen.ended_at : null;
   return [auto, check, edge].map(part => part ?? '-').join(' ');
 }
 /** A person's answer: a trip, or none for the truck's own cost. */
-export const settle = (at: string, trips: Span[], tripId: number | null): Place => (
-  { tripId, autoTripId: matchToll(at, trips).tripId, check: null, settled: basis(at, trips, tripId) });
+export const settle = (at: string, trips: Span[], tripId: number | null, minutes = NEAR): Place => (
+  { tripId, autoTripId: matchToll(at, trips, minutes).tripId, check: null, settled: basis(at, trips, tripId, minutes) });
 
 /** Places a toll again after the trips changed. A person's answer is never replaced while its trip is on the truck; if the trips now say something new, it is asked about again. */
-export function updatePlace(at: string, trips: Span[], was?: Pick<Place, 'tripId' | 'settled'>): Place {
-  const { tripId, check } = matchToll(at, trips);
+export function updatePlace(at: string, trips: Span[], was?: Pick<Place, 'tripId' | 'settled'>, minutes = NEAR): Place {
+  const { tripId, check } = matchToll(at, trips, minutes);
   if (!was?.settled || (was.tripId !== null && !trips.some(t => t.id === was.tripId))) return { tripId, autoTripId: tripId, check, settled: null };
-  const stands = tripId === was.tripId || basis(at, trips, was.tripId) === was.settled;
+  const stands = tripId === was.tripId || basis(at, trips, was.tripId, minutes) === was.settled;
   return { tripId: was.tripId, autoTripId: tripId, check: stands ? null : 'moved', settled: was.settled };
 }
 

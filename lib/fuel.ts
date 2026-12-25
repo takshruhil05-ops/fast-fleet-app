@@ -4,12 +4,19 @@ import type { Db, Queryable } from './db.ts';
 import { readPaidBy, readPayer, type PaidBy, type Trip } from './expenses.ts';
 import { balanceOf, ledger, odometerCheck, priceOf, refillChecks, sayDay, type FuelState, type TripFuel, type Odometer, type Start } from './fuel-rules.ts';
 import type { Person } from './people.ts';
+import { gaugeAlerts, silences } from './fuel-alerts.ts';
+import { loadLimits } from './limits.ts';
 import { loadReadings, lastAnswer } from './readings.ts';
-import { LIMITS, sameRefill, watchGauge } from './tata-rules.ts';
-import { needMoney, readId, readMoney, readOdometer, readQuantity, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
+import { openItems, reviewItem, type Item } from './review-items.ts';
+import { sameRefill, watchGauge } from './tata-rules.ts';
+import { needMoney, readId, readMoney, readOdometer, readQuantity, readReason, readTime, rupees, text, thisMinute, today, type Input } from './read.ts';
 import { history, latestChanges, refuseOldForm, transact, type Save } from './records.ts';
 
 const NO_TRUCK = 'That truck was not found.', SAME_WITHIN = 24 * 3_600_000;
+/** Tata was asked this often in a gap of half an hour or more, so the app was not off. */
+const ASKED_OFTEN = 5;
+/** Time enough to drive the distance a truck's own mileage is learned from. */
+const LEARN_FOR = 12 * 24 * 3_600_000;
 type StartRow = Start & { id: number; truck_id: number };
 type Refill = {
   id: number; truck_id: number; filled_at: string; quantity_milli: number; pump_amount: number; paid_amount: number; full: boolean;
@@ -31,16 +38,16 @@ async function loadTruck(q: Queryable, id: number, moved?: number) {
   const refills = (await q.query<Refill>('SELECT * FROM refill WHERE truck_id = $1 AND quantity_milli > 0 ORDER BY filled_at, id', [id])).rows;
   const trips = (await q.query<FuelTrip>(
     `SELECT id, truck_id, driver_id, from_place, to_place, started_at, ended_at, odometer_km, fuel_milli, fuel_cost, fuel_km, fuel_state, fuel_by, tata
-     FROM trip WHERE truck_id = $1 ORDER BY started_at, id`, [id])).rows;
-  if (!truck.tata_from && !trips.some(t => t.tata)) return { truck, start, refills, trips, gauge: null };
+     FROM trip WHERE truck_id = $1 ORDER BY started_at, id`, [id])).rows, limits = await loadLimits(q);
+  if (!truck.tata_from && !trips.some(t => t.tata)) return { truck, start, refills, trips, limits, gauge: null };
   const since = truck.tata_from ? Date.parse(truck.tata_from) : Infinity, until = truck.tata_until ? Date.parse(truck.tata_until) : Infinity;
-  const gauge = watchGauge({
-    rows: await loadReadings(q, truck.registration), bills: refills.filter(r => r.id !== moved).map(billOf), fuel: truck.fuel, fullTank: truck.full_tank_milli,
-    counts: at => (at >= since && at <= until) || trips.some(t => t.tata && at > Date.parse(t.started_at) && (!t.ended_at || at <= Date.parse(t.ended_at)))
-  });
+  const all = await loadReadings(q, truck.registration), counts = (at: number) => (at >= since && at <= until) || trips.some(t => t.tata && at > Date.parse(t.started_at) && (!t.ended_at || at <= Date.parse(t.ended_at)));
+  const gauge = { all, counts, ...watchGauge({
+    rows: all, limits, counts, bills: refills.filter(r => r.id !== moved).map(billOf), fuel: truck.fuel, fullTank: truck.full_tank_milli
+  }) };
   for (const r of refills) { r.odometer_by_tata = r.odometer_km === null; r.odometer_km ??= gauge.odometerAt(Date.parse(r.filled_at)); }
   for (const t of trips) if (t.tata && t.ended_at) t.odometer_km ??= gauge.odometerAt(Date.parse(t.ended_at));
-  return { truck, start, refills, trips, gauge };
+  return { truck, start, refills, trips, limits, gauge };
 }
 type Records = Awaited<ReturnType<typeof loadTruck>>;
 
@@ -48,7 +55,7 @@ type Records = Awaited<ReturnType<typeof loadTruck>>;
 function foundRefills({ start, refills, gauge }: Records) {
   return (gauge?.detected ?? []).map((d, i) => {
     const at = new Date(d.at).toISOString(), last = refills.findLast(r => r.filled_at <= at && (!start || r.filled_at > start.at));
-    return { id: -1 - i, at, quantity_milli: d.quantity_milli, amount: Math.round(d.quantity_milli / 1000 * (last ? priceOf(last.paid_amount, last.quantity_milli) : start?.price ?? 0)), odometer_km: d.odometer_km, full: false, detected: true };
+    return { id: -1 - i, at, percent: d.rise.percent, quantity_milli: d.quantity_milli, amount: Math.round(d.quantity_milli / 1000 * (last ? priceOf(last.paid_amount, last.quantity_milli) : start?.price ?? 0)), odometer_km: d.odometer_km, full: false, detected: true };
   });
 }
 
@@ -106,9 +113,9 @@ export async function askAboutOdometer(tx: Queryable, input: Input, truckId: num
 }
 
 function checksOf(records: Records, refill: Omit<Refill, 'id'> & { id?: number }) {
-  const last = records.refills.findLast(r => r.id !== refill.id && r.filled_at <= refill.filled_at), { truck, start } = records;
+  const last = records.refills.findLast(r => r.id !== refill.id && r.filled_at <= refill.filled_at), { truck, start, limits } = records;
   return refillChecks({ ...refill, at: refill.filled_at }, {
-    unit: unitOf(truck), fullTank: truck.full_tank_milli, odometers: odometers(records, { refill: refill.id }),
+    limits, unit: unitOf(truck), fullTank: truck.full_tank_milli, odometers: odometers(records, { refill: refill.id }),
     lastPrice: last ? priceOf(last.pump_amount, last.quantity_milli) : start && start.at <= refill.filled_at ? start.price : null
   });
 }
@@ -186,39 +193,116 @@ export async function startHistory(db: Db, truckId: number) {
   return start ? history(db, 'fuel_start', start.id) : [];
 }
 
+/** What the readings, refills and odometers of one truck say that a person should look at. `readAt` is when Tata last answered. */
+async function itemsOf(q: Queryable, records: Records, readAt: string | null): Promise<Item[]> {
+  const { truck, start, refills, trips, gauge, limits } = records, result = ledgerOf(records), unit = unitOf(truck), truck_id = truck.id, items: Item[] = [];
+  const add = (item: Omit<Parameters<typeof reviewItem>[0], 'truck_id'>) => { items.push(reviewItem({ truck_id, ...item })); };
+  const said = (milli: number) => `${(milli / 1000).toLocaleString('en-IN', { maximumFractionDigits: Math.abs(milli) < 10_000 ? 1 : 0 })} ${truck.fuel === 'Diesel' ? 'litres' : 'kg'}`;
+  const enterBill = (at: string | number): [string, string] => ['Enter the bill', `/fuel?${new URLSearchParams({ bill: String(truck_id), at: new Date(at).toISOString() })}`];
+  const opened = truck.fuel === 'CNG' ? 'Possible cause: closed cylinder opened.' : 'Possible cause: refill missing.';
+
+  if (!start) add({ kind: 'start', key: [truck_id], group: 2, stops: true, trip_ids: trips.slice(0, 1).map(t => t.id), from: trips[0]?.started_at ?? refills[0]?.filled_at ?? today(), when: '', text: 'Starting fuel and odometer missing.', fix: ['Enter starting fuel', `/fuel?start=${truck_id}`] });
+  else if (result && result.short) {
+    const left = balanceOf(start, result).left.quantity;
+    add({ kind: 'short', key: [truck_id], figures: [refills.length], group: 2, from: start.at, when: '', text: `${left <= -100 ? `${said(-left)} more` : 'More'} fuel used than the tank had. Possible cause: refill missing or rough mileage too low.`, fix: ['Open Fuel', '/fuel'] });
+  }
+
+  const doubtful = new Set<number>(); // rises found as refills that are more likely a cylinder being opened
+  if (gauge) {
+    const thinned = (await q.query<{ before: string }>('SELECT before FROM tata_thinned WHERE registration = $1', [truck.registration])).rows[0];
+    // Old readings are thinned, so what they show is no longer certain. The days after that are only there to learn the truck's mileage from.
+    const since = thinned ? Date.parse(thinned.before) + LEARN_FOR : -Infinity, judged = (at: number) => at >= since && gauge.counts(at);
+    const rough = start ? start.rough_m_per_unit / 1000 : gauge.live()?.mileage ?? null;
+    const alerts = gaugeAlerts({ rows: gauge.rows, fuel: truck.fuel, limits, scaleAt: gauge.scaleAt, kmPerUnit: rough }).filter(a => judged(a.from));
+    for (const a of alerts) {
+      const base = { key: [truck_id, a.from], group: 1 as const, stops: true, from: a.from, to: a.to };
+      if (a.kind === 'loss') add({ ...base, kind: 'loss', figures: [a.to, Math.round(a.percent), a.km], text: a.km < 1 ? `${said(a.milli)} fuel gone while parked. Possible cause: theft, engine left running${truck.fuel === 'CNG' ? ' or cylinder valve opened' : ' or leak'}.`
+        : `${said(a.milli)} extra fuel used in ${a.km.toLocaleString('en-IN')} km. Possible cause: theft${truck.fuel === 'CNG' ? ', heavy load or cylinder valve opened' : ' or heavy load'}.` });
+      // This one grows with every reading, so it returns only once it is clearly worse.
+      if (a.kind === 'fast') add({ ...base, kind: 'fast', figures: [Math.floor(a.percent / 20)], text: `${said(a.milli)} used in ${a.km.toLocaleString('en-IN')} km, ${a.times.toLocaleString('en-IN', { maximumFractionDigits: 1 })} times the usual. Possible cause: closed cylinder or heavy load.` });
+      if (a.kind !== 'rise') continue;
+      const billed = refills.find(r => gauge.seen.get(r.id)?.before.at === a.from), rose = { ...base, kind: 'rise', figures: [Math.round(a.percent)], from: a.to, to: a.to, fix: enterBill(a.to) };
+      if (billed) add({ ...rose, figures: [billed.quantity_milli], refill_id: billed.id, from: billed.filled_at, to: billed.filled_at, text: `${said(billed.quantity_milli)} billed, but no refill seen. Possible cause: wrong bill${truck.fuel === 'CNG' ? ' or closed cylinder opened' : ''}.`, fix: openRefill(billed.id) });
+      else if (a.moving) add({ ...rose, text: `Fuel rose ${said(a.milli)} while driving. ${opened}` });
+      else if (a.percent < limits.refillRise) add({ ...rose, text: `Fuel rose ${said(a.milli)} without a refill. ${opened}` });
+      else { doubtful.add(a.to); add({ ...rose, text: `${said(a.milli)} refill may not be real. ${opened}` }); }
+    }
+    for (const gap of silences(gauge.all, limits)) {
+      if (!judged(gap.from)) continue;
+      const { n } = (await q.query<{ n: number }>('SELECT count(*)::int AS n FROM tata_call WHERE status IN (200, 207) AND NOT login AND at > $1 AND at < $2', [new Date(gap.from + 5 * 60_000).toISOString(), new Date(gap.until - 60_000).toISOString()])).rows[0]!;
+      if (n >= ASKED_OFTEN) add({ kind: 'silence', key: [truck_id, gap.from], figures: [gap.to, gap.km], group: 1, stops: true, from: gap.from, to: gap.to, text: `No Tata data for ${gap.km.toLocaleString('en-IN')} km. Possible cause: tracker unplugged or no network.` });
+    }
+    // A parked truck sends nothing new, so only one with its engine on can be silent.
+    if (isSilent(records, readAt)) add({ kind: 'silent', key: [truck_id], figures: [gauge.last!.at], group: 2, from: gauge.last!.at, text: `No Tata data for ${limits.silentHours} hours. Possible cause: tracker unplugged or no network.` });
+    for (const f of foundRefills(records)) if ((!start || f.at > start.at) && !doubtful.has(Date.parse(f.at)))
+      add({ kind: 'found', key: [truck_id, Date.parse(f.at)], figures: [Math.round(f.percent)], group: 2, stops: true, from: f.at, text: `${said(f.quantity_milli)} refill found.`, fix: enterBill(f.at) });
+    const lost = alerts.filter(a => a.kind === 'loss');
+    for (const t of trips) if (t.ended_at && t.fuel_by === 'tata' && t.fuel_milli && t.fuel_km && t.fuel_km >= 100 && judged(Date.parse(t.ended_at))) {
+      const from = Date.parse(t.started_at), to = Date.parse(t.ended_at), usual = gauge.live(from)?.mileage ?? (result?.learned ? result.average : null);
+      // A loss has its own line, so only the rest is judged here.
+      const used = t.fuel_milli - lost.filter(l => l.from >= from && l.to <= to).reduce((sum, l) => sum + l.milli, 0);
+      if (usual) lowMileage({ kind: 'mileage-trip', id: t.id, trip_ids: [t.id], from, to, km: t.fuel_km, quantity: used, usual, fix: openTrip(t.id) });
+    }
+  } else for (const s of result?.stretches ?? []) if (s.usual) lowMileage({ kind: 'mileage-refill', id: s.refill, trip_ids: null, from: s.from, to: s.to, km: s.km, quantity: s.quantity, usual: s.usual, fix: openRefill(s.refill) });
+  function lowMileage({ kind, id, trip_ids, from, to, km, quantity, usual, fix }: { kind: string; id: number; trip_ids: number[] | null; from: Item['at'] | number; to: Item['at'] | number; km: number; quantity: number; usual: number; fix: [string, string] }) {
+    if (quantity <= 0 || km / quantity * 1000 >= usual * (1 - limits.mileagePercent / 100)) return;
+    add({ kind, key: [id], figures: [Math.round(quantity / 1000), Math.round(km)], group: 2, trip_ids, from, to, text: `${said(quantity - km / usual * 1000)} extra fuel used in ${Math.round(km).toLocaleString('en-IN')} km. Possible cause: theft, heavy load or wrong entry.`, fix });
+  }
+
+  for (const r of refills) {
+    const about = { group: 2 as const, stops: true, from: r.filled_at, refill_id: r.id, fix: openRefill(r.id) }, against = gauge?.check(billOf(r), unit);
+    for (const c of checksOf(records, r)) add({ ...about, kind: c.key, key: ['refill', r.id], figures: [c.text], ...(c.key === 'gapOk' && { group: 1 as const }), text: c.text });
+    if (against) add({ ...about, kind: 'bill', key: [r.id], figures: [against.text], group: against.more ? 1 : 2, text: against.text });
+    if (r.odometer_km === null) add({ ...about, kind: 'odometer', key: ['refill', r.id], text: 'Odometer missing.' });
+    if (r.paid_by === 'unknown' && r.paid_amount) add({ ...about, kind: 'payer', key: ['refill', r.id], figures: [r.paid_amount], group: 4, stops: false, text: `${rupees(r.paid_amount)} refill: not known who paid.` });
+  }
+  for (const t of trips) if (t.ended_at) {
+    const about = { kind: 'odometer', key: ['trip', t.id], group: 2 as const, stops: true, trip_ids: [t.id], from: t.ended_at, fix: openTrip(t.id) };
+    // Only a reading lower than an earlier one: a higher one is reported by the later entry that shows it.
+    const low = odometerCheck(odometers(records, { trip: t.id }).filter(o => o.at <= t.ended_at!), t.ended_at, t.odometer_km);
+    if (low) add({ ...about, figures: [low.text], text: low.text });
+    if (t.odometer_km === null) add({ ...about, text: 'Odometer missing.' });
+  }
+  return items;
+}
+const openRefill = (id: number): [string, string] => ['Open refill', `/fuel?refill=${id}`], openTrip = (id: number): [string, string] => ['Open trip', `/trips?trip=${id}`];
+const isSilent = ({ gauge, limits }: Records, readAt: string | null) => Boolean(gauge?.last?.ignition && readAt && Date.parse(readAt) - gauge.last.at > limits.silentHours * 3_600_000);
+
+/** Everything to look at about the fuel of these trucks. */
+export async function fuelItems(q: Queryable, truckIds: number[]) {
+  const readAt = await lastAnswer(q), items: Item[] = [];
+  for (const id of truckIds) items.push(...await itemsOf(q, await loadTruck(q, id), readAt));
+  return items;
+}
+
+/** `items` is everything to look at, also what was checked already; `review` is what is still open. */
 export async function fuelPage(db: Db) {
   const ids = (await db.query<{ id: number }>('SELECT id FROM truck ORDER BY id')).rows, latest = await latestChanges(db, ['refill', 'fuel_start']), answered = await lastAnswer(db);
   const all = await Promise.all(ids.map(({ id }) => loadTruck(db, id)));
   const perTruck = all.map(records => {
-    const { truck, start, refills, trips, gauge } = records, result = ledgerOf(records, true), last = gauge?.last;
+    const { truck, start, refills, trips, gauge } = records, result = ledgerOf(records, true);
     return {
       truck: {
         ...truck, start: start ? { ...start, version: latest('fuel_start', start.id) } : null,
         ...(start && result && { price: Math.round(result.tank.price), average: result.average, learned: result.learned, short: result.short, balance: balanceOf(start, result) }),
         tata: truck.tata_from && !truck.tata_until && gauge ? {
           at: gauge.level && new Date(gauge.level.at).toISOString(), percent: gauge.level?.percent ?? null, quantity_milli: gauge.level?.quantity_milli ?? null, learned: gauge.learned, live: gauge.live(),
-          // A parked truck sends nothing new, so only one with its engine on can be silent.
-          silent: Boolean(last?.ignition && answered && Date.parse(answered) - last.at > LIMITS.silentHours * 3_600_000)
+          silent: isSilent(records, answered) && records.limits.silentHours
         } : null
       },
       // Not from the live figures: those end a running trip at Tata's last reading, so what came after would look idle.
       idle: (ledgerOf(records)?.idle ?? []).map(part => ({ ...part, truck_id: truck.id })),
       found: foundRefills(records).filter(f => !start || f.at > start.at).map(f => ({ truck_id: truck.id, at: f.at, quantity_milli: f.quantity_milli, odometer_km: f.odometer_km })),
-      moving: (gauge?.moving ?? []).map(e => ({ truck_id: truck.id, at: new Date(e.after.at).toISOString(), rise_milli: gauge!.scaleAt(e.after.at) === null ? null : Math.round(e.percent * gauge!.scaleAt(e.after.at)!) })),
-      // Only a reading lower than an earlier one: a higher one is reported by the later entry that shows it.
-      trips: trips.map(t => {
-        const check = t.ended_at && odometerCheck(odometers(records, { trip: t.id }).filter(o => o.at <= t.ended_at!), t.ended_at, t.odometer_km);
-        return { ...t, ...(!t.ended_at && soFar(result?.trips.get(t.id))), checks: check ? [check.text] : [] };
-      }),
+      trips: trips.map(t => ({ ...t, ...(!t.ended_at && soFar(result?.trips.get(t.id))) })),
       refills: refills.map(r => ({
-        ...r, version: latest('refill', r.id), mileage: result?.mileages.get(r.id) ?? null, counted: Boolean(start && r.filled_at > start.at),
-        checks: [...checksOf(records, r).map(c => c.text), ...(r.odometer_km === null ? ['Odometer missing.'] : []), ...[gauge?.check(billOf(r), unitOf(truck))].filter(c => c != null)]
+        ...r, version: latest('refill', r.id), mileage: result?.mileages.get(r.id) ?? null, counted: Boolean(start && r.filled_at > start.at)
       }))
     };
   });
+  const items = (await Promise.all(all.map(records => itemsOf(db, records, answered)))).flat();
   return {
-    trucks: perTruck.map(p => p.truck),
-    idle: perTruck.flatMap(p => p.idle), found: perTruck.flatMap(p => p.found), moving: perTruck.flatMap(p => p.moving),
+    items, review: await openItems(db, items), trucks: perTruck.map(p => p.truck),
+    idle: perTruck.flatMap(p => p.idle), found: perTruck.flatMap(p => p.found),
     refills: perTruck.flatMap(p => p.refills).sort((a, b) => b.filled_at.localeCompare(a.filled_at) || b.id - a.id),
     trips: perTruck.flatMap(p => p.trips).sort((a, b) => b.started_at.localeCompare(a.started_at) || b.id - a.id),
     drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows

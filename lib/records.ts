@@ -5,7 +5,7 @@ import type { Person } from './people.ts';
 import { updateProfits } from './profit.ts';
 
 /** Table names. They go straight into SQL, so they never come from what a person typed. */
-export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start' | 'statement' | 'top_up' | 'fastag' | 'toll' | 'salary' | 'driver_money' | 'monthly_cost' | 'idle_period';
+export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start' | 'statement' | 'top_up' | 'fastag' | 'toll' | 'salary' | 'driver_money' | 'monthly_cost' | 'idle_period' | 'review_limits' | 'review_check';
 type Value = string | number | boolean | null;
 export type Values = Record<string, Value>;
 
@@ -27,7 +27,8 @@ const CLASHES: Record<string, string> = {
   toll_truck_exists: 'That truck was not found.',
   monthly_cost_truck_exists: 'That truck was not found.',
   idle_truck_exists: 'That truck was not found.',
-  idle_now: 'This truck is already marked idle.'
+  idle_now: 'This truck is already marked idle.',
+  review_check_once: 'This was already checked.'
 };
 
 type Change = { record: RecordName; id?: number; values: Values; reason?: string | null };

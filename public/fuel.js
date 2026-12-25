@@ -1,4 +1,5 @@
-import { amountOf, api, box, dateTime, el, facts, folder, fuelMeter, historyOf, kilometres, localTime, mileageOf as mileage, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, typed, unit, units, warn } from './page.js';
+import { reviewRow } from './review.js';
+import { amountOf, api, box, count, dateTime, el, facts, folder, fuelMeter, historyOf, kilometres, localTime, mileageOf as mileage, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, typed, unit, units, warn } from './page.js';
 
 const plain = milli => String(milli / 1000);
 const quantityField = (label, name, value) => textField(label, name, value, { inputMode: 'decimal', maxLength: 9 });
@@ -7,11 +8,11 @@ const relabel = (field, text) => { field.firstChild.textContent = text; };
 export async function fuelPage() {
   const { notice, done, store } = saver(refresh);
   const trucksBox = el('div', { className: 'tiles' }), checksBox = el('section', { className: 'card', hidden: true });
-  let trucks = [], found = [], moving = [], refills = [], trips = [], drivers = [];
+  let trucks = [], found = [], review = [], refills = [], trips = [], drivers = [];
   const truckOf = id => trucks.find(t => t.id === id), driverName = id => id == null ? 'none' : drivers.find(d => d.id === id)?.name ?? 'an unknown driver';
   const percent = value => `${Math.round(value)}%`;
   const round = milli => Math.round(milli / 100) * 100;
-  const silent = truck => truck.tata?.silent && warn('No Tata data for 2 hours. Possible cause: tracker unplugged or no network');
+  const silent = truck => truck.tata?.silent && warn(`No Tata data for ${count(truck.tata.silent, 'hour')}. Possible cause: tracker unplugged or no network`);
   const estimated = truck => truck.tata?.live ? truck.tata.live.estimated && 'estimated' : !truck.learned && 'rough';
   /** The fuel in a truck now: from Tata if it reads the truck, else from the fuel balance. The percent needs the tank size. */
   function fuelNow({ tata, start, balance, fuel, full_tank_milli: tank }) {
@@ -37,18 +38,13 @@ export async function fuelPage() {
   };
 
   async function refresh() {
-    ({ trucks, found, moving, refills, trips, drivers } = await api('GET', '/api/fuel'));
+    ({ trucks, found, review, refills, trips, drivers } = await api('GET', '/api/fuel'));
     const fold = folder(trucksBox);
     trucksBox.replaceChildren(...trucks.map(t => truckCard(t, fold)));
     if (!trucks.length) trucksBox.append(el('p', { className: 'mute' }, 'Add your trucks in Settings first.'));
 
-    const checks = [
-      ...found.map(f => row(`${truckOf(f.truck_id).name}, ${dateTime(f.at)}`, [`${amountOf(Math.round(f.quantity_milli / 100) * 100, truckOf(f.truck_id).fuel)} refill found.`, 'Tap to enter the bill.'], '›', () => editRefill(null, f))),
-      ...moving.map(m => { const t = truckOf(m.truck_id); return row(`${t.name}, ${dateTime(m.at)}`, [`Fuel rose${m.rise_milli ? ` ${amountOf(Math.round(m.rise_milli / 100) * 100, t.fuel)}` : ''} while driving.`, 'Possible cause: closed cylinder opened.'], '›', () => editRefill(null, m)); }),
-      ...trucks.filter(t => t.short).map(t => row(t.name, [`${t.balance.left.quantity <= -100 ? `${amountOf(Math.round(-t.balance.left.quantity / 100) * 100, t.fuel)} more` : 'More'} fuel used than the tank had.`, 'Possible cause: refill missing or rough mileage too low.'], '›', () => details(t))),
-      ...refills.filter(r => r.checks.length).map(r => row(`${truckOf(r.truck_id).name}, ${shortDay(r.filled_at)}`, r.checks, '›', () => editRefill(r))),
-      ...trips.filter(t => t.checks.length).map(t => row(`${truckOf(t.truck_id).name}, ${route(t)}`, t.checks, '›', () => { location.href = '/trips'; }))
-    ];
+    // The truck's own card already says these two.
+    const checks = review.filter(i => i.kind !== 'start' && i.kind !== 'silent').map(i => reviewRow({ ...i, title: truckOf(i.truck_id).name }, store));
     checksBox.replaceChildren(...(checks.length ? [folder(checksBox)('checks', 'Fuel to check', null, String(checks.length), checks)] : []));
     checksBox.hidden = !checks.length;
   }
@@ -91,6 +87,7 @@ export async function fuelPage() {
     });
   }
 
+  const ofRefill = r => r ? review.filter(i => i.refill_id === r.id) : [];
   /** `seen` is what is known of a new refill: its truck, and what Tata saw. */
   function editRefill(r, seen) {
     const truck = selectField('Truck', 'truckId', [['', 'Choose'], ...trucks.map(t => [t.id, t.name])], r?.truck_id ?? seen?.truck_id), chosen = () => truckOf(Number(box(truck, 'truckId').value));
@@ -114,7 +111,7 @@ export async function fuelPage() {
     openForm({
       title: r ? 'Edit refill' : 'Add refill',
       fields: [
-        ...(r?.checks ?? []).map(text => el('p', { className: 'error' }, text)),
+        ...ofRefill(r).map(i => el('p', { className: 'error' }, i.text)),
         seen?.quantity_milli && el('p', { className: 'mute' }, `Tata saw about ${amountOf(Math.round(seen.quantity_milli / 100) * 100, chosen().fuel)} go in on ${dateTime(seen.at)}.`),
         truck, quantity, pump, info, tickField('Filled to full', 'full', r?.full ?? false), odometer,
         r && el('p', { className: 'mute' }, 'To remove it, enter quantity 0.'),
@@ -134,6 +131,12 @@ export async function fuelPage() {
   }
 
   await refresh();
+  // Links from Needs review.
+  const link = new URLSearchParams(location.search), refill = refills.find(r => String(r.id) === link.get('refill')), start = truckOf(Number(link.get('start'))), billed = truckOf(Number(link.get('bill')));
+  if (link.size) history.replaceState(null, '', '/fuel');
+  if (refill) editRefill(refill);
+  else if (start) editStart(start);
+  else if (billed) editRefill(null, found.find(f => f.truck_id === billed.id && f.at === link.get('at')) ?? { truck_id: billed.id, at: link.get('at') });
   return [
     notice, done,
     trucksBox,

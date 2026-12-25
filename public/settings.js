@@ -1,3 +1,4 @@
+import { LIMITS } from './limit-rules.js';
 import { api, dateTime, el, historyOf, moneyField, openForm, rupees, saver, textField, tickField, typedOrZero, units, warn } from './page.js';
 
 const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${units(fuel)}`;
@@ -5,12 +6,12 @@ const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${uni
 export async function settingsPage() {
   const trucksBox = el('div'), driversBox = el('div'), tataBox = el('div');
   const { notice, done, store: send } = saver(refresh);
-  let trucks = [], drivers = [];
+  let trucks = [], drivers = [], limits, version;
   const truckName = id => id == null ? 'no truck' : trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
 
   async function refresh() {
     let tata;
-    [{ trucks, drivers }, tata] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata')]);
+    [{ trucks, drivers, limits, limits_version: version }, tata] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata')]);
     showTata(tata);
     trucksBox.replaceChildren(...trucks.map(t => row(t.name,
       `${t.registration}, ${t.fuel}, full tank ${tank(t.full_tank_milli, t.fuel)}${t.tata ? ', uses Tata' : ''}`,
@@ -84,6 +85,15 @@ export async function settingsPage() {
     });
   }
 
+  function editLimits() {
+    openForm({
+      title: 'Needs review limits',
+      fields: [...Object.entries(LIMITS).map(([name, [label, unit]]) => textField(`${label} (${unit})`, name, String(limits[name]), { inputMode: 'numeric', maxLength: 4 })), textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 })],
+      extra: historyOf('/api/limits', limits, (key, value) => [LIMITS[key][0], `${value} ${LIMITS[key][1]}`]),
+      save: values => send('PUT', '/api/limits', { ...values, version }, 'Limits saved.')
+    });
+  }
+
   await refresh();
   const signOut = el('button', { onclick: async () => { await api('POST', '/api/logout'); location.replace('/login'); } }, 'Sign out');
   return [
@@ -91,6 +101,7 @@ export async function settingsPage() {
     el('section', { className: 'card' }, el('h2', {}, 'Trucks'), trucksBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editTruck() }, 'Add truck'))),
     el('section', { className: 'card' }, el('h2', {}, 'Drivers'), driversBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editDriver() }, 'Add driver'))),
     el('section', { className: 'card' }, el('h2', {}, 'Tata connection'), tataBox),
+    el('section', { className: 'card' }, el('h2', {}, 'Needs review'), el('div', { className: 'pad' }, el('button', { onclick: editLimits }, 'Change limits'))),
     el('div', {}, signOut)
   ];
 }

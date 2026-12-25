@@ -87,6 +87,7 @@ screenTest('a doubtful refill asks, is listed to check, and can be corrected or 
   await look('fuel-to-check');
 
   await page.getByRole('button', { name: /lower than 1,400 km/ }).click();
+  await form.getByRole('link', { name: 'Open refill' }).click();
   await form.getByLabel('Odometer in km').fill('1400');
   await save.click();
   await checks.waitFor({ state: 'detached' });

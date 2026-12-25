@@ -78,9 +78,9 @@ export async function expensesPage() {
   const endDay = trip => trip?.ended_at ? dayInIndia(trip.ended_at) : today();
   const takeOut = () => el('p', { className: 'mute' }, 'To remove it, enter 0.');
 
-  function editDiary(e) {
-    const trip = selectField('Trip', 'tripId', [['', 'Choose'], ...tripChoices()], e?.trip_id), chosen = () => tripOf(Number(box(trip, 'tripId').value));
-    const spentOn = dayField('Date', 'spentOn', e?.spent_on ?? today()), driver = driverField(data.drivers, e?.payments[0]?.driver_id, () => driverOf(chosen()?.truck_id, chosen()?.id));
+  function editDiary(e, preset) {
+    const trip = selectField('Trip', 'tripId', [['', 'Choose'], ...tripChoices()], e?.trip_id ?? preset?.id), chosen = () => tripOf(Number(box(trip, 'tripId').value));
+    const spentOn = dayField('Date', 'spentOn', e?.spent_on ?? endDay(preset)), driver = driverField(data.drivers, e?.payments[0]?.driver_id, () => driverOf(chosen()?.truck_id, chosen()?.id));
     let ownDay = e ? e.spent_on !== endDay(tripOf(e.trip_id)) : false;
     spentOn.addEventListener('input', () => { ownDay = true; });
     trip.addEventListener('input', () => { driver.update(); if (!ownDay) box(spentOn, 'spentOn').value = endDay(chosen()); });
@@ -151,8 +151,13 @@ export async function expensesPage() {
   }
 
   await refresh();
-  const wanted = data.trips.find(t => String(t.id) === new URLSearchParams(location.search).get('trip'));
-  if (wanted) { history.replaceState(null, '', '/expenses'); editExpense(undefined, wanted); }
+  const link = new URLSearchParams(location.search), of = (list, name) => list.find(x => String(x.id) === link.get(name));
+  const wanted = { trip: of(data.trips, 'trip'), diary: of(data.trips, 'diary'), expense: of(data.expenses, 'expense') };
+  if (link.size) history.replaceState(null, '', `/expenses${location.hash}`);
+  if (wanted.trip) editExpense(undefined, wanted.trip);
+  else if (wanted.diary) editDiary(undefined, wanted.diary);
+  else if (wanted.expense) details(wanted.expense);
+  else await fastag.openLink(link);
   const button = (text, onclick, go = true) => el('button', { className: go ? 'go' : '', onclick }, text), acts = (...buttons) => el('div', { className: 'acts wide' }, ...buttons);
   const card = (title, total, box) => el('section', { className: 'card wide' }, el('h2', { className: 'split' }, `${title} `, total), box);
   const group = (name, ...more) => [acts(button('Add expense', () => editExpense(undefined, undefined, name)), ...more), card(GROUP[name], totals[name], boxes[name])];

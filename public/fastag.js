@@ -42,17 +42,14 @@ export function fastagCard(store) {
   }
   const tagRow = tag => lineTo(tagName(tag), [tag.vehicle && `Tag ending ${tag.tag.slice(-6)}`, tag.count ? `${count(tag.count, 'toll')}, ${rupees(tag.total)}` : 'no tolls yet'].filter(Boolean).join(', '),
     heldBy(tag), () => editTag(tag), unplaced(tag) && tag.count && 'Whose tag is this?');
-  /** The tolls a person has to settle. Those between the same two trips are one question. */
-  function checkRows() {
-    const open = data.toCheck.filter(t => t.kind !== 'unclear'), near = open.filter(t => t.to_check === 'change');
-    const tripBefore = toll => data.trips.find(t => t.truck_id === toll.truck_id && t.started_at <= toll.at); // trips come newest first
-    const together = Map.groupBy(open.filter(t => t.to_check !== 'change'), t => [t.to_check, t.truck_id, ...(t.to_check === 'none' ? [tripBefore(t)?.id] : [t.trip_id, t.auto_trip_id])].join(' '));
-    return [
-      ...data.toCheck.filter(t => t.kind === 'unclear').map(t => row(t.wording, [warn('What is this?'), `${tagOf(t.fastag_id)?.vehicle ?? 'No vehicle'}, ${dateTime(t.at)}`], rupees(t.amount), () => decide(t))),
-      ...near.map(t => row(t.plaza ?? KIND[t.kind], [warn(CHECK.change), `${truckName(t.truck_id)}, ${dateTime(t.at)}`], rupees(t.cost), () => place([t]))),
-      ...[...together.values()].map(tolls => row(`${truckName(tolls[0].truck_id)}, ${days(tolls)}`, [warn(CHECK[tolls[0].to_check]), count(tolls.length, 'toll')], total(tolls), () => place(tolls)))
-    ];
-  }
+  /** The tolls a person has to settle. Those that belong together are one question. */
+  const questions = () => data.questions.map(ids => ids.map(id => data.toCheck.find(t => t.id === id)));
+  const unclear = () => data.toCheck.filter(t => t.kind === 'unclear');
+  const checkRows = () => [
+    ...unclear().map(t => row(t.wording, [warn('What is this?'), `${tagOf(t.fastag_id)?.vehicle ?? 'No vehicle'}, ${dateTime(t.at)}`], rupees(t.amount), () => decide(t))),
+    ...questions().map(tolls => { const [t] = tolls; return t.to_check === 'change' ? row(t.plaza ?? KIND[t.kind], [warn(CHECK.change), `${truckName(t.truck_id)}, ${dateTime(t.at)}`], rupees(t.cost), () => place(tolls))
+      : row(`${truckName(t.truck_id)}, ${days(tolls)}`, [warn(CHECK[t.to_check]), count(tolls.length, 'toll')], total(tolls), () => place(tolls)); })
+  ];
   const tollLine = (t, onclick, withTrip) => el(onclick ? 'button' : 'div', { className: 'line', ...(onclick && { type: 'button', onclick }) }, el('span', {}, t.plaza ?? t.wording,
     el('small', {}, `${dateTime(t.at)}${t.kind === 'toll' ? '' : `, ${KIND[t.kind].toLowerCase()}`}${withTrip ? `, ${t.trip_id === null ? 'not on a trip' : route(tripOf(t.trip_id))}` : ''}`), t.to_check ? warn(CHECK[t.to_check]) : null), el('span', {}, rupees(t.cost)));
   async function showTolls(title, path, withTrip) {
@@ -158,6 +155,14 @@ export function fastagCard(store) {
     });
   }
 
+  /** Opens what a link from Needs review is about. */
+  async function openLink(link) {
+    const id = Number(link.get('toll')), tag = tagOf(Number(link.get('tag')));
+    if (link.has('upload')) upload();
+    else if (tag) editTag(tag);
+    else if (unclear().some(t => t.id === id)) decide(unclear().find(t => t.id === id));
+    else if (id) { const tolls = questions().find(q => q.some(t => t.id === id)) ?? await api('GET', `/api/tolls/${id}/tolls`); if (tolls.length) place(tolls); }
+  }
   const waiting = () => checkRows().length + data.tags.filter(t => !t.removed && unplaced(t) && t.count).length;
-  return { refresh, upload, waiting, card: el('section', { className: 'card wide' }, el('h2', {}, 'FASTag'), upTo, list) };
+  return { refresh, upload, openLink, waiting, card: el('section', { className: 'card wide' }, el('h2', {}, 'FASTag'), upTo, list) };
 }

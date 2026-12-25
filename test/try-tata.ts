@@ -39,15 +39,25 @@ for (let i = 1; i <= 40; i++) steps.push([1055 - i * 10, 85 - i * 1.25, 81320 + 
 steps.push([310, 35, 81640], [300, 35, 81640]);
 for (let i = 1; i <= 14; i++) steps.push([300 - i * 20, 35 - i, 81640 + i * 6, true]);
 for (const [minutes, percent, km, driving] of steps) await tata.save([snapshot(ago(minutes), percent, km, driving ? drive : rest)], Date.now() - (minutes - 1) * MIN);
+// Truck 2 loses fuel while it stands, and pays more at the pump than the pump showed.
+const second = (minutes: number, percent: number, km: number, driving?: boolean) => snapshot(ago(minutes), percent, km, { registrationNumber: 'HR00T0002', ...(driving ? drive : rest) });
+await send('POST', '/api/trucks', { name: 'Truck 2', registration: 'HR00T0002', fuel: 'CNG', fullTank: '90', tata: 'on' });
+await send('PUT', '/api/trucks/2/fuel-start', { at: ago(1500), odometer: '52000', quantity: '72', price: '92', mileage: '8' });
+await send('POST', '/api/trips', { ...load, truckId: '2', from: 'Town D', to: 'Town E', startedAt: ago(1500) });
+const stood: Step[] = [[1500, 80, 52000], [1495, 80, 52000]];
+for (let i = 1; i <= 20; i++) stood.push([1490 - i * 10, 80 - i * 1.25, 52000 + i * 8, true]);
+stood.push([1280, 55, 52160], [1275, 55, 52160], [1270, 55, 52160], [1200, 35, 52160], [1195, 35, 52160], [1190, 35, 52160], [1100, 90, 52160], [1095, 90, 52160], [1090, 90, 52160]);
+for (const [minutes, percent, km, driving] of stood) await tata.save([second(minutes, percent, km, driving)], Date.now() - (minutes - 1) * MIN);
+await send('POST', '/api/refills', { truckId: '2', quantity: '49.5', pump: '4554', paid: '4600', gapOk: true, filledAt: ago(1100) });
 const began = Date.now();
-Object.defineProperty(fake, 'vehicles', { get: () => { const gone = (Date.now() - began) / MIN; return [snapshot(ago(0), Math.max(5, 21 - gone * 0.1), Math.round(81724 + gone * 0.7), drive)]; } });
+Object.defineProperty(fake, 'vehicles', { get: () => { const gone = (Date.now() - began) / MIN; return [snapshot(ago(0), Math.max(5, 21 - gone * 0.1), Math.round(81724 + gone * 0.7), drive), second(0, 90, 52160)]; } });
 await tata.start();
 await send('POST', '/api/tata/connect', { host: fake.host, ...LOGIN });
 
 // Opening /try logs in, so there is no password to type.
 const [pages] = app.listeners('request') as ((req: IncomingMessage, res: ServerResponse) => void)[];
 app.removeAllListeners('request').on('request', (req, res) => {
-  if (req.url === '/try') res.writeHead(302, { Location: '/fuel', 'Set-Cookie': `${owner.cookie}; Path=/; HttpOnly; SameSite=Strict` }).end();
+  if (req.url === '/try') res.writeHead(302, { Location: '/', 'Set-Cookie': `${owner.cookie}; Path=/; HttpOnly; SameSite=Strict` }).end();
   else pages!(req, res);
 });
 if (process.env.TRY_OPEN) execFile('open', [`${url}/try`]);

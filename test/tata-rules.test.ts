@@ -112,8 +112,8 @@ test('a bill far from the gauge does not move the scale, and is flagged', () => 
   const { rows, bills } = days([60, 60, 27, 72]), gauge = watch(rows, bills);
   near(gauge.scaleAt(at(100)), 1000);
   assert.equal(gauge.check(bills[1]!, 'kg'), null);
-  assert.match(gauge.check(bills[2]!, 'kg')!, /27 kg.*about 60 kg/);
-  assert.match(gauge.check(bills[3]!, 'kg')!, /^72 kg billed, but only about 60 kg went in/);
+  assert.match(gauge.check(bills[2]!, 'kg')!.text, /27 kg.*about 60 kg/);
+  assert.match(gauge.check(bills[3]!, 'kg')!.text, /^72 kg billed, but only about 60 kg went in/);
 });
 
 test('two slips for one fill count together, and are not flagged when their sum fits', () => {
@@ -143,7 +143,7 @@ test('a rise while driving leaves the trip estimated, and a rise across a gap in
 test('a bill where the gauge did not rise is flagged, once Tata has had time to show it', () => {
   const rows = [...stop(0, 30, 1000), ...stop(0.5, 30, 1000)];
   assert.equal(watch(rows, [bill(1, 0.25, 50)]).check(bill(1, 0.25, 50), 'kg'), null);
-  assert.match(watch([...rows, ...stop(1.5, 30, 1000)], [bill(1, 0.25, 50)]).check(bill(1, 0.25, 50), 'kg')!, /did not rise/);
+  assert.match(watch([...rows, ...stop(1.5, 30, 1000)], [bill(1, 0.25, 50)]).check(bill(1, 0.25, 50), 'kg')!.text, /did not rise/);
 });
 
 test('live mileage appears after 100 km, and covers the last 500', () => {

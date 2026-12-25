@@ -2,10 +2,12 @@
 import { Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { loadTripList } from './expenses.ts';
-import { COST_SIGN, readStatement, settle, updatePlace, type Check, type Place, type Span, type TollKind } from './fastag-rules.ts';
+import { COST_SIGN, matchToll, readStatement, settle, tripsAround, updatePlace, type Check, type Place, type Span, type TollKind } from './fastag-rules.ts';
+import { loadLimits } from './limits.ts';
 import type { Person } from './people.ts';
-import { readId, readReason, text, type Input } from './read.ts';
+import { readId, readReason, rupees, text, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact, type Save, type Values } from './records.ts';
+import { reviewItem, type Item } from './review-items.ts';
 
 const NO_TRUCK = 'That truck was not found.', NO_TOLL = 'That toll was not found.', NO_TAG = 'That tag was not found.';
 type Tag = { id: number; tag: string; vehicle: string; truck_id: number | null; outside: boolean; removed: boolean };
@@ -29,8 +31,8 @@ const tollsWhere = async (q: Queryable, where: string, value: unknown) => (await
 
 const columnsOf = (place: Place) => ({ trip_id: place.tripId, auto_trip_id: place.autoTripId, to_check: place.check, settled: place.settled });
 /** The columns for a toll that is placed by its time alone. `trips` are the truck's. */
-const placeByTime = (truckId: number | null, at: string, trips: Span[]) => (
-  { truck_id: truckId, ...columnsOf(truckId === null ? { tripId: null, autoTripId: null, check: null, settled: null } : updatePlace(at, trips)) });
+const placeByTime = (truckId: number | null, at: string, trips: Span[], minutes: number) => (
+  { truck_id: truckId, ...columnsOf(truckId === null ? { tripId: null, autoTripId: null, check: null, settled: null } : updatePlace(at, trips, undefined, minutes)) });
 /** Refuses a form that was opened before any of these records last changed. */
 async function refuseOld(tx: Queryable, record: 'toll' | 'fastag', ids: number[], sent: unknown) {
   const latest = await latestChanges(tx, [record]);
@@ -47,9 +49,9 @@ async function updateTotals(tx: Queryable, save: Save, truckId: number, cause: s
 
 /** Matches a truck's tolls again after its trips changed. `updatePlace` says when a person's answer is asked about again. */
 export async function updateTolls(tx: Queryable, save: Save, truckId: number, cause: string) {
-  const trips = await tripsOf(tx, truckId);
+  const trips = await tripsOf(tx, truckId), { tollMinutes } = await loadLimits(tx);
   for (const toll of await tollsWhere(tx, 'truck_id = $1', truckId)) {
-    const place = columnsOf(updatePlace(toll.at, trips, { tripId: toll.trip_id, settled: toll.settled }));
+    const place = columnsOf(updatePlace(toll.at, trips, { tripId: toll.trip_id, settled: toll.settled }, tollMinutes));
     if ((Object.keys(place) as (keyof typeof place)[]).some(key => place[key] !== toll[key])) await save({ record: 'toll', id: toll.id, values: place, reason: `Matched again: ${cause}` });
   }
   await updateTotals(tx, save, truckId, cause);
@@ -69,7 +71,7 @@ export const uploadStatement = (db: Db, person: Person, input: Input) => transac
   const { rows, from, to } = readStatement(input.csv);
   const known = new Set((await tx.query<{ bank_id: string }>('SELECT bank_id FROM toll UNION ALL SELECT bank_id FROM top_up')).rows.map(r => r.bank_id));
   const trucks = new Map((await tx.query<{ id: number; registration: string }>('SELECT id, registration FROM truck')).rows.map(t => [t.registration, t.id]));
-  const trips = Map.groupBy(await loadSpans(tx), t => t.truck_id);
+  const trips = Map.groupBy(await loadSpans(tx), t => t.truck_id), { tollMinutes } = await loadLimits(tx);
   const keyOf = (t: { tag: string; vehicle: string }) => `${t.tag.toUpperCase()} ${t.vehicle}`;
   const tags = new Map((await tx.query<Tag>('SELECT * FROM fastag')).rows.map(t => [keyOf(t), t]));
   /** The tag's record, which may have been typed in without a vehicle. A tag nobody has placed belongs to the truck with the same number, if there is one. A deleted tag that is charged again comes back. */
@@ -89,7 +91,7 @@ export const uploadStatement = (db: Db, person: Person, input: Input) => transac
     known.add(bankId);
     if (kind === 'top_up') { await save({ record: 'top_up', values: { bank_id: bankId, at, amount } }); added.topUps++; continue; }
     const owner = tag && vehicle ? await tagOf(tag, vehicle) : null, truckId = owner?.truck_id ?? null;
-    await save({ record: 'toll', values: { bank_id: bankId, fastag_id: owner?.id ?? null, kind, unfamiliar: kind === 'unclear', wording, at, plaza, amount, ...placeByTime(truckId, at, trips.get(truckId!) ?? []) } });
+    await save({ record: 'toll', values: { bank_id: bankId, fastag_id: owner?.id ?? null, kind, unfamiliar: kind === 'unclear', wording, at, plaza, amount, ...placeByTime(truckId, at, trips.get(truckId!) ?? [], tollMinutes) } });
     added[kind === 'unclear' ? 'unclear' : 'tolls']++;
     if (truckId) changed.add(truckId);
   }
@@ -103,8 +105,8 @@ export const uploadStatement = (db: Db, person: Person, input: Input) => transac
 async function giveTag(tx: Queryable, save: Save, tag: Tag, values: { truck_id: number | null; outside: boolean }, reason: string | null) {
   await save({ record: 'fastag', id: tag.id, values, reason });
   if (values.truck_id === tag.truck_id) return;
-  const trips = await tripsOf(tx, values.truck_id), cause = `the tag of ${tag.vehicle} was given to another owner`;
-  for (const toll of await tollsWhere(tx, 'fastag_id = $1', tag.id)) await save({ record: 'toll', id: toll.id, values: placeByTime(values.truck_id, toll.at, trips), reason: `Matched again: ${cause}` });
+  const trips = await tripsOf(tx, values.truck_id), cause = `the tag of ${tag.vehicle} was given to another owner`, { tollMinutes } = await loadLimits(tx);
+  for (const toll of await tollsWhere(tx, 'fastag_id = $1', tag.id)) await save({ record: 'toll', id: toll.id, values: placeByTime(values.truck_id, toll.at, trips, tollMinutes), reason: `Matched again: ${cause}` });
   for (const truckId of [tag.truck_id, values.truck_id]) if (truckId) await updateTotals(tx, save, truckId, cause);
 }
 
@@ -160,10 +162,18 @@ export const placeTolls = (db: Db, person: Person, input: Input) => transact(db,
   const trips = await tripsOf(tx, truckId);
   await refuseOld(tx, 'toll', ids, input.version);
   if (trip_id && !trips.some(t => t.id === trip_id)) throw new Bad('That trip was not found on this truck.');
-  for (const toll of tolls) await save({ record: 'toll', id: toll.id, values: columnsOf(settle(toll.at, trips, trip_id)), reason: readReason(input) });
+  const { tollMinutes } = await loadLimits(tx);
+  for (const toll of tolls) await save({ record: 'toll', id: toll.id, values: columnsOf(settle(toll.at, trips, trip_id, tollMinutes)), reason: readReason(input) });
   await updateTotals(tx, save, truckId, 'someone chose where a toll belongs');
   return { count: tolls.length };
 });
+
+/** A person checked tolls and left them where they are. They are asked about again only if the trips change. */
+export async function keepTolls(tx: Queryable, save: Save, ids: number[], reason: string | null) {
+  const { tollMinutes } = await loadLimits(tx), spans = await loadSpans(tx);
+  for (const toll of await tollsWhere(tx, `id = ANY($1::int[]) AND ${PLACE_OPEN}`, ids))
+    await save({ record: 'toll', id: toll.id, values: columnsOf(settle(toll.at, spans.filter(s => s.truck_id === toll.truck_id), toll.trip_id, tollMinutes)), reason });
+}
 
 /** A person says what a row with unfamiliar wording is. */
 export const saveTollKind = (db: Db, person: Person, id: number, input: Input) => transact(db, person, async (tx, save) => {
@@ -177,27 +187,68 @@ export const saveTollKind = (db: Db, person: Person, id: number, input: Input) =
   if (toll.fastag_id === null) {
     truckId = kind === 'ignored' ? null : readId(input.truckId, NO_TRUCK);
     if (kind !== 'ignored' && !truckId) throw new Bad('Choose the truck. The statement does not name one.');
-    if (truckId !== before) Object.assign(values, placeByTime(truckId, toll.at, await tripsOf(tx, truckId)));
+    if (truckId !== before) Object.assign(values, placeByTime(truckId, toll.at, await tripsOf(tx, truckId), (await loadLimits(tx)).tollMinutes));
   }
   await save({ record: 'toll', id, values, reason: readReason(input) });
   for (const truck of new Set([before, truckId])) if (truck) await updateTotals(tx, save, truck, 'someone said what a row of the statement is');
   return { id };
 });
 
+/** Open tolls, with those that are one question together: on no trip after the same trip, or moved between the same two trips. */
+function together(tolls: Toll[], trips: Span[]) {
+  const before = (t: Toll) => trips.findLast(s => s.started_at <= t.at)?.started_at;
+  return [...Map.groupBy(tolls, t => [t.truck_id, t.to_check, ...(t.to_check === 'change' ? [t.id] : t.to_check === 'none' ? [before(t)] : [t.trip_id, t.auto_trip_id])].join(' ')).values()];
+}
+const CHECK = { change: 'close to a trip change', none: 'not on any trip', moved: 'trip dates changed' };
+
+/** Tolls that may be with the wrong trip or in twice, tags nobody has placed, and rows of a statement that are not understood. */
+export async function tollItems(q: Queryable) {
+  const { tollMinutes, sameTollMinutes } = await loadLimits(q), spans = await loadSpans(q), items: Item[] = [];
+  const tripsOfTruck = (id: number | null) => spans.filter(s => s.truck_id === id && s.id !== null).sort((a, b) => a.started_at.localeCompare(b.started_at));
+  const only = (ids: (number | null)[]) => [...new Set(ids.filter(id => id !== null))];
+  const open = (await q.query<Toll & { cost: number }>(`SELECT *, ${COST} AS cost FROM toll WHERE kind = 'unclear' OR (${PLACE_OPEN}) ORDER BY at, id`)).rows;
+  for (const t of open.filter(t => t.kind === 'unclear')) {
+    const trip_ids = only([matchToll(t.at, tripsOfTruck(t.truck_id)).tripId]);
+    items.push(reviewItem({ kind: 'unclear', key: [t.id], group: 2, stops: trip_ids.length > 0, trip_ids, truck_id: t.truck_id, from: t.at, text: `${t.wording}, ${rupees(t.amount)}: what is this?`, can_check: false, fix: ['Say what it is', `/expenses?toll=${t.id}#fastag`] }));
+  }
+  for (const [truckId, own] of Map.groupBy(open.filter(t => t.kind !== 'unclear'), t => t.truck_id)) {
+    const trips = tripsOfTruck(truckId);
+    for (const tolls of together(own, trips)) {
+      const [first] = tolls as [Toll], ids = tolls.map(t => t.id), check = first.to_check!, total = tolls.reduce((sum, t) => sum + (t as Toll & { cost: number }).cost, 0);
+      const trip_ids = only([first.trip_id, first.auto_trip_id, ...(check === 'change' ? tripsAround(first.at, trips, tollMinutes) : [])]);
+      items.push(reviewItem({ kind: `toll-${check}`, key: [first.id], figures: [...ids, first.trip_id ?? '-', first.auto_trip_id ?? '-'], group: 2, stops: trip_ids.length > 0, trip_ids, toll_ids: ids, truck_id: truckId, from: first.at, to: tolls.at(-1)!.at,
+        text: `${tolls.length === 1 ? `Toll of ${rupees(total)}` : `${tolls.length} tolls, ${rupees(total)}`}: ${CHECK[check]}.`, fix: ['Choose the trip', `/expenses?toll=${first.id}#fastag`] }));
+    }
+  }
+  const twice = (await q.query<{ id: number; at: string; plaza: string; amount: number; truck_id: number | null; trip_id: number | null; same_at: string; same_trip: number | null }>(
+    `SELECT * FROM (SELECT id, at, plaza, amount, truck_id, trip_id, lag(at) OVER same AS same_at, lag(trip_id) OVER same AS same_trip FROM toll
+       WHERE kind = 'toll' AND plaza IS NOT NULL AND truck_id IS NOT NULL WINDOW same AS (PARTITION BY fastag_id, plaza, amount ORDER BY at, id)) t
+     WHERE at - same_at <= make_interval(mins => $1)`, [sameTollMinutes])).rows;
+  for (const t of twice) items.push(reviewItem({ kind: 'same-toll', key: [t.id], figures: [t.amount, t.same_at], group: 2, stops: true, trip_ids: only([t.trip_id, t.same_trip]), truck_id: t.truck_id, from: t.same_at, to: t.at,
+    text: `Charged twice? ${rupees(t.amount)} at ${t.plaza}.`, fix: ['Open toll', `/expenses?toll=${t.id}#fastag`] }));
+  const tags = (await q.query<{ id: number; vehicle: string; tag: string; count: number; at: string }>(
+    `SELECT f.id, f.vehicle, f.tag, count(t.id)::int AS count, min(t.at) AS at FROM fastag f JOIN toll t ON t.fastag_id = f.id WHERE f.truck_id IS NULL AND NOT f.outside AND NOT f.removed AND ${COUNTS} GROUP BY f.id ORDER BY f.id`)).rows;
+  for (const f of tags) items.push(reviewItem({ kind: 'tag', key: [f.id], figures: [f.count], group: 2, truck_id: null, from: f.at, text: `${f.count} toll${f.count === 1 ? '' : 's'} from an unknown tag, ${f.vehicle || `ending ${f.tag.slice(-6)}`}.`, fix: ['Say whose it is', `/expenses?tag=${f.id}#fastag`] }));
+  return items;
+}
+
 /** The tolls of a trip, a truck or a tag. */
-export const listTolls = async (db: Db, owner: 'trip' | 'truck' | 'tag', id: number) => (await db.query(`SELECT ${SHOWN} FROM toll WHERE ${COUNTS} AND ${
-  { trip: 'trip_id = $1', truck: 'truck_id = $1', tag: 'fastag_id = $1' }[owner]} ORDER BY at DESC, id DESC`, [id])).rows;
+export const listTolls = async (db: Db, owner: 'trip' | 'truck' | 'tag' | 'toll', id: number) => (await db.query(`SELECT ${SHOWN} FROM toll WHERE ${COUNTS} AND ${
+  { trip: 'trip_id = $1', truck: 'truck_id = $1', tag: 'fastag_id = $1', toll: 'id = $1' }[owner]} ORDER BY at DESC, id DESC`, [id])).rows;
 
 export const fastagPage = async (db: Db) => {
   const rows = async (sql: string) => (await db.query(sql)).rows;
+  const toCheck = (await db.query<Toll>(`SELECT ${SHOWN} FROM toll WHERE kind = 'unclear' OR (${PLACE_OPEN}) ORDER BY at, id`)).rows, trips = (await loadTripList(db)).reverse();
   return {
+    /** The tolls to settle, by id. Those in one group are one question. */
+    questions: [...Map.groupBy(toCheck.filter(t => t.kind !== 'unclear'), t => t.truck_id)].flatMap(([id, own]) => together(own, trips.filter(t => t.truck_id === id))).map(tolls => tolls.map(t => t.id)),
     statement: (await rows('SELECT covers_from, covers_to FROM statement ORDER BY covers_to DESC, id DESC LIMIT 1'))[0] ?? null,
-    toCheck: await rows(`SELECT ${SHOWN} FROM toll WHERE kind = 'unclear' OR (${PLACE_OPEN}) ORDER BY at, id`),
+    toCheck,
     notCosts: await rows(`SELECT ${SHOWN} FROM toll WHERE kind = 'ignored' ORDER BY at DESC, id DESC`),
     topUps: (await rows('SELECT count(*)::int AS count, coalesce(sum(amount), 0) AS total FROM top_up'))[0],
     totals: await rows(`SELECT truck_id, trip_id, count(*)::int AS count, sum(${COST}) AS total FROM toll WHERE ${COUNTS} AND truck_id IS NOT NULL GROUP BY truck_id, trip_id`),
     tags: await rows(`SELECT f.*, (SELECT max(c.id) FROM change c WHERE c.record = 'fastag' AND c.record_id = f.id) AS version, count(x.id)::int AS count, coalesce(sum(x.cost), 0) AS total FROM fastag f
       LEFT JOIN (SELECT id, fastag_id, ${COST} AS cost FROM toll WHERE ${COUNTS}) x ON x.fastag_id = f.id GROUP BY f.id ORDER BY f.vehicle, f.id`),
-    trips: await loadTripList(db), trucks: await rows('SELECT id, name FROM truck ORDER BY id')
+    trips: trips.toReversed(), trucks: await rows('SELECT id, name FROM truck ORDER BY id')
   };
 };

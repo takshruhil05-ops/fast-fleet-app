@@ -39,6 +39,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await look('fuel-tata');
     await page.locator('summary', { hasText: 'Fuel to check' }).click();
     await page.getByRole('button', { name: /54 kg refill found/ }).click();
+    await form.getByRole('link', { name: 'Enter the bill' }).click();
     assert.equal(await form.getByLabel('Odometer in km').inputValue(), '1400');
     assert.equal(await form.locator('[name=filledAt]').inputValue(), '2026-01-06T10:20');
     await form.getByLabel('Quantity in kg').fill('54');
@@ -79,7 +80,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     }
     await page.getByRole('link', { name: 'Fuel' }).click();
     await page.locator('summary', { hasText: 'Fuel to check' }).click();
-    await page.getByRole('button', { name: /Truck 1, 8 Jan.*Fuel rose 18\.9 kg while driving\. Possible cause: closed cylinder opened\./ }).waitFor();
+    await page.getByRole('button', { name: /Truck 1.*8 Jan.*Fuel rose 19 kg while driving\. Possible cause: closed cylinder opened\./ }).waitFor();
     await look('fuel-rose');
   } finally { fake.close(); }
 });

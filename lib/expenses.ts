@@ -3,13 +3,14 @@ import { Ask, Bad } from './bad.ts';
 import { loadCosts } from './costs.ts';
 import type { Db, Queryable } from './db.ts';
 import { dayInIndia, leftToPay, leftWithout, sum, tripOn } from './expense-rules.js';
+import { loadLimits } from './limits.ts';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readReason, rupees, text, today, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact } from './records.ts';
+import { reviewItem } from './review-items.ts';
 
 const PAID_BY = ['business', 'driver', 'unknown'] as const, GROUPS = ['trip', 'truck', 'other'] as const;
 export type PaidBy = typeof PAID_BY[number];
-const SAME_WITHIN_DAYS = 3;
 const NO_TRIP = 'That trip was not found.', NO_TRUCK = 'That truck was not found.', NO_DRIVER = 'That driver was not found.';
 
 type ExpenseRow = {
@@ -62,6 +63,24 @@ export async function readPayer(q: Queryable, input: Input, paidBy: PaidBy, trip
   return driverId;
 }
 
+type Likely = Pick<ExpenseRow, 'diary' | 'truck_id' | 'amount' | 'spent_on'>;
+/** The same amount for the same truck, a few days apart at most. */
+const looksSame = (a: Likely, b: Likely, days: number) => !a.diary && !b.diary && a.truck_id === b.truck_id && a.amount === b.amount && Math.abs(Date.parse(a.spent_on) - Date.parse(b.spent_on)) <= days * 86_400_000;
+
+/** Expenses that may be in twice, and those nobody knows who paid. */
+export async function expenseItems(q: Queryable) {
+  const expenses = (await loadExpenses(q)).filter(e => e.amount).sort((a, b) => a.id - b.id), { sameDays } = await loadLimits(q);
+  return expenses.flatMap((e, i) => {
+    const about = { truck_id: e.truck_id, from: e.spent_on, fix: ['Open expense', `/expenses?expense=${e.id}`] as [string, string] }, name = `${e.what}, ${rupees(e.amount)}`;
+    const same = expenses.slice(0, i).findLast(o => e.diary ? o.diary && o.trip_id === e.trip_id : looksSame(o, e, sameDays)), unknown = sum(e.payments.filter(p => p.paid_by === 'unknown'));
+    return [
+      ...(same ? [reviewItem({ ...about, kind: 'same-expense', key: [same.id, e.id], figures: [same.amount, e.amount, same.spent_on, e.spent_on], group: 2, stops: true, trip_ids: [...new Set([same.trip_id, e.trip_id])].filter(id => id !== null),
+        text: e.diary ? `Two diary totals for one trip: ${rupees(same.amount)} and ${rupees(e.amount)}.` : `Entered twice? ${name}, and ${same.what} on ${sayDay(same.spent_on)}.` })] : []),
+      ...(unknown ? [reviewItem({ ...about, kind: 'payer', key: ['expense', e.id], figures: [unknown], group: 4, text: `${name}: not known who paid.` })] : [])
+    ];
+  });
+}
+
 /** Where an expense belongs. A truck expense also notes the trip the truck was on that day, but lowers only the truck's profit. */
 function readPlace(input: Input, trips: Trip[], countsIn: ExpenseRow['counts_in'], spentOn: (trip?: Trip) => string) {
   if (countsIn === 'other') return { trip: undefined, truckId: null, spentOn: spentOn() };
@@ -105,8 +124,7 @@ export const saveExpense = (db: Db, person: Person, input: Input, id?: number) =
       const same = others.find(e => e.diary && e.trip_id === trip!.id);
       if (same) throw new Ask(`A diary total of ${rupees(same.amount)} is already saved for this trip. Is this the same one?`, 'notSame', ['Yes, do not add', 'No, add it']);
     } else if (!diary && !(old && old.amount === amount && old.truck_id === truckId && old.spent_on === spentOn)) {
-      const near = (day: string) => Math.abs(Date.parse(day) - Date.parse(spentOn)) <= SAME_WITHIN_DAYS * 86_400_000;
-      const same = others.find(e => !e.diary && e.truck_id === truckId && e.amount === amount && near(e.spent_on));
+      const { sameDays } = await loadLimits(tx), same = others.find(e => looksSame(e, { diary, truck_id: truckId, amount, spent_on: spentOn }, sameDays));
       if (same) throw new Ask(`${same.what} for ${rupees(amount)} on ${sayDay(same.spent_on)} is already saved${truckId ? ' for this truck' : ''}. Is this the same one?`, 'notSame', ['Yes, do not add', 'No, add it']);
     }
   }

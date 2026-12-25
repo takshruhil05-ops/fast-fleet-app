@@ -2,12 +2,11 @@
 import { Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { updateTolls } from './fastag.ts';
+import { loadLimits } from './limits.ts';
 import type { Person } from './people.ts';
 import { readId, readReason, readTime, thisMinute, type Input } from './read.ts';
 import { transact, type Save } from './records.ts';
 
-/** After this long without moving, marking the truck idle is suggested. */
-const STILL_DAYS = 3;
 type Idle = { id: number; truck_id: number; started_at: string; ended_at: string | null };
 
 /** A truck's idle time since its last trip, if any. It begins no earlier than that trip ended, also when the unloading was corrected later. */
@@ -39,10 +38,10 @@ export async function parkedTrucks(q: Queryable) {
        (SELECT max(ended_at) FROM trip WHERE truck_id = k.id) AS ended_at, EXISTS (SELECT 1 FROM trip WHERE truck_id = k.id AND ended_at IS NULL) AS running,
        CASE WHEN k.tata_from IS NOT NULL AND k.tata_until IS NULL THEN (SELECT min(at) FROM tata_reading r WHERE r.registration = k.registration
          AND r.odometer_km >= (SELECT max(odometer_km) FROM tata_reading m WHERE m.registration = k.registration) - 1) END AS moved_at
-     FROM truck k ORDER BY k.id`)).rows, long = new Date(Date.now() - STILL_DAYS * 86_400_000).toISOString();
+     FROM truck k ORDER BY k.id`)).rows, { stillDays } = await loadLimits(q), long = new Date(Date.now() - stillDays * 86_400_000).toISOString();
   return Promise.all(trucks.map(async ({ ended_at, running, moved_at, ...truck }) => {
-    const idle = running ? null : await sinceLastTrip(q, truck.id), still = [ended_at, moved_at, idle?.ended_at ?? null];
-    return { ...truck, idle, suggest_idle: !running && ended_at !== null && !(idle && !idle.ended_at) && still.every(at => at === null || at <= long) };
+    const idle = running ? null : await sinceLastTrip(q, truck.id), still_since = [ended_at, moved_at, idle?.ended_at ?? null].filter(at => at !== null).sort().at(-1) ?? null;
+    return { ...truck, idle, still_since, suggest_idle: !running && ended_at !== null && !(idle && !idle.ended_at) && still_since! <= long };
   }));
 }
 
