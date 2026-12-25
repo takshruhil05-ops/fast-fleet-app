@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { costBetween, equalShare, monthShare, perMonth } from '../lib/cost-rules.js';
+import { costBetween, equalShare, monthShare, paymentsBetween, perMonth } from '../lib/cost-rules.js';
 
 const rs = (rupees: number) => Math.round(rupees * 100);
 const yearly = (rupees: number) => ({ every: 'period', amount: rs(rupees), starts_on: '2026-01-01', ends_on: '2026-12-31' }) as const;
@@ -56,4 +56,18 @@ test('part of a salary follows the days the driver had the truck', () => {
   assert.equal(monthShare(rs(5000), days, '2026-01-01', '2026-01-05'), rs(2500));
   assert.equal(monthShare(rs(5000), days, '2026-01-11', '2026-01-31'), 0);
   assert.equal(monthShare(rs(5000), days, ...JANUARY), rs(5000));
+});
+
+test('a cost leaves the bank in full on the day it is paid, not day by day', () => {
+  const paid = (cost: Parameters<typeof paymentsBetween>[0], from: string, to: string) => paymentsBetween(cost, from, to).map(p => [p.on, p.amount / 100]);
+  // A year of insurance from January, paid in December.
+  assert.deepEqual(paid({ ...yearly(60000), paid_on: '2025-12-20' }, ...JANUARY), []);
+  assert.deepEqual(paid({ ...yearly(60000), paid_on: '2025-12-20' }, '2025-12-01', '2025-12-31'), [['2025-12-20', 60000]]);
+  assert.deepEqual(paid({ ...yearly(60000), paid_on: null }, ...JANUARY), [['2026-01-01', 60000]]);
+  // A loan on the 31st goes out on the last day of a shorter month, and stops with the loan.
+  const loan = { every: 'month', amount: rs(28000), starts_on: '2026-01-31', ends_on: '2026-04-15', paid_on: null } as const;
+  assert.deepEqual(paid(loan, '2026-02-01', '2026-12-31'), [['2026-02-28', 28000], ['2026-03-31', 28000], ['2026-04-30', 28000]]);
+  // Rent for a month that is paid early in the next one.
+  assert.deepEqual(paid({ ...loan, starts_on: '2026-01-01', ends_on: null, paid_on: '2026-02-05' }, ...JANUARY), []);
+  assert.deepEqual(paid({ ...loan, starts_on: '2026-01-01', ends_on: null, paid_on: '2026-02-05' }, '2026-02-01', '2026-03-31'), [['2026-02-05', 28000], ['2026-03-05', 28000]]);
 });

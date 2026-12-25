@@ -398,7 +398,8 @@ const STEPS = [
    );
    -- The trial diary lines keep what they say, but must not hold on to a trip or receipt that is deleted.
    ALTER TABLE old_diary_page DROP CONSTRAINT IF EXISTS diary_page_trip_id_fkey;
-   ALTER TABLE old_diary_line DROP CONSTRAINT IF EXISTS diary_line_waiting_trip_id_fkey, DROP CONSTRAINT IF EXISTS diary_line_receipt_id_fkey;`
+   ALTER TABLE old_diary_line DROP CONSTRAINT IF EXISTS diary_line_waiting_trip_id_fkey, DROP CONSTRAINT IF EXISTS diary_line_receipt_id_fkey;`,
+  `ALTER TABLE monthly_cost ADD COLUMN paid_on date; -- when it first left the bank; empty when that is the day it starts`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

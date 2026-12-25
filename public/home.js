@@ -70,6 +70,18 @@ export async function homePage() {
       line('Truck profit', k.profit, null, true),
       k.salary_missing ? el('p', { className: 'pad' }, warn('Driver salary not set in Settings')) : null);
   }
+  /** The steps from the profit to the money added to the bank. */
+  async function showCash() {
+    let cash;
+    const { key, name, from, to } = chosen();
+    try { cash = await api('GET', `/api/cash?${new URLSearchParams({ from, to })}`); } catch (e) { error.textContent = e.message; return; }
+    openDetails(`Why cash differs, ${key ? name.toLowerCase() : range(cash)}`,
+      line(cash.profit < 0 ? 'Loss' : 'Profit', cash.profit), ...cash.steps.map(s => line(s.name, s.amount)),
+      line('Cash added to the bank', cash.total, `In ${rupees(cash.money_in)}, out ${rupees(cash.money_out)}`, true),
+      cash.held_by_drivers ? line('Cash held by drivers', cash.held_by_drivers) : null);
+  }
+  const excel = el('a', { className: 'button', download: '' }, 'Download Excel'), reports = el('div', { className: 'two' }, el('button', { onclick: showCash }, 'Why cash differs'), excel);
+
   function whereIs({ last, idle }) {
     if (last?.stage === 'running') return `On trip: ${route(last)}`;
     if (idle && !idle.ended_at) return `Idle since ${shortDay(idle.started_at)}`;
@@ -83,6 +95,7 @@ export async function homePage() {
     catch (e) { error.textContent = e.message; datesButton.replaceChildren('Choose dates'); return; }
     tataBox.replaceChildren(...(tata.silent ? [el('section', { className: 'card' }, el('h2', {}, 'No Tata readings'), el('p', { className: 'pad' },
       `${tata.last_answer ? `Since ${dateTime(tata.last_answer)}.` : ''} ${tata.error ?? ''} `, el('a', { href: '/settings' }, 'Open Settings')))] : []));
+    excel.href = `/api/report?${new URLSearchParams({ from, to })}`;
     datesButton.replaceChildren(el('b', {}, name), ' ', el('small', {}, range({ from, to })));
 
     const waiting = page.review.length, now = to === page.today ? '' : ' today';
@@ -109,5 +122,5 @@ export async function homePage() {
   }
 
   await refresh();
-  return [error, notice, done, tataBox, datesButton, boxes, profitCard, checkCard];
+  return [error, notice, done, tataBox, datesButton, boxes, profitCard, checkCard, reports];
 }

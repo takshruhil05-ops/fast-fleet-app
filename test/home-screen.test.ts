@@ -23,6 +23,8 @@ screenTest('the owner enters monthly costs, then sees each truck\'s profit on Ho
   await form.getByLabel('Amount').fill('60000');
   await form.getByLabel('From').fill('2026-01-01');
   assert.equal(await form.getByLabel('Until').inputValue(), '2026-12-31');
+  assert.equal(await form.getByLabel('Paid on').inputValue(), '2026-01-01');
+  await form.getByLabel('Paid on').fill('2025-12-20');
   await form.getByText('₹5,000 a month').waitFor();
   await look('monthly-cost-form');
   await save.click();
@@ -65,6 +67,16 @@ screenTest('the owner enters monthly costs, then sees each truck\'s profit on Ho
   await page.getByRole('button', { name: 'Show all 6' }).click();
   await page.getByRole('button', { name: /^Truck 6.*No trips yet.*−₹100/ }).waitFor();
   await look('home-trucks');
+
+  await page.getByRole('button', { name: 'Why cash differs' }).click();
+  // No bank money but the hosting of 600: the freight is still due, the driver is owed, the repair has no known payer and the insurance was paid in December.
+  for (const line of [/^Profit ?₹19,780/, /Freight still due on 31 Jan.2026 ?−₹30,880/, /Drivers are owed more ?₹1,500/, /Not known who paid ?₹4,000/, /paid on other dates ?₹5,000/, /^Cash added to the bank.*−₹600/])
+    await form.locator('.line').filter({ hasText: line }).waitFor();
+  await look('home-cash');
+  await form.getByRole('button', { name: 'Close' }).click();
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Download Excel' }).click()]);
+  assert.equal(file.suggestedFilename(), 'Fast Fleet 2026-01-01 to 2026-01-31.xlsx');
+  assert.equal(await file.failure(), null);
 
   await page.getByRole('button', { name: /^Truck 1.*At Town B since 3 Jan 2026.*₹20,280/ }).click();
   await form.getByText('Truck profit').waitFor();

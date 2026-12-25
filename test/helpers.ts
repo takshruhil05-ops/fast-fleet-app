@@ -37,6 +37,11 @@ export class Visitor {
     const json = res.headers.get('content-type')?.startsWith('application/json') ? JSON.parse(text) : null;
     return { status: res.status, headers: res.headers, text, json };
   }
+  /** Downloads a file. */
+  async file(path: string) {
+    const res = await fetch(this.url + path, { headers: { cookie: this.cookie } });
+    return { status: res.status, headers: res.headers, bytes: Buffer.from(await res.arrayBuffer()) };
+  }
   get(path: string) { return this.send('GET', path); }
   post(path: string, body: unknown = {}) { return this.send('POST', path, body); }
   put(path: string, body: unknown = {}) { return this.send('PUT', path, body); }

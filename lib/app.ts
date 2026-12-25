@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Ask, Bad } from './bad.ts';
 import { AskClosed } from './closed-trips.ts';
 import { binPage, deleteRecord, eraseRecord, restoreRecord } from './bin.ts';
+import { cashPage } from './cash.ts';
 import type { Db } from './db.ts';
 import { changeSalary, driverBalances, saveDriverMoney } from './drivers.ts';
 import { expensesPage, saveExpense, savePayment } from './expenses.ts';
@@ -13,6 +14,7 @@ import { saveIdle } from './idle.ts';
 import { saveCost } from './costs.ts';
 import { history } from './records.ts';
 import type { Input } from './read.ts';
+import { reportFile } from './report.ts';
 import { limitsHistory, saveDriver, saveLimits, saveTruck, settings } from './settings.ts';
 import { addTrip, cancelTrip, changeTrip, closeTrip, saveLine, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
 import { Tata } from './tata.ts';
@@ -37,6 +39,9 @@ const FILES: Record<string, File> = {
 };
 
 type Request = { person: Person; id: number; input: Input };
+const EXCEL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+/** Something to save on the person's device rather than an answer for the page. */
+class Download { name: string; type: string; bytes: Buffer; constructor(name: string, type: string, bytes: Buffer) { this.name = name; this.type = type; this.bytes = bytes; } }
 type Route = { method: string; path: RegExp; needs: Permission; maxBytes?: number; run: (r: Request) => Promise<unknown> };
 
 async function readInput(req: IncomingMessage, maxBytes = 100_000): Promise<Input> {
@@ -66,6 +71,8 @@ export function createApp({ db, allowSetup = false, allowErase = false, tata = n
       { method: 'GET', path: new RegExp(`^/api/${record}s/(\\d{1,9})/history$`), needs: 'settings', run: ({ id }) => history(db, record, id) }
     ]),
     { method: 'GET', path: /^\/api\/home$/, needs: 'profit', run: ({ input }) => homePage(db, input) },
+    { method: 'GET', path: /^\/api\/cash$/, needs: 'profit', run: ({ input }) => cashPage(db, input) },
+    { method: 'GET', path: /^\/api\/report$/, needs: 'profit', run: async ({ input }) => { const { name, bytes } = await reportFile(db, input); return new Download(name, EXCEL, bytes); } },
     { method: 'POST', path: /^\/api\/review\/check$/, needs: 'profit', run: ({ person, input }) => checkItem(db, person, input) },
     { method: 'GET', path: /^\/api\/trips$/, needs: 'trips', run: () => tripsPage(db) },
     { method: 'POST', path: /^\/api\/trips$/, needs: 'trips', run: ({ person, input }) => addTrip(db, person, input) },
@@ -125,7 +132,7 @@ export function createApp({ db, allowSetup = false, allowErase = false, tata = n
   return http.createServer(async (req, res) => {
     const send = (status: number, body: string | Buffer, type: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, {
-        'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+        'Content-Type': type === EXCEL ? type : `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'", ...headers
       });
       res.end(body);
@@ -162,7 +169,8 @@ export function createApp({ db, allowSetup = false, allowErase = false, tata = n
         const hit = route.method === method && path.match(route.path);
         if (!hit) continue;
         if (!can(person, route.needs)) return json(403, { error: 'Your login does not allow this.' });
-        return json(200, await route.run({ person, id: Number(hit[1]), input: method === 'GET' ? Object.fromEntries(searchParams) : await readInput(req, route.maxBytes) }));
+        const answer = await route.run({ person, id: Number(hit[1]), input: method === 'GET' ? Object.fromEntries(searchParams) : await readInput(req, route.maxBytes) });
+        return answer instanceof Download ? send(200, answer.bytes, answer.type, { 'Content-Disposition': `attachment; filename="${answer.name}"` }) : json(200, answer);
       }
       json(404, { error: 'Not found.' });
     } catch (e) {

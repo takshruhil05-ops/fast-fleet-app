@@ -76,6 +76,13 @@ export const idleTolls = async (q: Queryable) => (await q.query<{ truck_id: numb
   `SELECT truck_id, at, ${COST} AS cost FROM toll WHERE truck_id IS NOT NULL AND trip_id IS NULL AND ${COUNTS}
      AND (to_check IS NULL OR EXISTS (SELECT 1 FROM trip t WHERE t.truck_id = toll.truck_id AND t.started_at <= toll.at))`)).rows;
 
+/** Every top-up of the FASTag balance, and every toll that lowered it, also those of vehicles outside the business. */
+export const poolMoney = async (q: Queryable) => ({
+  topUps: (await q.query<{ at: string; amount: number }>('SELECT at, amount FROM top_up ORDER BY at, id')).rows,
+  tolls: (await q.query<{ at: string; cost: number; truck_id: number | null; outside: boolean }>(
+    `SELECT at, ${COST} AS cost, toll.truck_id, coalesce(outside, false) AS outside FROM toll LEFT JOIN fastag f ON f.id = toll.fastag_id WHERE ${COUNTS} ORDER BY at, toll.id`)).rows
+});
+
 /** Tolls on each trip: how many, and how many still need a check. */
 export const tollsByTrip = async (q: Queryable) => new Map((await q.query<{ trip_id: number; count: number; to_check: number }>(
   `SELECT trip_id, count(*)::int AS count, (count(*) FILTER (WHERE ${PLACE_OPEN}))::int AS to_check FROM toll WHERE trip_id IS NOT NULL AND ${COUNTS} GROUP BY trip_id`)).rows.map(r => [r.trip_id, r]));

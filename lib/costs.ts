@@ -7,7 +7,7 @@ import { needMoney, readDay, readId, readReason, rupees, text, type Input } from
 import { latestChanges, refuseOldForm, transact } from './records.ts';
 
 /** `truck_id` is empty when all trucks share the cost. */
-type CostRow = Cost & { id: number; truck_id: number | null; kind: Kind; what: string | null };
+type CostRow = Cost & { id: number; truck_id: number | null; kind: Kind; what: string | null; paid_on: string | null };
 
 /** Every cost with its name and what it comes to in a month. */
 export async function loadCosts(q: Queryable) {
@@ -32,7 +32,8 @@ export const saveCost = (db: Db, person: Person, input: Input, id?: number) => t
   if (!starts_on) throw new Bad('Enter the date it starts.');
   if (every === 'period' && !ends_on) throw new Bad('Enter the date it ends.');
   if (ends_on && ends_on < starts_on) throw new Bad('It cannot end before it starts.');
-  const values = { truck_id, kind, what, every, amount: kind === 'refund' ? -typed : typed, starts_on, ends_on };
+  const paid = input.paidOn === undefined ? old?.paid_on ?? null : readDay(input.paidOn, 'it is paid', { future: true }), paid_on = paid === starts_on ? null : paid;
+  const values = { truck_id, kind, what, every, amount: kind === 'refund' ? -typed : typed, starts_on, ends_on, paid_on };
 
   const unchanged = old && old.truck_id === truck_id && old.kind === kind && old.amount === values.amount;
   const same = !unchanged && input.notSame !== true && saved.find(c => c.id !== id && c.truck_id === truck_id && c.kind === kind && c.what === what && c.amount === values.amount
