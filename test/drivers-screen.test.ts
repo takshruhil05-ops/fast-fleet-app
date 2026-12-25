@@ -9,7 +9,7 @@ screenTest('the owner sets driver pay, unloads a trip, sends money and sees ever
   await send('/api/trucks', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG' });
   await send('/api/drivers', { name: 'Driver A', truckId: '1' });
   await send('/api/trips', { truckId: '1', from: 'Town A', to: 'Town B', source: 'FR8', freight: '32000', feeKept: 'on', startedAt: '2026-01-05T08:00' });
-  await page.goto(url + '/expenses');
+  await page.goto(url + '/expenses#drivers');
   await page.getByText('Salary not set in Settings').waitFor();
 
   await page.goto(url + '/settings');
@@ -28,7 +28,7 @@ screenTest('the owner sets driver pay, unloads a trip, sends money and sees ever
   await page.getByText('Unloaded: Town A to Town B.').waitFor();
   await send('/api/expenses', { countsIn: 'truck', truckId: '1', what: 'Clutch repair', amount: '15916', paidBy: 'driver', spentOn: '2026-01-08' });
 
-  await page.goto(url + '/expenses');
+  await page.goto(url + '/expenses#drivers');
   await page.getByRole('button', { name: 'Money to driver' }).click();
   await form.locator('[name=driverId]').selectOption('Driver A, Truck 1');
   await form.getByLabel('Amount sent').fill('20000');
@@ -57,6 +57,6 @@ screenTest('the owner sets driver pay, unloads a trip, sends money and sees ever
   await form.getByLabel('Driver bhatta').fill('1600');
   await save.click();
   await page.getByText('Trip changed').waitFor();
-  await page.goto(url + '/expenses');
+  await page.goto(url + '/expenses#drivers');
   await page.getByRole('button', { name: /Driver A.*₹3,516/ }).waitFor();
 });

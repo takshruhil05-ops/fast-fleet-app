@@ -66,5 +66,6 @@ export function driversCard(store, openExpense) {
     });
   }
 
-  return { refresh, sendMoney: () => sendMoney(), card: el('section', { className: 'card' }, el('h2', {}, 'Driver balances'), list) };
+  const waiting = () => nobody.length + drivers.filter(d => d.salary_missing || d.bhatta_missing).length;
+  return { refresh, waiting, sendMoney: () => sendMoney(), card: el('section', { className: 'card wide' }, el('h2', {}, 'Driver balances'), list) };
 }

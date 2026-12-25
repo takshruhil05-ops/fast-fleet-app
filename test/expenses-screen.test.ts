@@ -17,6 +17,8 @@ async function openExpenses(page: Page, url: string) {
   return { form: page.getByRole('dialog'), save: page.getByRole('dialog').getByRole('button', { name: 'Save' }) };
 }
 
+const tab = (page: Page, name: string) => page.getByRole('navigation', { name: 'Expenses' }).getByRole('link', { name }).click();
+
 screenTest('a diary total is entered, and opens under its trip', async ({ page, url, look }) => {
   const { form, save } = await openExpenses(page, url);
   await look('expenses-empty');
@@ -39,7 +41,6 @@ screenTest('a diary total is entered, and opens under its trip', async ({ page, 
   await save.click();
   await page.getByText('Expense saved: Parking.').waitFor();
 
-  await page.locator('summary', { hasText: 'Trip expenses' }).click();
   await page.locator('summary', { hasText: 'Town A to Town B' }).click();
   await look('expenses-trips');
   await page.getByRole('button', { name: /Diary total.*paid by Driver A/ }).click();
@@ -69,11 +70,13 @@ screenTest('a part-paid repair goes under its truck, and the rest is paid', asyn
   await look('expense-new');
   if (size === 'phone') { await form.getByText('More details').click(); await form.getByLabel('Date').waitFor(); }
   await save.click();
-  await page.getByRole('heading', { name: 'Bills left to pay ₹10,000' }).waitFor();
-  await page.locator('summary', { hasText: 'Truck expenses' }).click();
+  await page.getByRole('heading', { name: 'Truck expenses ₹18,500' }).waitFor(); // the tab the expense went to
   await page.locator('summary', { hasText: 'Truck 1' }).click();
   await look('expenses-trucks');
 
+  await tab(page, 'Bills');
+  await page.getByRole('heading', { name: 'Bills left to pay ₹10,000' }).waitFor();
+  await look('expenses-bills');
   await page.getByRole('button', { name: /Clutch repair.*Full bill ₹18,500/ }).click();
   await look('expense-details');
   await form.getByRole('button', { name: 'Pay the rest' }).click();
@@ -97,7 +100,6 @@ screenTest('an other expense needs no truck or trip', async ({ page, url }) => {
   await form.getByLabel('Full amount').fill('900');
   await form.getByLabel('Business').check();
   await save.click();
-  await page.locator('summary', { hasText: 'Other expenses' }).click();
   await page.getByRole('button', { name: /Stationery.*₹900/ }).waitFor();
 });
 
@@ -108,7 +110,6 @@ screenTest('a diary total moved to another truck\'s trip takes that trip\'s driv
   await send('/api/unloading', { truckId: '2', endedAt: '2026-01-04T18:30' });
   await send('/api/expenses', { diary: true, tripId: '1', amount: '500' });
   await page.reload();
-  await page.locator('summary', { hasText: 'Trip expenses' }).click();
   await page.locator('summary', { hasText: 'Town A to Town B' }).click();
   await page.getByRole('button', { name: /Diary total.*paid by Driver A/ }).click();
   await form.getByRole('button', { name: 'Edit diary total' }).click();
@@ -116,4 +117,20 @@ screenTest('a diary total moved to another truck\'s trip takes that trip\'s driv
   await save.click();
   await page.locator('summary', { hasText: 'Town X to Town Y' }).click();
   await page.getByRole('button', { name: /Diary total.*4 Jan 2026, paid by Driver B/ }).waitFor();
+});
+
+screenTest('each part of Expenses has its own tab, and a reload keeps it open', async ({ page, url }) => {
+  const { form } = await openExpenses(page, url), title = (name: string | RegExp) => page.getByRole('heading', { name });
+  await title('Trip expenses').waitFor();
+  for (const [name, heading] of [['Truck', 'Truck expenses'], ['Other', 'Other expenses'], ['Bills', 'Bills left to pay'], ['FASTag', 'FASTag'], ['Drivers', 'Driver balances']] as const) {
+    await tab(page, name);
+    await title(heading).waitFor();
+    assert.equal(await page.locator('main .card:visible').count(), 1);
+  }
+  await page.getByRole('link', { name: 'Drivers 1 to check' }).waitFor(); // no salary is set yet
+  await page.reload();
+  await title('Driver balances').waitFor();
+  await tab(page, 'Truck');
+  await page.getByRole('button', { name: 'Add expense' }).click();
+  assert.equal(await form.getByLabel('Truck', { exact: true }).isChecked(), true);
 });

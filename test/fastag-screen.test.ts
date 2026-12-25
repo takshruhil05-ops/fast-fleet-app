@@ -15,7 +15,7 @@ async function openFastag(page: Page, url: string) {
   await send('/api/trucks', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG' });
   await send('/api/trips', { truckId: '1', from: 'Town A', to: 'Town B', source: 'FR8', freight: '32000', feeKept: 'on', startedAt: '2026-01-05T08:00' });
   await send('/api/unloading', { truckId: '1', endedAt: '2026-01-07T18:30' });
-  await page.goto(url + '/expenses');
+  await page.goto(url + '/expenses#fastag');
   const form = page.getByRole('dialog'), save = form.getByRole('button', { name: 'Save' });
   const upload = async (name: string, text: string) => {
     await page.getByRole('button', { name: 'Upload FASTag statement' }).click();
@@ -61,6 +61,7 @@ screenTest('a statement is uploaded, and everything to check is settled', async 
   await fold(/^Tags/).click();
 
   await fold('FASTag for trips').click();
+  await page.getByRole('link', { name: 'FASTag 3 to check' }).waitFor();
   await look('fastag-trips');
   await page.getByRole('button', { name: /Toll Credit Reversal/ }).click();
   await form.getByLabel('Refund').check();

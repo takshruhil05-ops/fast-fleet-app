@@ -158,5 +158,6 @@ export function fastagCard(store) {
     });
   }
 
-  return { refresh, upload, card: el('section', { className: 'card' }, el('h2', {}, 'FASTag'), upTo, list) };
+  const waiting = () => checkRows().length + data.tags.filter(t => !t.removed && unplaced(t) && t.count).length;
+  return { refresh, upload, waiting, card: el('section', { className: 'card wide' }, el('h2', {}, 'FASTag'), upTo, list) };
 }
