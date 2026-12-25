@@ -36,6 +36,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
 
     await page.getByRole('link', { name: 'Fuel' }).click();
     await page.getByRole('button', { name: /Truck 1.*40%.*36 kg/ }).waitFor();
+    assert.equal(await page.getByText('Can go').count(), 0);
     await look('fuel-tata');
     await page.locator('summary', { hasText: 'Fuel to check' }).click();
     await page.getByRole('button', { name: /54 kg refill found/ }).click();
@@ -82,5 +83,11 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await page.locator('summary', { hasText: 'Fuel to check' }).click();
     await page.getByRole('button', { name: /Truck 1.*8 Jan.*Fuel rose 19 kg while driving\. Possible cause: closed cylinder opened\./ }).waitFor();
     await look('fuel-rose');
+
+    // Below 20% the card says how far the truck can still go.
+    for (const v of parked('2026-01-08T20:00', 15, 2100)) await tata.save([v], Date.parse(`${String(v.eventDateTime).slice(0, 19)}Z`) + 60_000);
+    await page.reload();
+    await page.getByRole('button', { name: /Truck 1.*15%.*Can go about \d+0 km/ }).waitFor();
+    await look('fuel-low');
   } finally { fake.close(); }
 });

@@ -105,7 +105,8 @@ export const facts = (...parts) => el('span', { className: 'facts' }, ...parts.f
 /** A large button for one truck or running trip. */
 export const tile = (onclick, ...content) => el('button', { className: 'tile', onclick }, ...content.filter(Boolean).flatMap(part => [part, ' ']));
 
-const LOW = 15;
+/** Below this percent the meter turns yellow and the distance left is shown. */
+export const LOW = 20;
 /** A truck's fuel meter, from E to F. It is a picture only: the amount is always written beside it. */
 export function fuelMeter(percent) {
   const level = Math.min(100, Math.max(0, percent)), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

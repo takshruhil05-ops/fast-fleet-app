@@ -1,5 +1,5 @@
 import { reviewRow } from './review.js';
-import { amountOf, api, box, count, dateTime, el, facts, folder, fuelMeter, historyOf, kilometres, localTime, mileageOf as mileage, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, typed, unit, units, warn } from './page.js';
+import { amountOf, api, box, count, dateTime, el, facts, folder, fuelMeter, historyOf, kilometres, localTime, LOW, mileageOf as mileage, moneyField, moreFields, odometerField, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, typed, unit, units, warn } from './page.js';
 
 const plain = milli => String(milli / 1000);
 const quantityField = (label, name, value) => textField(label, name, value, { inputMode: 'decimal', maxLength: 9 });
@@ -21,12 +21,19 @@ export async function fuelPage() {
     const left = Math.max(0, balance.left.quantity);
     return { percent: tank ? Math.min(100, left / tank * 100) : null, amount: amountOf(round(left), fuel) };
   }
+  /** How far a truck on Tata can go on the fuel it has, once that is low. Rounded down to 10 km. */
+  function canGo({ tata, average }) {
+    const each = tata?.live?.mileage ?? average;
+    if (!tata?.at || tata.quantity_milli == null || !(tata.percent < LOW) || !each) return null;
+    const km = tata.quantity_milli / 1000 * each;
+    return km < 10 ? 'under 10 km' : `about ${kilometres(Math.floor(km / 10) * 10)}`;
+  }
   function truckCard(t, fold) {
     const now = fuelNow(t), known = now?.percent != null, own = refills.filter(r => r.truck_id === t.id);
     return el('section', { className: 'card' },
       tile(() => details(t), known && fuelMeter(now.percent),
         el('span', { className: 'about' }, el('strong', {}, t.name), ' ', now && el('b', { className: 'big' }, known ? percent(now.percent) : now.amount), ' ', known && now.amount && el('small', {}, now.amount), ' ', !t.start && warn('Starting fuel missing'), ' ', silent(t)),
-        (t.start || t.tata?.live) && facts(['Mileage', mileage(t.tata?.live?.mileage ?? t.average, t.fuel), estimated(t)], t.start && [`Price per ${unit(t.fuel)}`, rupees(t.price)])),
+        (t.start || t.tata?.live) && facts(['Can go', canGo(t)], ['Mileage', mileage(t.tata?.live?.mileage ?? t.average, t.fuel), estimated(t)], t.start && [`Price per ${unit(t.fuel)}`, rupees(t.price)])),
       el('div', { className: 'pad' }, el('button', { className: 'go full', ariaLabel: `Add refill, ${t.name}`, onclick: () => editRefill(null, { truck_id: t.id }) }, 'Add refill')),
       fold(`refills-${t.id}`, 'Refill history', null, String(own.length), own.map(refillRow)));
   }
