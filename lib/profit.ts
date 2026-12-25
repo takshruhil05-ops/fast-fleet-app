@@ -16,7 +16,7 @@ export const moneyOf = (t: MoneyRow, sums: Sums) => tripMoney({
   fuel: t.fuel_cost, tolls: t.tolls, bhatta: t.bhatta, cancelled: t.cancel_place === null ? null : { compensation: t.compensation, fee: t.cancel_fee }
 });
 
-/** Works out every closed trip's profit again and saves what changed. Call it after anything that a trip's profit is made of. */
+/** Works out every closed trip's profit again and saves what changed. `transact` calls it once, after everything else is saved. */
 export async function updateProfits(tx: Queryable, save: Save, cause: string) {
   const closed = (await tx.query<MoneyRow & Sums & { id: number; profit: number }>(
     `SELECT t.*, 0 AS received,
@@ -26,6 +26,6 @@ export async function updateProfits(tx: Queryable, save: Save, cause: string) {
      FROM trip t WHERE closed_at IS NOT NULL ORDER BY id`)).rows;
   for (const { extras, deductions, received, costs, ...t } of closed) {
     const { profit } = moneyOf(t, { extras, deductions, received, costs });
-    if (profit !== t.profit) await save({ record: 'trip', id: t.id, values: { profit }, reason: `Profit was worked out again: ${cause}` });
+    if (profit !== t.profit) await save({ record: 'trip', id: t.id, values: { profit }, reason: `Profit was worked out again. ${cause}` });
   }
 }

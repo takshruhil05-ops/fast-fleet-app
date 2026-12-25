@@ -68,6 +68,7 @@ test('statements cover a trip from its start until two days after it ended, with
   assert.equal(coversTrip(...trip, files([1, 9])), true);
   assert.equal(coversTrip(...trip, files([1, 8])), false, 'late tolls may be missing');
   assert.equal(coversTrip(...trip, files([7, 12])), false, 'the first days are missing');
+  assert.equal(coversTrip(...trip, files([5, 9])), false, 'the first six hours are missing');
   assert.equal(coversTrip(...trip, files([6, 9], [1, 5])), true, 'two weekly files, in any order');
   assert.equal(coversTrip(...trip, files([1, 5], [7, 12])), false, 'the days between the files are missing');
 });

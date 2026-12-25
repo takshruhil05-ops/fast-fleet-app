@@ -3,7 +3,6 @@ import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { dayInIndia, leftToPay, leftWithout, sum, tripOn } from './expense-rules.js';
 import type { Person } from './people.ts';
-import { updateProfits } from './profit.ts';
 import { needMoney, readDay, readId, readMoney, readReason, rupees, text, today, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact } from './records.ts';
 
@@ -119,7 +118,6 @@ export const saveExpense = (db: Db, person: Person, input: Input, id?: number) =
   if (paid && (paid.amount || payment)) await save({ record: 'payment', id: payment?.id, reason, values: {
     expense_id: saved.id, ...paid, paid_on: payment && payment.paid_on !== old!.spent_on ? payment.paid_on : spentOn // a payment made on the day moves with it
   } });
-  await updateProfits(tx, save, `${diary ? 'the diary total' : 'an expense'} was ${old ? 'changed' : 'added'}`);
   return saved;
 });
 const sayDay = (day: string) => new Date(day + 'T00:00Z').toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });

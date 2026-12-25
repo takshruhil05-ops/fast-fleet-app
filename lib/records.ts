@@ -2,6 +2,7 @@
 import { Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import type { Person } from './people.ts';
+import { updateProfits } from './profit.ts';
 
 /** Table names. They go straight into SQL, so they never come from what a person typed. */
 export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start' | 'statement' | 'top_up' | 'fastag' | 'toll';
@@ -28,9 +29,25 @@ const CLASHES: Record<string, string> = {
 type Change = { record: RecordName; id?: number; values: Values; reason?: string | null };
 export type Save = (change: Change) => Promise<{ id: number }>;
 
-/** Runs checks and changes together: if anything in `run` throws, none of it is saved. */
+/** What a change that may alter a trip's profit is called in the trip's history, or null for any other change. */
+function profitCause({ record, id, values, reason }: Change) {
+  const done = id === undefined ? 'added' : 'changed';
+  if (record === 'trip') return reason || `The trip was ${done}`;
+  if (record === 'trip_line') return `An extra or deduction was ${done}`;
+  return record === 'expense' ? `${values.diary ? 'The diary total' : 'An expense'} was ${done}` : null;
+}
+
+/** Runs checks and changes together: if anything in `run` throws, none of it is saved. The profit of closed trips then follows, once for all the changes. */
 export async function transact<T>(db: Db, person: Person, run: (tx: Queryable, save: Save) => Promise<T>) {
-  try { return await db.transaction(tx => run(tx, change => write(tx, person, change))); }
+  try {
+    return await db.transaction(async tx => {
+      let cause: string | null = null;
+      const save: Save = change => { cause ??= profitCause(change); return write(tx, person, change); };
+      const result = await run(tx, save);
+      if (cause) await updateProfits(tx, save, cause);
+      return result;
+    });
+  }
   catch (e) {
     const clash = CLASHES[(e as { constraint?: string }).constraint ?? ''];
     throw clash ? new Bad(clash) : e;

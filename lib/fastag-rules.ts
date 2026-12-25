@@ -104,9 +104,9 @@ const USUAL_GAP = 24 * 3_600_000;
 export type Statement = { covers_from: string; covers_to: string };
 /** Whether the uploaded statements hold every toll of a trip, with the days in which late ones can still arrive. */
 export function coversTrip(startedAt: string, endedAt: string, statements: Statement[]) {
-  let reached = Date.parse(startedAt);
+  let reached = -Infinity;
   for (const s of [...statements].sort((a, b) => a.covers_from.localeCompare(b.covers_from))) {
-    if (Date.parse(s.covers_from) > reached + USUAL_GAP) break;
+    if (s.covers_from > startedAt && Date.parse(s.covers_from) > reached + USUAL_GAP) break;
     reached = Math.max(reached, Date.parse(s.covers_to));
   }
   return reached >= Date.parse(tollsUntil(endedAt));

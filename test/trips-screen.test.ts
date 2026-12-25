@@ -183,7 +183,7 @@ screenTest('a trip shows its profit line by line, names what is missing, and is 
   await look('trips-provisional');
 
   await send('/api/expenses', { diary: true, tripId: '1', amount: '1900' });
-  await send('/api/statements', { csv: statement(toll({ at: '06-01-2026 10:00:00', id: '1', amount: 2600 }), topUp('7', '05-01-2026 09:00:00', 1000), topUp('8', '10-01-2026 09:00:00', 1000)) });
+  await send('/api/statements', { csv: statement(toll({ at: '06-01-2026 10:00:00', id: '1', amount: 2600 }), topUp('7', '04-01-2026 09:00:00', 1000), topUp('8', '10-01-2026 09:00:00', 1000)) });
   await page.reload();
   await page.getByRole('button', { name: /Town A to Town B.*Ready to close.*₹17,460/ }).click();
   for (const [label, amount] of [['Freight', '₹32,000'], ['Platform fee', '−₹1,120'], ['Fuel used', '−₹7,420'], ['Tolls', '−₹2,600'], ['Diary total', '−₹1,900'], ['Driver bhatta', '−₹1,500'], ['Trip profit', '₹17,460']] as const) await line(label, amount);

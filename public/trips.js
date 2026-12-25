@@ -32,7 +32,7 @@ export async function tripsPage() {
   const tripRow = t => row(route(t), [
     `${truckName(t.truck_id)}, ${t.stage === 'running' ? 'since' : t.stage === 'cancelled' ? 'cancelled' : 'unloaded'} ${shortDay(t.ended_at ?? t.started_at)}`,
     t.due > 0 ? `${rupees(t.due)} still due` : t.due < 0 ? `${rupees(-t.due)} ${overText(t)}` : 'Fully settled',
-    lateProof(t), t.can_close && el('small', { className: 'ready' }, 'Ready to close')
+    lateProof(t), ...(t.stage === 'closed' ? t.missing.filter(name => name !== 'freight').map(name => warn(MISSING[name])) : []), t.can_close && el('small', { className: 'ready' }, 'Ready to close')
   ], t.stage === 'running' ? '›' : el('span', {}, rupees(t.profit), el('small', {}, labelsFor(t).join(', '))), () => details(t));
 
   /** The words beside a profit. A closed trip can still be estimated. */
@@ -40,7 +40,7 @@ export async function tripsPage() {
   /** Says how sure the profit is, and names everything it still waits for. */
   function labelsOf(t) {
     if (t.stage === 'running') return null;
-    const need = name => ({ wait: `Late tolls can still come until ${dateTime(t.tolls_until)}`, tolls: `FASTag statement needed for all of ${shortDay(t.started_at)} to ${shortDay(t.tolls_until)}` })[name] ?? MISSING[name];
+    const need = name => ({ wait: `Tolls not complete: late ones can still come until ${dateTime(t.tolls_until)}`, tolls: `FASTag statement needed for all of ${shortDay(t.started_at)} to ${shortDay(t.tolls_until)}` })[name] ?? MISSING[name];
     return el('div', { className: 'pad labels' }, el('div', { className: 'acts' }, ...labelsFor(t).map(text => el('span', { className: 'tag' }, text))),
       t.missing.length ? el('div', {}, t.stage === 'delivered' ? 'Before it can close:' : 'Not in this figure yet, or not certain:', el('ul', {}, ...t.missing.map(name => el('li', {}, need(name))))) : null,
       t.can_close ? el('div', {}, 'Everything is entered. This trip can be closed.') : null,
@@ -111,7 +111,7 @@ export async function tripsPage() {
       el('small', {}, `${amountOf(t.fuel_milli, fuelOf(t.truck_id))} for ${kilometres(t.fuel_km)}`),
       t.fuel_state === 'estimated' && el('small', {}, 'Estimated, so it may still change')), el('span', {}, rupees(-t.fuel_cost)));
   }
-  const tollLine = t => el('div', { className: 'line' }, el('span', {}, 'Tolls', el('small', {}, t.toll_count ? `${count(t.toll_count, 'toll')} from the FASTag statement` : 'None uploaded yet'),
+  const tollLine = t => el('div', { className: 'line' }, el('span', {}, 'Tolls', el('small', {}, t.toll_count ? `${count(t.toll_count, 'toll')} from the FASTag statement` : t.stage === 'running' || t.missing.some(name => name === 'wait' || name === 'tolls') ? 'None uploaded yet' : 'None in the FASTag statement'),
     t.tolls_to_check ? warn(`${t.tolls_to_check} to check in Expenses`) : null), el('span', {}, rupees(-t.tolls)));
   const yes = value => value ? 'yes' : 'no', or = value => value ?? 'not set';
   const tripChange = (key, value, then) => ({

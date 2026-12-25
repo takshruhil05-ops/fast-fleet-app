@@ -10,7 +10,7 @@ const DIARY = { diary: true, tripId: '1', amount: '1900' };
 const REST = { tripId: '1', amount: '11680', receivedBy: 'bank', receivedOn: '2026-01-09' };
 const TOLL = toll({ at: '06-01-2026 10:00:00', id: '1', amount: 2600 });
 /** Its last entry is more than two days after the trip ended. */
-const STATEMENT = statement(TOLL, topUp('7-7', '05-01-2026 09:00:00', 3000), topUp('8-8', '10-01-2026 09:00:00', 3000));
+const STATEMENT = statement(TOLL, topUp('7-7', '04-01-2026 09:00:00', 3000), topUp('8-8', '10-01-2026 09:00:00', 3000));
 
 /** The agreed example in section 4 of the spec: 640 km at 8 km per kg is 80 kg, at 92.75 rupees. The advance of 19,200 has come. */
 async function example(t: TestContext) {
@@ -83,7 +83,7 @@ test('a closed trip stays closed when something changes, and its history keeps t
   await ok(owner.post('/api/lines', { tripId: '1', kind: 'deduction', amount: '1000', reason: 'Shortage' }));
   const now = await trip(owner);
   assert.deepEqual([now.stage, now.profit], ['closed', 16460_00]);
-  assert.deepEqual(await latest(), [17460_00, 16460_00, 'Profit was worked out again: a deduction was added']);
+  assert.deepEqual(await latest(), [17460_00, 16460_00, 'Profit was worked out again. An extra or deduction was added']);
 
   await ok(owner.put('/api/lines/1', { amount: '0', reason: 'Shortage' }));
   assert.deepEqual((await latest()).slice(0, 2), [16460_00, 17460_00]);
@@ -112,7 +112,7 @@ test('a load cancelled after the empty run loses 168 rupees, and is not closed',
   await ok(owner.put('/api/trucks/1/fuel-start', { at: '2026-01-05T08:00', odometer: '1000', full: 'on', price: '92.80', mileage: '8' })); // 80 km is 10 kg, for the 928 rupees of the example
   await ok(owner.post('/api/trips/1/cancel', { endedAt: ENDED, place: 'Town D', compensation: '1000', odometer: '1080' }));
   assert.deepEqual((await trip(owner)).missing, ['tolls']);
-  await ok(owner.post('/api/statements', { csv: statement(toll({ at: '06-01-2026 10:00:00', id: '1', amount: 240 }), topUp('7-7', '05-01-2026 09:00:00', 3000), topUp('8-8', '10-01-2026 09:00:00', 3000)) }));
+  await ok(owner.post('/api/statements', { csv: statement(toll({ at: '06-01-2026 10:00:00', id: '1', amount: 240 }), topUp('7-7', '04-01-2026 09:00:00', 3000), topUp('8-8', '10-01-2026 09:00:00', 3000)) }));
   const now = await trip(owner);
   assert.deepEqual([now.stage, now.profit, now.missing, now.can_close], ['cancelled', -168_00, [], false]);
   await refused(close(owner), /cancelled/);
@@ -128,4 +128,17 @@ test('bhatta is refused when it is not an amount, and a closed trip can neither 
   await ok(close(owner));
   await refused(owner.put('/api/trips/1', { ...EDIT, bhatta: '' }), /bhatta/);
   await refused(owner.put('/api/trips/1', { ...LOAD, reopen: 'on' }), /closed/);
+});
+
+test('a closed trip cannot lose its odometer, and moving it to another truck records only the profit that came of it', async t => {
+  const owner = await example(t);
+  await complete(owner);
+  await ok(close(owner));
+  await refused(owner.put('/api/trips/1', { ...EDIT, odometer: '' }), /odometer/);
+  await ok(owner.post('/api/trucks', { name: 'Truck 2', registration: 'HR00T0002', fuel: 'CNG', fullTank: '100' }));
+  await ok(owner.put('/api/trucks/2/fuel-start', { at: '2026-01-05T08:00', odometer: '1000', full: 'on', price: '90', mileage: '8' }));
+  await ok(owner.put('/api/trips/1', { ...EDIT, truckId: '2' }));
+  const profits = (await owner.get('/api/trips/1/history')).json.filter((c: any) => c.new_values.profit !== undefined).map((c: any) => c.new_values.profit);
+  // Fuel is 220 rupees cheaper, and the 2,600 of tolls stay with the truck that paid them.
+  assert.deepEqual(profits, [20280_00, 17460_00]);
 });
