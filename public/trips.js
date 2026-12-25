@@ -1,4 +1,4 @@
-import { amountOf, api, box, choiceField, count, dateTime, dayField as day, el, facts, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, today, typed, warn } from './page.js';
+import { amountOf, api, box, choiceField, count, dateTime, dayField as day, el, facts, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, today, typed, typedOrZero, warn } from './page.js';
 import { MISSING, platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
 const daysSince = day => Math.round((Date.parse(today()) - Date.parse(day)) / 86_400_000);
@@ -138,7 +138,7 @@ export async function tripsPage() {
   })[key]();
 
   const odometerLabel = truckId => trucks.find(t => t.id === truckId)?.tata ? 'Odometer in km (blank uses Tata)' : 'Odometer in km, if known';
-  const bhattaField = value => money('Driver bhatta', 'bhatta', value == null ? '' : String(value / 100));
+  const bhattaField = value => money('Driver bhatta', 'bhatta', typedOrZero(value));
   function editTrip(trip) {
     const cancelled = trip?.stage === 'cancelled', rule = (source, freight) => source ? platformFee(source, freight) : 0;
     const truck = selectField('Truck', 'truckId', [['', 'Choose'], ...trucks.map(t => [t.id, !trip && runningOn(t.id) ? `${t.name} (still on ${route(runningOn(t.id))})` : t.name])], trip?.truck_id);
@@ -196,9 +196,9 @@ export async function tripsPage() {
     let own = false;
     bhatta.addEventListener('input', () => { own = true; });
     const follow = e => {
-      const id = Number(e.target.value), pay = usual(id);
+      const id = Number(e.target.value);
       odometer.firstChild.textContent = odometerLabel(id);
-      if (!own) box(bhatta, 'bhatta').value = pay == null ? '' : String(pay / 100);
+      if (!own) box(bhatta, 'bhatta').value = typedOrZero(usual(id));
     };
     openForm({
       title: 'Unloading complete',

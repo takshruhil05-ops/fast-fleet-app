@@ -340,7 +340,8 @@ const STEPS = [
      amount integer NOT NULL CHECK (amount >= 0),
      sent_on date NOT NULL
    );
-   CREATE INDEX driver_money_driver ON driver_money (driver_id);`
+   CREATE INDEX driver_money_driver ON driver_money (driver_id);`,
+  `ALTER TABLE salary ADD COLUMN days integer CHECK (days > 0); -- how many days of the month it is for`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runningBalance, salaryFor, workedMonths } from '../lib/driver-rules.ts';
+import { aroundSending, runningBalance, salaryFor, workedMonths } from '../lib/driver-rules.js';
 
 const rs = (rupees: number) => rupees * 100;
 
@@ -23,18 +23,23 @@ test('lines are put in date order, and bhatta raises what is owed', () => {
 test('salary falls due on the last day of the month in India', () => {
   const history = [{ at: '2026-01-31T19:00:00.000Z', truck_id: 1 }]; // 1 February in India
   assert.deepEqual(workedMonths(history, '2026-02-27'), []);
-  assert.deepEqual(workedMonths(history, '2026-02-28'), [{ on: '2026-02-28', truck_id: 1, days: 28, of: 28 }]);
+  assert.deepEqual(workedMonths(history, '2026-02-28'), [{ on: '2026-02-28', truck_id: 1, days: 28 }]);
   assert.deepEqual(workedMonths(history, '2026-04-01').map(m => m.on), ['2026-02-28', '2026-03-31']);
 });
 
 test('a truck chosen later on the day the driver was added counts from that day', () => {
   const history = [{ at: '2026-04-01T04:00:00.000Z', truck_id: null }, { at: '2026-04-01T05:00:00.000Z', truck_id: 1 }];
-  assert.deepEqual(workedMonths(history, '2026-04-30'), [{ on: '2026-04-30', truck_id: 1, days: 30, of: 30 }]);
+  assert.deepEqual(workedMonths(history, '2026-04-30'), [{ on: '2026-04-30', truck_id: 1, days: 30 }]);
 });
 
 test('a month with two trucks is split by days, and days without a truck earn nothing', () => {
   // On truck 1 from 1 January, on truck 2 from the 11th, without a truck from the 21st.
   const history = [{ at: '2026-01-01T04:00:00.000Z', truck_id: 1 }, { at: '2026-01-10T12:00:00.000Z', truck_id: 2 }, { at: '2026-01-20T12:00:00.000Z', truck_id: null }];
-  assert.deepEqual(workedMonths(history, '2026-01-31'), [{ on: '2026-01-31', truck_id: 1, days: 10, of: 31 }, { on: '2026-01-31', truck_id: 2, days: 10, of: 31 }]);
-  assert.equal(salaryFor(rs(15500), { days: 10, of: 31 }), rs(5000));
+  assert.deepEqual(workedMonths(history, '2026-01-31'), [{ on: '2026-01-31', truck_id: 1, days: 10 }, { on: '2026-01-31', truck_id: 2, days: 10 }]);
+  assert.equal(salaryFor(rs(15500), { on: '2026-01-31', days: 10 }), rs(5000));
+});
+
+test('the balance before and after sending money leaves out what is being changed', () => {
+  assert.deepEqual(aroundSending(rs(17416), rs(15000)), { before: rs(17416), after: rs(2416) });
+  assert.deepEqual(aroundSending(rs(2416), rs(14000), rs(15000)), { before: rs(17416), after: rs(3416) });
 });

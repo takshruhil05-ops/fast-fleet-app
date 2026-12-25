@@ -158,9 +158,19 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
   if (ended_at && (values.odometer_km !== trip.odometer_km || ended_at !== trip.ended_at || truckId !== trip.truck_id))
     await askAboutOdometer(tx, input, truckId, ended_at, values.odometer_km as number | null, id);
   const saved = await save({ record: 'trip', id, values: { ...values, started_at, ended_at }, reason: readReason(input) });
+  if (values.driver_id && trip.driver_id && values.driver_id !== trip.driver_id) await movePayments(tx, save, trip, values.driver_id as number);
   for (const truck of new Set([trip.truck_id, truckId])) await updateCosts(tx, save, truck, `${route(trip)} was changed`);
   return saved;
 });
+
+/** When the wrong driver was on a trip, what that driver paid for during it was the right driver's too. Payments by anyone else stay. */
+async function movePayments(tx: Queryable, save: Save, trip: { id: number; truck_id: number; driver_id: number | null; started_at: string; ended_at: string | null }, driver_id: number) {
+  const reason = 'The driver of the trip was changed';
+  const payments = (await tx.query<{ id: number }>("SELECT p.id FROM payment p JOIN expense e ON e.id = p.expense_id WHERE e.trip_id = $1 AND e.counts_in = 'trip' AND p.driver_id = $2", [trip.id, trip.driver_id])).rows;
+  const refills = (await tx.query<{ id: number }>('SELECT id FROM refill WHERE truck_id = $1 AND driver_id = $2 AND filled_at >= $3 AND ($4::timestamptz IS NULL OR filled_at <= $4)', [trip.truck_id, trip.driver_id, trip.started_at, trip.ended_at])).rows;
+  for (const { id } of payments) await save({ record: 'payment', id, values: { driver_id }, reason });
+  for (const { id } of refills) await save({ record: 'refill', id, values: { driver_id }, reason });
+}
 
 const readBhatta = (input: Input) => readMoney(input.bhatta, 'the driver bhatta');
 function readProof(input: Input) {

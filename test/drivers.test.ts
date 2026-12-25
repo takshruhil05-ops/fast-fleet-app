@@ -84,7 +84,7 @@ test('salary is split by days when the driver changes truck', async t => {
   const owner = await fleet(t, '2026-01-10T06:00:00Z');
   await ok(owner.put('/api/drivers/1', { name: 'Driver A', truckId: '2' }));
   await goTo(t, owner, '2026-02-03T06:00:00Z');
-  assert.deepEqual((await driver(owner)).lines.map((l: any) => [l.truck_id, l.amount]), [[1, 5000_00], [2, 21000_00]]);
+  assert.deepEqual((await driver(owner)).lines.map((l: any) => [l.truck_id, l.amount, l.days]), [[1, 5000_00, 10], [2, 21000_00, 21]]);
 });
 
 test('a new salary leaves finished months alone, and one entered late fills them in', async t => {
@@ -134,4 +134,35 @@ test('driver money on a trip without a driver is shown apart, not lost', async t
   assert.deepEqual(nobody.map((l: any) => [l.kind, l.trip_id]), [['bhatta', 1], ['freight', 1]]);
   await ok(owner.put('/api/trips/1', { ...LOAD, endedAt: ENDED, driverId: '1' }));
   assert.equal((await driver(owner)).balance, -4500_00);
+});
+
+test('correcting a trip\'s driver moves what that driver paid on the trip, and nothing else', async t => {
+  const owner = await fleet(t);
+  await ok(owner.post('/api/drivers', { name: 'Driver B', truckId: '2' }));
+  await ok(owner.post('/api/trips', { ...LOAD, driverId: '2' }));
+  await ok(owner.post('/api/unloading', { truckId: '1', endedAt: ENDED }));
+  await ok(owner.post('/api/expenses', { diary: true, tripId: '1', amount: '500' }));
+  await ok(owner.post('/api/refills', { truckId: '1', quantity: '60', pump: '5568', filledAt: '2026-01-06T09:00', paidBy: 'driver' }));
+  await ok(owner.post('/api/expenses', { countsIn: 'truck', truckId: '1', what: 'Clutch repair', amount: '4000', paidBy: 'driver', driverId: '2', spentOn: '2026-01-06' }));
+  assert.deepEqual([(await driver(owner)).balance, (await driver(owner, 2)).balance], [0, 11568_00]);
+  await ok(owner.put('/api/trips/1', { ...LOAD, driverId: '1', endedAt: ENDED, bhatta: '1500' }));
+  assert.deepEqual([(await driver(owner)).balance, (await driver(owner, 2)).balance], [7568_00, 4000_00]);
+});
+
+test('a truck corrected on the driver\'s first day does not pay that day twice', async t => {
+  const owner = await fleet(t, '2026-01-31T06:00:00Z');
+  const { id } = await ok(owner.post('/api/drivers', { name: 'Driver B', truckId: '2' }));
+  assert.equal((await driver(owner, id)).balance, 1000_00);
+  await ok(owner.post('/api/trucks', { ...TRUCK, name: 'Truck 3', registration: 'HR00T0003' }));
+  await ok(owner.put(`/api/drivers/${id}`, { name: 'Driver B', truckId: '3' }));
+  assert.equal((await driver(owner, id)).balance, 1000_00);
+});
+
+test('an unloaded trip without bhatta is counted as missing on its driver', async t => {
+  const owner = await fleet(t);
+  await ok(owner.post('/api/trips', LOAD));
+  await ok(owner.post('/api/unloading', { truckId: '1', endedAt: ENDED, bhatta: '' }));
+  assert.equal((await driver(owner)).bhatta_missing, 1);
+  await ok(owner.put('/api/trips/1', { ...LOAD, endedAt: ENDED, bhatta: '0' }));
+  assert.equal((await driver(owner)).bhatta_missing, 0);
 });

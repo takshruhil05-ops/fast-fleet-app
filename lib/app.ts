@@ -26,7 +26,7 @@ const FILES: Record<string, File> = {
   ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
   '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript'],
   '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript'],
-  '/drivers.js': ['drivers.js', 'text/javascript'], '/fuel.js': ['fuel.js', 'text/javascript'], '/fastag.js': ['fastag.js', 'text/javascript']
+  '/driver-rules.js': ['../lib/driver-rules.js', 'text/javascript'], '/drivers.js': ['drivers.js', 'text/javascript'], '/fuel.js': ['fuel.js', 'text/javascript'], '/fastag.js': ['fastag.js', 'text/javascript']
 };
 
 type Request = { person: Person; id: number; input: Input };

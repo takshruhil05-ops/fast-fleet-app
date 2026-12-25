@@ -23,6 +23,8 @@ export const dateTime = value => new Date(value).toLocaleString('en-IN', { timeZ
 export const rupees = paise => `${paise < 0 ? '−' : ''}₹${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0 })}`;
 /** An amount as it is typed in a box, blank for nothing. */
 export const typed = paise => paise ? String(paise / 100) : '';
+/** The same for a box where 0 and blank differ. */
+export const typedOrZero = paise => paise == null ? '' : String(paise / 100);
 /** What is in a money box, in paise. The server checks it properly. */
 export const paiseIn = input => Math.round(Number(input.value.replace(/[₹,\s]/g, '')) * 100) || 0;
 
