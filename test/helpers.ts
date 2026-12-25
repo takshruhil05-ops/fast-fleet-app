@@ -5,17 +5,18 @@ import type { AddressInfo } from 'node:net';
 import type { TestContext } from 'node:test';
 import { createApp } from '../lib/app.ts';
 import { openDb } from '../lib/db.ts';
+import { Tata, type Options } from '../lib/tata.ts';
 
 export const OWNER = { username: 'owner', password: 'made-up pass' };
 
-export async function startApp(t: TestContext, options: { allowSetup?: boolean } = {}) {
-  const db = await openDb();
-  const server = createApp({ db, allowSetup: true, ...options });
+export async function startApp(t: TestContext, { allowSetup = true, tata: more }: { allowSetup?: boolean; tata?: Omit<Options, 'db'> } = {}) {
+  const db = await openDb(), tata = new Tata({ db, ...more });
+  const server = createApp({ db, allowSetup, tata });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(async () => { server.closeAllConnections(); server.close(); await db.close(); });
+  t.after(async () => { server.closeAllConnections(); server.close(); await tata.stop(); await db.close(); });
   const url = `http://localhost:${(server.address() as AddressInfo).port}`;
-  return { url, visitor: () => new Visitor(url) };
+  return { url, db, tata, visitor: () => new Visitor(url) };
 }
 
 /** One browser's worth of web requests: it keeps its own login cookie. */

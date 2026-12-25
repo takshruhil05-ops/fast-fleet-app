@@ -298,7 +298,31 @@ const STEPS = [
   `ALTER TABLE trip ADD COLUMN bhatta integer CHECK (bhatta >= 0), -- driver pay for the trip; empty until someone enters it
      ADD COLUMN closed_at timestamptz,
      ADD COLUMN profit integer, -- saved from closing on, so that the history keeps every earlier figure
-     ADD CONSTRAINT trip_closed CHECK (closed_at IS NULL OR (ended_at IS NOT NULL AND cancel_place IS NULL AND profit IS NOT NULL));`
+     ADD CONSTRAINT trip_closed CHECK (closed_at IS NULL OR (ended_at IS NOT NULL AND cancel_place IS NULL AND profit IS NOT NULL));`,
+  `CREATE TABLE tata_reading ( -- the latest reading Tata had each time it was asked; Tata keeps no history
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     registration text NOT NULL,
+     at timestamptz NOT NULL,
+     received_at timestamptz NOT NULL,
+     seen_at timestamptz NOT NULL, -- when Tata last sent this same reading
+     level double precision, -- a gauge in units of the capacity, not kilograms; empty when Tata had no data
+     capacity double precision,
+     odometer_km integer,
+     ignition boolean,
+     speed double precision,
+     UNIQUE (registration, at)
+   );
+   CREATE TABLE tata_call ( -- every request made, to stay inside Tata's hourly limit
+     at timestamptz NOT NULL DEFAULT now(),
+     status integer NOT NULL, -- 0 when no answer came
+     login boolean NOT NULL DEFAULT false
+   );
+   CREATE INDEX tata_call_at ON tata_call (at);
+   ALTER TABLE truck ADD COLUMN tata_from timestamptz; -- when Tata was turned on; empty while it is off
+   ALTER TABLE trip ADD COLUMN tata boolean NOT NULL DEFAULT false, -- its truck was on Tata when the trip was entered
+     ADD COLUMN fuel_by text CHECK (fuel_by IN ('tata', 'mileage')); -- what the fuel figure was worked out from
+   UPDATE trip SET fuel_by = 'mileage' WHERE fuel_milli IS NOT NULL;
+   ALTER TABLE change ALTER COLUMN person_id DROP NOT NULL; -- empty when the app did it by itself`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

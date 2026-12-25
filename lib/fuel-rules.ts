@@ -1,16 +1,20 @@
-// Fuel by the mileage method, and the checks on a refill. No database, network or page code.
+// The fuel each trip used and what it cost, by Tata's figure or by mileage, and the checks on a refill. No database, network or page code.
 // Money is in paise; fuel is in thousandths, so grams of CNG or millilitres of diesel. Figures are rounded only when saved or shown.
 import { rupees } from './read.ts';
+import type { Use } from './tata-rules.ts';
 
 /** What was known about a truck at the moment its fuel records begin. `price` is for one kg or litre; mileage is in metres for one. */
 export type Start = { at: string; odometer_km: number; quantity_milli: number; full: boolean; price: number; rough_m_per_unit: number };
-export type LedgerRefill = { id: number; at: string; quantity_milli: number; amount: number; odometer_km: number | null; full: boolean };
-/** `odometer_km` is the reading at the end of the trip. */
-export type LedgerTrip = { id: number; started_at: string; ended_at: string | null; odometer_km: number | null };
-/** `real`: settled by a full refill. `estimated`: from average mileage, so it may change. `odometer`: its distance is not known.
+export type LedgerRefill = { id: number; at: string; quantity_milli: number; amount: number; odometer_km: number | null; full: boolean; detected?: boolean };
+/** `odometer_km` is the reading at the end of the trip. `tata` is the fuel used by Tata's readings; without it the trip goes by mileage.
+ * `mileage` is the live one, in km for one kg or litre, used in place of the rough figure. */
+export type LedgerTrip = { id: number; started_at: string; ended_at: string | null; odometer_km: number | null; start_odometer_km?: number | null; tata?: Use | null; mileage?: number | null };
+/** `real`: settled, by the real bills or by a full refill. `estimated`: it may still change. `odometer`: its distance is not known.
  * `before`: it began before the starting point. The last two have no figure of their own. */
 export type FuelState = 'real' | 'estimated' | 'odometer' | 'before';
 type Used = { km: number; quantity: number; cost: number };
+/** `distance` is false when `km` is not all of the trip's own. */
+type TripFuel = Used & { state: FuelState; by: 'tata' | 'mileage'; distance: boolean };
 
 const STRETCHES = 5;
 type Event = { at: string; order: number; odometer_km: number | null; refill?: LedgerRefill; begins?: LedgerTrip; ends?: LedgerTrip };
@@ -21,7 +25,7 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
   const counted = refills.filter(r => r.at > start.at); // an earlier one is already in the starting fuel
   const events: Event[] = counted.map(refill => ({ at: refill.at, order: 0, odometer_km: refill.odometer_km, refill }));
   for (const trip of [...trips].sort((a, b) => a.started_at.localeCompare(b.started_at) || (a.ended_at ?? '9').localeCompare(b.ended_at ?? '9'))) {
-    if (trip.started_at >= start.at) events.push({ at: trip.started_at, order: 2, odometer_km: null, begins: trip });
+    if (trip.started_at >= start.at) events.push({ at: trip.started_at, order: 2, odometer_km: trip.start_odometer_km ?? null, begins: trip });
     // On a shared minute, the last trip ends before the next begins.
     if (trip.ended_at && trip.ended_at >= start.at) events.push({ at: trip.ended_at, order: trip.ended_at === trip.started_at ? 3 : 1, odometer_km: trip.odometer_km, ends: trip });
   }
@@ -37,36 +41,41 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
     return { ...e, good, km: reached };
   });
 
-  const stretches: { from: number; to: number; km: number; mileage: number; quantity: number }[] = [];
-  let full = start.full ? { index: -1, km: start.odometer_km } : null, bought = 0;
+  const stretches: { from: number; to: number; km: number; mileage: number; quantity: number; sure: boolean }[] = [];
+  let full = start.full ? { index: -1, km: start.odometer_km } : null, bought = 0, sure = true;
   placed.forEach((e, index) => {
     if (!e.refill) return;
     bought += e.refill.quantity_milli;
+    if (e.refill.detected) sure = false;
     if (!e.refill.full || !e.good || (full && e.km === full.km)) return;
-    if (full) stretches.push({ from: full.index, to: index, km: e.km - full.km, quantity: bought, mileage: (e.km - full.km) / bought * 1000 });
+    if (full) stretches.push({ from: full.index, to: index, km: e.km - full.km, quantity: bought, sure, mileage: (e.km - full.km) / bought * 1000 });
     full = { index, km: e.km };
-    bought = 0;
+    bought = 0; sure = true;
   });
   const rough = start.rough_m_per_unit / 1000, last = stretches.slice(-STRETCHES);
   const total = (key: 'km' | 'quantity') => last.reduce((sum, s) => sum + s[key], 0);
   const average = last.length ? total('km') / total('quantity') * 1000 : rough;
   /** The mileage at an event. Before the first full refill it is the first real one, so later refills leave those trips alone. */
-  const mileageAt = (index: number) => stretches.find(s => index > s.from && index <= s.to)?.mileage ?? (index <= (stretches[0]?.from ?? -1) ? stretches[0]!.mileage : average);
-  const settled = (index: number) => stretches.some(s => index > s.from && index <= s.to);
+  const mileageAt = (index: number, trip?: LedgerTrip) => !stretches.length ? trip?.mileage ?? rough : stretches.find(s => index > s.from && index <= s.to)?.mileage ?? (index <= (stretches[0]?.from ?? -1) ? stretches[0]!.mileage : average);
+  const settled = (index: number) => stretches.some(s => s.sure && index > s.from && index <= s.to);
 
-  const blank = (state: FuelState): Used & { state: FuelState } => ({ km: 0, quantity: 0, cost: 0, state });
-  const perTrip = new Map(trips.map(t => [t.id, blank(t.started_at < start.at ? 'before' : 'estimated')])), estimated = new Set<number>();
+  const fresh = (t: LedgerTrip): TripFuel => ({
+    km: 0, quantity: 0, cost: 0, distance: true, by: t.tata && t.started_at >= start.at ? 'tata' : 'mileage',
+    state: t.started_at < start.at ? 'before' : t.tata && !t.tata.estimated ? 'real' : 'estimated'
+  });
+  const byId = new Map(trips.map(t => [t.id, t])), perTrip = new Map(trips.map(t => [t.id, fresh(t)])), estimated = new Set<number>();
   const outside: Used = { km: 0, quantity: 0, cost: 0 };
   let current = trips.find(t => t.started_at < start.at && (!t.ended_at || t.ended_at >= start.at))?.id ?? null;
   let quantity = start.quantity_milli, value = quantity / 1000 * start.price, price = start.price, lowest = quantity;
   let at = start.odometer_km;
   // Since the last reading: a trip ended, or a refill was made, at a distance that is not known.
   let unsureTrip = false, unsureRefill = false;
-  let cheapest = price, dearest = price;
+  let cheapest = price, dearest = price, part = 0;
 
   placed.forEach((e, index) => {
-    const km = e.km - at, used = km / mileageAt(index) * 1000, cost = used / 1000 * price;
-    const who = current === null ? outside : perTrip.get(current)!;
+    const trip = current === null ? null : perTrip.get(current)!, facts = current === null ? undefined : byId.get(current), who = trip ?? outside, km = e.km - at;
+    // Tata's figure comes in parts, one up to each refill and one up to the end.
+    const used = trip?.by === 'tata' ? facts!.tata!.parts[part++] ?? 0 : km / mileageAt(index, facts) * 1000, cost = used / 1000 * price;
     who.km += km; who.quantity += used; who.cost += cost;
     // Without the refill's place, how much was used at the old price is not known.
     if ((!settled(index) || unsureRefill) && km > 0 && current !== null) estimated.add(current);
@@ -85,11 +94,12 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
       if (current === e.ends.id) current = null;
     } else if (e.begins) {
       current = e.begins.id;
+      part = 0;
       if (unsureTrip) mark(current);
     }
   });
-  function mark(id: number) { const trip = perTrip.get(id)!; if (trip.state !== 'before') trip.state = 'odometer'; }
-  for (const [id, trip] of perTrip) if (trip.state === 'estimated' && trip.km > 0 && !estimated.has(id)) trip.state = 'real';
+  function mark(id: number) { const trip = perTrip.get(id)!; trip.distance = false; if (trip.state !== 'before' && trip.by === 'mileage') trip.state = 'odometer'; }
+  for (const [id, trip] of perTrip) if (trip.by === 'mileage' && trip.state === 'estimated' && trip.km > 0 && !estimated.has(id)) trip.state = 'real';
 
   return {
     trips: perTrip, outside, tank: { quantity, value, price }, average, learned: last.length, odometer_km: at,

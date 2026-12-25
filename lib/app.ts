@@ -9,6 +9,7 @@ import { history } from './records.ts';
 import type { Input } from './read.ts';
 import { saveDriver, saveTruck, settings } from './settings.ts';
 import { addTrip, cancelTrip, changeTrip, closeTrip, saveLine, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
+import { Tata } from './tata.ts';
 import { can, People, SESSION_DAYS, type Permission, type Person } from './people.ts';
 
 const PUBLIC = new URL('../public/', import.meta.url);
@@ -44,7 +45,7 @@ const readToken = (req: IncomingMessage) =>
 const onThisComputer = (req: IncomingMessage) => /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '');
 
 /** `allowSetup` lets the first visitor create the owner login. Leave it off anywhere others can reach. */
-export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boolean }) {
+export function createApp({ db, allowSetup = false, tata = new Tata({ db }) }: { db: Db; allowSetup?: boolean; tata?: Tata }) {
   const people = new People(db);
   const routes: Route[] = [
     { method: 'GET', path: /^\/api\/settings$/, needs: 'settings', run: () => settings(db) },
@@ -88,7 +89,10 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
     { method: 'PUT', path: /^\/api\/refills\/(\d{1,9})$/, needs: 'fuel', run: ({ person, id, input }) => saveRefill(db, person, input, id) },
     { method: 'GET', path: /^\/api\/refills\/(\d{1,9})\/history$/, needs: 'fuel', run: ({ id }) => history(db, 'refill', id) },
     { method: 'PUT', path: /^\/api\/trucks\/(\d{1,9})\/fuel-start$/, needs: 'fuel', run: ({ person, id, input }) => saveStart(db, person, id, input) },
-    { method: 'GET', path: /^\/api\/trucks\/(\d{1,9})\/fuel-start\/history$/, needs: 'fuel', run: ({ id }) => startHistory(db, id) }
+    { method: 'GET', path: /^\/api\/trucks\/(\d{1,9})\/fuel-start\/history$/, needs: 'fuel', run: ({ id }) => startHistory(db, id) },
+    { method: 'GET', path: /^\/api\/tata$/, needs: 'fuel', run: () => tata.status() },
+    { method: 'POST', path: /^\/api\/tata\/connect$/, needs: 'settings', run: ({ input }) => tata.connect(input) },
+    { method: 'POST', path: /^\/api\/tata\/disconnect$/, needs: 'settings', run: () => tata.disconnect() }
   ];
 
   return http.createServer(async (req, res) => {
@@ -136,7 +140,7 @@ export function createApp({ db, allowSetup = false }: { db: Db; allowSetup?: boo
       json(404, { error: 'Not found.' });
     } catch (e) {
       if (res.headersSent) return void res.destroy();
-      if (e instanceof Ask) return json(409, { question: e.message, key: e.key, answers: e.answers });
+      if (e instanceof Ask) return json(409, { question: e.message, key: e.key, answers: e.answers, leave: e.leave });
       if (e instanceof Bad) return json(400, { error: e.message });
       console.error(e);
       json(500, { error: 'Something went wrong. Nothing was saved.' });

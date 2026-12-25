@@ -7,7 +7,7 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
-/** Sends a request and returns the answer. Throws an Error whose message can be shown to the person; a question to answer first comes as `asks`, with its `key` and two `answers`. */
+/** Sends a request and returns the answer. Throws an Error whose message can be shown to the person; a question to answer first comes as `asks`, with its `key` and two `answers`; `leave` is the key for the first answer when that one saves too. */
 export async function api(method, path, body) {
   let res;
   try { res = await fetch(path, { method, headers: { 'x-fast-fleet': '1' }, body: body && JSON.stringify(body) }); }
@@ -60,8 +60,9 @@ export function openForm({ title, fields, extra, save, action = 'Save', leave })
     try { await save({ ...Object.fromEntries(new FormData(form)), ...agreed }); dialog.close(); }
     catch (e) {
       error.textContent = e.message;
-      if (e.asks) ask.append(el('button', { type: 'button', onclick: e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
-        el('button', { type: 'button', onclick: () => { agreed[e.asks.key] = true; submit(); } }, e.asks.answers[1]));
+      const answer = key => () => { agreed[key] = true; submit(); };
+      if (e.asks) ask.append(el('button', { type: 'button', onclick: e.asks.leave ? answer(e.asks.leave) : e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
+        el('button', { type: 'button', onclick: answer(e.asks.key) }, e.asks.answers[1]));
     }
     button.hidden = ask.hasChildNodes();
     button.disabled = false;
@@ -137,6 +138,7 @@ export const units = fuel => fuel === 'Diesel' ? 'litres' : 'kg';
 /** Fuel is kept in thousandths. */
 export const amountOf = (milli, fuel) => `${(milli / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${units(fuel)}`;
 export const kilometres = km => `${km.toLocaleString('en-IN')} km`;
+export const mileageOf = (value, fuel) => `${value.toLocaleString('en-IN', { maximumFractionDigits: 2 })} km per ${unit(fuel)}`;
 
 export const PAID_BY = { business: 'Business', driver: 'Driver', unknown: 'Not known' };
 /** The driver's name, filled in from `usual` until someone chooses another. */

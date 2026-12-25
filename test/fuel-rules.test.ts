@@ -109,6 +109,37 @@ test('fuel used outside trips is kept apart from them', () => {
   near(l.trips.get(2)!.quantity, 10_000);
 });
 
+test('a trip with a figure from Tata is charged that, each part at the price of the fuel then in the tank', () => {
+  // 55 of the 100 kg are used at ₹90. The 45 kg left and 55 kg for ₹5,225 then cost ₹92.75 each.
+  const trips = [{ ...trip(1, 0, 10, 1800), tata: { parts: [55_000, 20_000], estimated: false } }, trip(2, 10, 20, 1960)];
+  const l = ledger(START, [refill(1, 5, 55, 5225, 1450)], trips), one = l.trips.get(1)!;
+  near(one.quantity, 75_000);
+  near(one.cost, 4950_00 + 1855_00);
+  assert.deepEqual([one.state, one.by, one.km, l.trips.get(2)!.by, l.trips.get(2)!.state], ['real', 'tata', 800, 'mileage', 'estimated']);
+  near(l.trips.get(2)!.quantity, 20_000); // the backup: 160 km at 8 km per kg
+  near(l.tank.quantity, 60_000);
+});
+
+test('a trip with a figure from Tata needs no odometer, and stays estimated while Tata says so', () => {
+  const l = ledger(START, [], [{ ...trip(1, 0, 10, null), tata: { parts: [30_000], estimated: true } }, trip(2, 10, 20, 1400)]);
+  const one = l.trips.get(1)!;
+  assert.deepEqual([one.quantity, one.state, one.distance, l.trips.get(2)!.state], [30_000, 'estimated', false, 'odometer']);
+  // With the odometer where each trip began, a trip after it has its own distance.
+  const known = ledger(START, [], [{ ...trip(1, 0, 10, null), tata: { parts: [30_000], estimated: true } }, { ...trip(2, 10, 20, 1400), start_odometer_km: 1240 }]);
+  near(known.trips.get(2)!.quantity, 20_000);
+});
+
+test('a full refill settles no mileage trip while a refill found by Tata still waits for its bill', () => {
+  const refills = [{ ...refill(1, 5, 20, 1800, 1100), detected: true }, refill(2, 21, 30, 2700, 1400, true)];
+  assert.equal(ledger(START, refills, TRIPS).trips.get(2)!.state, 'estimated');
+  assert.equal(ledger(START, [refill(1, 5, 20, 1800, 1100), refills[1]!], TRIPS).trips.get(2)!.state, 'real');
+});
+
+test('live mileage stands in for the rough figure until a real stretch exists', () => {
+  const l = ledger(START, [], [{ ...trip(1, 0, 10, 1240), mileage: 6 }]);
+  near(l.trips.get(1)!.quantity, 40_000);
+});
+
 test('fuel balances in quantity and rupees over 20,000 random histories', () => {
   let seed = 7;
   const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
@@ -121,7 +152,7 @@ test('fuel balances in quantity and rupees over 20,000 random histories', () => 
       const typed = random() < 0.15 ? null : random() < 0.05 ? odo - 500 : odo;
       if (random() < 0.5) refills.push(refill(i, hour, 5 + Math.floor(random() * 90), 500 + Math.floor(random() * 9000), typed, random() < 0.6));
       else if (open) { open.ended_at = at(hour); open.odometer_km = typed; open = null; }
-      else trips.push(open = trip(i, hour, null, null));
+      else trips.push(open = { ...trip(i, hour, null, null), ...(random() < 0.4 && { tata: { parts: Array.from({ length: 14 }, () => Math.floor(random() * 30_000)), estimated: random() < 0.5 } }) });
     }
     const l = ledger({ ...START, full: random() < 0.5 }, refills, trips), used = [...l.trips.values()], counted = refills.filter(r => r.at > START.at);
     const add = (list: number[]) => list.reduce((a, b) => a + b, 0);

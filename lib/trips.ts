@@ -5,7 +5,7 @@ import { sum } from './expense-rules.js';
 import { loadExpenses } from './expenses.ts';
 import { tollsByTrip, updateTolls } from './fastag.ts';
 import { coversTrip, type Statement } from './fastag-rules.ts';
-import { askAboutOdometer, updateFuel } from './fuel.ts';
+import { askAboutOdometer, fuelSoFar, updateFuel } from './fuel.ts';
 import type { FuelState } from './fuel-rules.ts';
 import type { Person } from './people.ts';
 import { moneyOf, type MoneyRow } from './profit.ts';
@@ -20,16 +20,17 @@ const NO_WRITE_OFF = { written_off: 0, write_off_reason: null };
 type TripRow = MoneyRow & {
   id: number; truck_id: number; driver_id: number | null; from_place: string; to_place: string; stops: string | null; started_at: string; ended_at: string | null;
   odometer_km: number | null; due_terms: string | null; proof_sent: string | null; proof_approved: string | null;
-  write_off_reason: string | null; fuel_milli: number | null; fuel_km: number | null; fuel_state: FuelState | null; closed_at: string | null;
+  write_off_reason: string | null; fuel_milli: number | null; fuel_km: number | null; fuel_state: FuelState | null; fuel_by: 'tata' | 'mileage' | null; tata: boolean; closed_at: string | null;
 };
 type Receipt = { id: number; trip_id: number; amount: number; received_by: 'bank' | 'driver'; received_on: string };
 type Line = { id: number; trip_id: number; kind: 'extra' | 'deduction'; amount: number; reason: string };
 
 const route = (t: { from_place: string; to_place: string }) => `${t.from_place} to ${t.to_place}`;
 
-/** Trips with their stage, receipts, lines and money worked out, newest first. Only one trip when `id` is given. */
-async function loadTrips(q: Queryable, id: number | null = null) {
+/** Trips with their stage, receipts, lines and money worked out, newest first. Only one trip when `id` is given. `live` adds what Tata says a running trip has used so far. */
+async function loadTrips(q: Queryable, id: number | null = null, live = false) {
   const trips = (await q.query<TripRow>('SELECT * FROM trip WHERE $1::int IS NULL OR id = $1 ORDER BY started_at DESC, id DESC', [id])).rows;
+  if (live) for (const t of trips) if (t.tata && !t.ended_at) Object.assign(t, await fuelSoFar(q, t));
   const receipts = Map.groupBy((await q.query<Receipt>('SELECT * FROM freight_receipt WHERE $1::int IS NULL OR trip_id = $1 ORDER BY received_on, id', [id])).rows, r => r.trip_id);
   const lines = Map.groupBy((await q.query<Line>('SELECT * FROM trip_line WHERE $1::int IS NULL OR trip_id = $1 ORDER BY id', [id])).rows, l => l.trip_id);
   const expenses = Map.groupBy((await loadExpenses(q)).filter(e => e.trip_id !== null).reverse(), e => e.trip_id), tolls = await tollsByTrip(q);
@@ -61,8 +62,8 @@ async function oneTrip(q: Queryable, id: number) {
 }
 
 export const tripsPage = async (db: Db) => ({
-  trips: await loadTrips(db),
-  trucks: (await db.query('SELECT id, name, fuel FROM truck ORDER BY id')).rows,
+  trips: await loadTrips(db, null, true),
+  trucks: (await db.query('SELECT id, name, fuel, tata_from IS NOT NULL AS tata FROM truck ORDER BY id')).rows,
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
 });
 
@@ -109,6 +110,8 @@ async function refuseOverlap(q: Queryable, truckId: number, start: string, end: 
   if (clash) throw new Bad(`These dates overlap with ${route(clash)} on ${clash.truck}. Correct the dates first.`);
 }
 
+const onTata = async (q: Queryable, truckId: number) => (await q.query('SELECT 1 FROM truck WHERE id = $1 AND tata_from IS NOT NULL', [truckId])).rows.length > 0;
+
 export const addTrip = (db: Db, person: Person, input: Input) => transact(db, person, async (tx, save) => {
   const values = readTrip(input);
   const last = (await tx.query<{ ended_at: string | null }>('SELECT ended_at FROM trip WHERE truck_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1', [values.truck_id])).rows[0];
@@ -119,7 +122,7 @@ export const addTrip = (db: Db, person: Person, input: Input) => transact(db, pe
   const driver_id = input.driverId === undefined
     ? (await tx.query<{ id: number }>('SELECT id FROM driver WHERE truck_id = $1', [values.truck_id])).rows[0]?.id ?? null
     : readId(input.driverId, 'That driver was not found.');
-  const saved = await save({ record: 'trip', values: { ...values, driver_id, started_at } });
+  const saved = await save({ record: 'trip', values: { ...values, driver_id, started_at, tata: await onTata(tx, values.truck_id) } });
   await updateCosts(tx, save, values.truck_id, `${route(values)} was added`);
   return saved;
 });
@@ -131,6 +134,7 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
   // A form opened before the trip was unloaded, cancelled or reopened lacks boxes, and saving it would wipe them.
   if ((trip.stage !== 'running') !== (input.endedAt !== undefined || Boolean(input.reopen)))
     throw new Bad('This trip has changed since the form was opened. Reload the page and try again.');
+  if (truckId !== trip.truck_id) values.tata = await onTata(tx, truckId);
   let ended_at: string | null = null;
   if (trip.stage !== 'running' && input.reopen) {
     if (trip.stage === 'closed') throw new Bad('This trip is closed, so it cannot go back to running. Correct its details instead.');
@@ -142,7 +146,7 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
     Object.assign(values, { odometer_km: readOdometer(input) }, trip.stage === 'cancelled' ? readCancelled(input) : readProof(input));
     if (input.bhatta !== undefined) values.bhatta = readBhatta(input);
     if (trip.stage === 'closed' && values.bhatta === null) throw new Bad('Enter the driver bhatta. Use 0 if there was none.');
-    if (trip.stage === 'closed' && trip.odometer_km !== null && values.odometer_km === null) throw new Bad('Enter the odometer. Without it, this closed trip would lose its fuel cost.');
+    if (trip.stage === 'closed' && trip.fuel_by !== 'tata' && trip.odometer_km !== null && values.odometer_km === null) throw new Bad('Enter the odometer. Without it, this closed trip would lose its fuel cost.');
   }
   if (trip.written_off && input.writtenOff !== undefined && values.written_off === undefined) {
     const left = readMoney(input.writtenOff, 'the amount written off') ?? 0;

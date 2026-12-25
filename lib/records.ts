@@ -37,8 +37,9 @@ function profitCause({ record, id, values, reason }: Change) {
   return record === 'expense' ? `${values.diary ? 'The diary total' : 'An expense'} was ${done}` : null;
 }
 
-/** Runs checks and changes together: if anything in `run` throws, none of it is saved. The profit of closed trips then follows, once for all the changes. */
-export async function transact<T>(db: Db, person: Person, run: (tx: Queryable, save: Save) => Promise<T>) {
+/** `person` is null for what the app does by itself, such as after new Tata readings.
+ * Runs checks and changes together: if anything in `run` throws, none of it is saved. The profit of closed trips then follows, once for all the changes. */
+export async function transact<T>(db: Db, person: Person | null, run: (tx: Queryable, save: Save) => Promise<T>) {
   try {
     return await db.transaction(async tx => {
       let cause: string | null = null;
@@ -57,11 +58,11 @@ export async function transact<T>(db: Db, person: Person, run: (tx: Queryable, s
 /** Adds a record, or changes one when `id` is given. The keys of `values` are column names set by our own code. */
 export const save = (db: Db, { person, ...change }: Change & { person: Person }) => transact(db, person, (_tx, save) => save(change));
 
-async function write(tx: Queryable, person: Person, { record, id, values, reason = null }: Change) {
+async function write(tx: Queryable, person: Person | null, { record, id, values, reason = null }: Change) {
   const columns = Object.keys(values), names = columns.map(c => `"${c}"`), marks = columns.map((_, i) => `$${i + 1}`);
   const log = (recordId: number, old: Values | null, now: Values) => tx.query(
     'INSERT INTO change (record, record_id, old_values, new_values, reason, person_id) VALUES ($1, $2, $3, $4, $5, $6)',
-    [record, recordId, old, now, reason, person.id]);
+    [record, recordId, old, now, reason, person?.id ?? null]);
 
   if (id === undefined) {
     const made = (await tx.query<{ id: number }>(`INSERT INTO ${record} (${names}) VALUES (${marks}) RETURNING id`, Object.values(values))).rows[0]!;
@@ -92,5 +93,5 @@ export function refuseOldForm(sent: unknown, version: number) {
 
 /** Every change to one record, newest first. */
 export const history = async (db: Db, record: RecordName, id: number) => (await db.query(
-  `SELECT c.old_values, c.new_values, c.reason, c.at, p.username AS person
-   FROM change c JOIN person p ON p.id = c.person_id WHERE c.record = $1 AND c.record_id = $2 ORDER BY c.id DESC`, [record, id])).rows;
+  `SELECT c.old_values, c.new_values, c.reason, c.at, coalesce(p.username, 'Fast Fleet') AS person
+   FROM change c LEFT JOIN person p ON p.id = c.person_id WHERE c.record = $1 AND c.record_id = $2 ORDER BY c.id DESC`, [record, id])).rows;

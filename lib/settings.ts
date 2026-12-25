@@ -2,8 +2,9 @@
 import { Ask, Bad } from './bad.ts';
 import type { Db } from './db.ts';
 import { giveTagsByNumber } from './fastag.ts';
+import { updateFuel } from './fuel.ts';
 import type { Person } from './people.ts';
-import { readReason, text, type Input } from './read.ts';
+import { readReason, text, thisMinute, type Input } from './read.ts';
 import { save, transact, type Values } from './records.ts';
 
 function readName(input: Input, whose: string) {
@@ -34,9 +35,12 @@ async function askIfSameDriver(db: Db, name: unknown) {
 }
 
 export const saveTruck = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, async (tx, save) => {
-  const values = readTruck(input), old = (await tx.query<{ registration: string }>('SELECT registration FROM truck WHERE id = $1', [id])).rows[0];
+  const old = (await tx.query<{ registration: string; full_tank_milli: number | null; tata_from: string | null }>('SELECT registration, full_tank_milli, tata_from FROM truck WHERE id = $1', [id])).rows[0];
+  const values = { ...readTruck(input), tata_from: input.tata ? old?.tata_from ?? thisMinute() : null };
   const saved = await save({ record: 'truck', id, values, reason: readReason(input) });
   if (old?.registration !== values.registration) await giveTagsByNumber(tx, save, saved.id, values.registration);
+  // The number finds the truck's Tata readings, and the full tank turns the gauge into kilograms.
+  if (old && (['registration', 'full_tank_milli', 'tata_from'] as const).some(key => old[key] !== values[key])) await updateFuel(tx, save, saved.id, 'the truck was changed in Settings');
   return saved;
 });
 
@@ -47,6 +51,6 @@ export async function saveDriver(db: Db, person: Person, input: Input, id?: numb
 }
 
 export const settings = async (db: Db) => ({
-  trucks: (await db.query('SELECT id, name, registration, fuel, full_tank_milli FROM truck ORDER BY id')).rows,
+  trucks: (await db.query('SELECT id, name, registration, fuel, full_tank_milli, tata_from FROM truck ORDER BY id')).rows,
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY id')).rows
 });
