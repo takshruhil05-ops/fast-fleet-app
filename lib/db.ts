@@ -455,7 +455,8 @@ const STEPS = [
      at timestamptz NOT NULL,
      error text, -- empty when it went well
      profit integer, profit_from date, profit_to date -- what a test compared
-   );`
+   );`,
+  `ALTER TABLE opening ADD COLUMN matched_month date; -- the first full month, once the owner found that it matches the old way of working`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

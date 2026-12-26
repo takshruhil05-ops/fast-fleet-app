@@ -47,7 +47,7 @@ export class ClosedTrips {
   saw({ record, id, values, happened }: Change, old: Values | null, changed: string[]) {
     this.#happened ??= happened ?? null;
     if (!changed.length) return;
-    if (old && OPENING.includes(record)) this.#opening.add((old.truck_id as number | undefined) ?? null);
+    if (old && OPENING.includes(record) && changed.some(column => column !== 'matched_month')) this.#opening.add((old.truck_id as number | undefined) ?? null);
     if (record !== 'trip') { this.#touched(record, old, values); return; }
     if (id === undefined || !old) return;
     if (changed.includes('closed_at')) this.#closing.add(id);

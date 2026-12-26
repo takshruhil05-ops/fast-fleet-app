@@ -2,6 +2,8 @@ import { addDays, firstDayOf, lastDayOf } from './cost-rules.js';
 import { oldMoney } from './old-money.js';
 import { amountOf, choiceField, dateTime, dayField, el, folder, historyOf, kilometres, moneyField, openForm, reasonField, row, rupees, selectField, shortDay, today, typedOrZero, warn } from './page.js';
 
+const monthName = day => new Date(day).toLocaleDateString('en-IN', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+
 /** The starting figures on the Settings page. `store` saves an entry and reloads the page. */
 export function openingCard(store) {
   const list = el('div'), edit = () => el('span', { className: 'edit' }, 'Edit');
@@ -11,7 +13,7 @@ export function openingCard(store) {
 
   function refresh(page) {
     data = page;
-    const { starts_on: start, trucks, drivers } = data, fold = folder(list);
+    const { starts_on: start, trucks, drivers, full_month: full } = data, fold = folder(list);
     if (!start) return list.replaceChildren(el('div', { className: 'pad' }, el('button', { className: 'go', onclick: editStart }, 'Choose start date')));
     const soon = start > today(), missing = rows => rows.length && !soon ? warn(`${rows.length} not entered`) : null;
     const money = (kind, title) => fold(kind, title, null, rupees(left(kind).reduce((sum, m) => sum + m.left, 0)), [
@@ -19,6 +21,7 @@ export function openingCard(store) {
       el('div', { className: 'pad' }, el('button', { onclick: () => old.edit(undefined, kind) }, kind === 'freight' ? 'Add old freight' : 'Add old bill'))], Infinity);
     list.replaceChildren(
       row(shortDay(start), [data.fastag_balance === null ? soon ? null : warn('FASTag balance not entered') : `FASTag balance ${rupees(data.fastag_balance)}`], edit(), editStart),
+      row('First full month', [monthName(full.from), full.matched ? 'Matches' : full.over ? warn('Not checked yet') : `Check it after ${shortDay(full.to)}`], '', () => { if (full.over) compare(full); }),
       fold('trucks', 'Trucks', missing(trucks.filter(t => !t.entered)), String(trucks.length), trucks.map(t => row(t.name, t.entered ? [`From ${dateTime(t.at)}`, `${kilometres(t.odometer_km)}, ${amountOf(t.quantity_milli, t.fuel)}`] : [soon ? `Enter from ${shortDay(start)}` : warn('Not entered')],
         soon ? '' : edit(), () => { if (!soon) location.href = `/fuel?start=${t.id}`; }))),
       fold('drivers', 'Driver balances', missing(drivers.filter(d => !d.entered && d.truck_id)), String(drivers.length), drivers.map(d => row(d.name, [!d.entered ? soon ? `Enter from ${shortDay(start)}` : d.truck_id ? warn('Not entered') : 'No truck' : `${d.owed < 0 ? 'Driver owes you' : 'Owed to driver'}, ${shortDay(d.as_of)}`],
@@ -34,8 +37,17 @@ export function openingCard(store) {
     openForm({
       title: 'Start date',
       fields: [selectField('Records begin on', 'startsOn', days.map(d => [d, shortDay(d)]), start ?? addDays(lastDayOf(today()), 1)), moneyField('FASTag balance as that day began', 'fastagBalance', typedOrZero(balance)), start && reasonField()],
-      extra: start && historyOf('/api/opening', { starts_on: start, fastag_balance: balance }, (key, value) => ({ starts_on: () => ['Records begin on', shortDay(value)], fastag_balance: () => ['FASTag balance', value == null ? 'not entered' : rupees(value)] })[key]()),
+      extra: start && historyOf('/api/opening', { starts_on: start, fastag_balance: balance }, (key, value) => ({ matched_month: () => ['First full month', value ? `${monthName(value)} matches` : 'being checked'], starts_on: () => ['Records begin on', shortDay(value)], fastag_balance: () => ['FASTag balance', value == null ? 'not entered' : rupees(value)] })[key]()),
       save: values => store('PUT', '/api/opening', { ...values, version: start ? version : undefined }, 'Start date saved.')
+    });
+  }
+  /** After the first full month, the owner compares it with the old way of working. */
+  function compare({ from, to, matched }) {
+    const month = monthName(from);
+    openForm({
+      title: matched ? `${month} matches` : `Does ${month} match?`, action: matched ? 'It does not match' : 'It matches', actionClass: matched ? 'danger' : 'go', leave: matched ? 'Close' : 'Not yet',
+      fields: matched ? [] : [el('p', {}, 'One CNG truck: its profit against your own figures.'), el('p', {}, 'Whole business: cash against the bank statement.'), el('a', { className: 'button', href: `/?${new URLSearchParams({ from, to })}` }, `Open ${month}`)],
+      save: () => store('PUT', '/api/opening/matched', { matched: !matched }, matched ? `${month} is being checked again.` : `${month} matches.`)
     });
   }
   function editDriver(d) {

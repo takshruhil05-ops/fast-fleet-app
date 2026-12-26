@@ -83,3 +83,4 @@ a.button{display:inline-flex;align-items:center;justify-content:center;min-heigh
 @media(min-width:601px){.boxes{grid-template-columns:1.6fr 1fr 1fr 1fr}.box.main{grid-column:auto}.box b{font-size:28px}}
 .group ul{margin:0;padding:10px 16px 10px 36px}#due{scroll-margin-top:76px}main>div:empty{display:none}
 .group h3{margin:0;padding:14px 18px 6px;font-size:15px;color:var(--mute)}
+.test-copy::before{content:'Test copy';display:block;padding:6px 16px;background:#7a4600;color:#fff;font-weight:700;text-align:center}

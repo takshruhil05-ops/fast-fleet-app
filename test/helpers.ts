@@ -39,9 +39,9 @@ async function followClock(db: Db) {
   return { ...db, transaction: <T>(run: (tx: Queryable) => Promise<T>) => db.transaction(async tx => { await tx.query("SELECT set_config('test.now', $1, true)", [new Date().toISOString()]); return run(tx); }) };
 }
 
-export async function startApp(t: TestContext, { allowSetup = true, allowErase, hosted, tata: more, store, db: ready }: { allowSetup?: boolean; allowErase?: boolean; hosted?: boolean; tata?: Omit<Options, 'db'>; store?: Store; db?: Db } = {}) {
-  const place = ready ? {} : await emptyDb(), db = ready ?? await followClock(await openDb(place)), tata = new Tata({ db, ...more });
-  const server = createApp({ db, allowSetup, allowErase, hosted, tata, backups: store && new Backups({ db, place, store }) });
+export async function startApp(t: TestContext, { allowSetup = true, allowErase, hosted, testCopy, tata: more, store, db: ready }: { allowSetup?: boolean; allowErase?: boolean; hosted?: boolean; testCopy?: boolean; tata?: Omit<Options, 'db'>; store?: Store; db?: Db } = {}) {
+  const place = ready ? {} : await emptyDb(), db = ready ?? await followClock(await openDb(place)), tata = new Tata({ db, testCopy, ...more });
+  const server = createApp({ db, allowSetup, allowErase, hosted, testCopy, tata, backups: store && new Backups({ db, place, store }) });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); server.close(); await tata.stop(); if (!ready) await db.close(); });

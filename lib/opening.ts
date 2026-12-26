@@ -5,11 +5,12 @@ import { fillFirstMonth } from './drivers.ts';
 import { updateTolls } from './fastag.ts';
 import { loadOldMoney } from './old-money.ts';
 import type { Person } from './people.ts';
-import { readDay, readMoney, readReason, type Input } from './read.ts';
+import { readDay, readMoney, readReason, today, type Input } from './read.ts';
 import { history, latestChanges, refuseOldForm, transact } from './records.ts';
-import { refuseEarlyTrips, refuseLateStart, startDay, startOf } from './start-date.ts';
+import { sayDay } from './fuel-rules.ts';
+import { firstFullMonth, refuseEarlyTrips, refuseLateStart, startDay, startOf } from './start-date.ts';
 
-type Opening = { id: number; starts_on: string; fastag_balance: number | null };
+type Opening = { id: number; starts_on: string; fastag_balance: number | null; /** The month the owner compared. It counts only while it is still the first full one. */ matched_month: string | null };
 export const loadOpening = async (q: Queryable) => (await q.query<Opening>('SELECT * FROM opening')).rows[0] ?? null;
 
 export const saveOpening = (db: Db, person: Person, input: Input) => transact(db, person, input, async (tx, save) => {
@@ -22,6 +23,20 @@ export const saveOpening = (db: Db, person: Person, input: Input) => transact(db
   await refuseEarlyTrips(tx);
   if (starts_on !== old?.starts_on) for (const { id } of (await tx.query<{ id: number }>('SELECT id FROM truck ORDER BY id')).rows) await updateTolls(tx, save, id, 'the start date was changed');
   return saved;
+});
+
+function fullMonth(opening: Opening) {
+  const month = firstFullMonth(opening.starts_on);
+  return { ...month, over: today() > month.to, matched: opening.matched_month === month.from };
+}
+/** Until the owner says so here, profit is marked as still being checked. */
+export const isMatched = async (q: Queryable) => { const opening = await loadOpening(q); return Boolean(opening && fullMonth(opening).matched); };
+export const saveMatched = (db: Db, person: Person, input: Input) => transact(db, person, input, async (tx, save) => {
+  const opening = await loadOpening(tx);
+  if (!opening) throw new Bad('Choose the start date first.');
+  const { from, to, over } = fullMonth(opening);
+  if (input.matched === true && !over) throw new Bad(`The month ends on ${sayDay(to)}. Compare it after that.`);
+  return save({ record: 'opening', id: opening.id, values: { matched_month: input.matched === true ? from : null } });
 });
 
 /** What a driver was owed, or held of the owner's money, as a day began. */
@@ -47,6 +62,7 @@ export async function openingPage(db: Db) {
     'SELECT d.id, d.name, d.truck_id, o.id AS opening_id, o.owed, o.as_of, coalesce(o.as_of >= $1::date, false) AS entered FROM driver d LEFT JOIN driver_opening o ON o.driver_id = d.id ORDER BY d.truck_id NULLS LAST, d.id', [start])).rows;
   return {
     starts_on: start, fastag_balance: opening?.fastag_balance ?? null, version: opening ? latest('opening', opening.id) : 0,
+    full_month: opening && fullMonth(opening),
     old: await loadOldMoney(db),
     drivers: drivers.map(({ opening_id, ...d }) => ({ ...d, version: latest('driver_opening', opening_id) })),
     trucks: (await db.query('SELECT k.id, k.name, k.fuel, s.at, s.odometer_km, s.quantity_milli, coalesce(s.at >= $1::timestamptz, false) AS entered FROM truck k LEFT JOIN fuel_start s ON s.truck_id = k.id ORDER BY k.id', [start && startOf(start)])).rows

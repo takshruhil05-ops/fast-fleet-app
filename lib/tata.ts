@@ -19,6 +19,8 @@ export type Options = {
   fixed?: Secrets;
   /** Whether the older fuel app is running, which is looked up unless this is given. It uses up to half of Tata's hourly limit. */
   otherAppRuns?: () => Promise<boolean>;
+  /** A copy for trying things out never asks Tata, which allows few requests and does not repeat its answers. */
+  testCopy?: boolean;
 };
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -48,8 +50,9 @@ export class Tata {
   constructor(options: Options) { this.#o = options; }
 
   #newClient(secrets: Secrets) {
-    const { db, otherAppRuns = fuelAppRuns } = this.#o;
+    const { db, testCopy, otherAppRuns = fuelAppRuns } = this.#o;
     return new TataClient(secrets, async () => {
+      if (testCopy) throw new TataTrouble('Tata stays off in the test copy.', 'failed');
       if (!onThisMac(secrets.host) && await otherAppRuns()) throw new TataTrouble('The fuel app is using Tata. Stop it first.', 'failed');
       const { n } = (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM tata_call WHERE at > now() - interval '1 hour'")).rows[0]!;
       if (n >= MOST_AN_HOUR) throw new TataTrouble('Waiting for Tata\'s hourly limit.', 'slow');

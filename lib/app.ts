@@ -10,7 +10,7 @@ import { changeSalary, driverBalances, saveDriverMoney } from './drivers.ts';
 import { expensesPage, saveExpense, savePayment } from './expenses.ts';
 import { addTag, fastagPage, listTolls, placeTolls, removeTag, saveTag, saveTollKind, uploadStatement } from './fastag.ts';
 import { saveOldMoney, saveOldPayment, writeOffOld } from './old-money.ts';
-import { openingHistory, openingPage, saveDriverOpening, saveOpening } from './opening.ts';
+import { openingHistory, openingPage, saveDriverOpening, saveMatched, saveOpening } from './opening.ts';
 import { fuelPage, saveRefill, saveStart, startHistory } from './fuel.ts';
 import { checkItem, homePage } from './home.ts';
 import { saveIdle } from './idle.ts';
@@ -65,8 +65,9 @@ const onThisComputer = (req: IncomingMessage) => /^(localhost|127\.0\.0\.1)(:\d+
 
 /** `allowSetup` lets the first visitor create the owner login. Leave it off anywhere others can reach.
  * `hosted` is for a server behind DigitalOcean's own, which takes the encrypted connections and says who is asking.
+ * `testCopy` marks every page, so that nobody takes it for the real records.
  * `allowErase` lets deleted records be erased for good. Leave it off until the accountant says how long records must be kept. */
-export function createApp({ db, allowSetup = false, allowErase = false, hosted = false, tata = new Tata({ db }), backups }: { db: Db; allowSetup?: boolean; allowErase?: boolean; hosted?: boolean; tata?: Tata; backups?: Backups }) {
+export function createApp({ db, allowSetup = false, allowErase = false, hosted = false, testCopy = false, tata = new Tata({ db }), backups }: { db: Db; allowSetup?: boolean; allowErase?: boolean; hosted?: boolean; testCopy?: boolean; tata?: Tata; backups?: Backups }) {
   const needBackups = () => { if (!backups) throw new Bad('Backup is not set up.'); return backups; };
   const people = new People(db);
   const routes: Route[] = [
@@ -74,6 +75,7 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
     { method: 'PUT', path: /^\/api\/limits$/, needs: 'settings', run: ({ person, input }) => saveLimits(db, person, input) },
     { method: 'GET', path: /^\/api\/opening$/, needs: 'settings', run: () => openingPage(db) },
     { method: 'PUT', path: /^\/api\/opening$/, needs: 'settings', run: ({ person, input }) => saveOpening(db, person, input) },
+    { method: 'PUT', path: /^\/api\/opening\/matched$/, needs: 'settings', run: ({ person, input }) => saveMatched(db, person, input) },
     { method: 'GET', path: /^\/api\/opening\/history$/, needs: 'settings', run: () => openingHistory(db, 'opening') },
     { method: 'PUT', path: /^\/api\/drivers\/(\d{1,9})\/opening$/, needs: 'settings', run: ({ person, id, input }) => saveDriverOpening(db, person, id, input) },
     { method: 'GET', path: /^\/api\/drivers\/(\d{1,9})\/opening\/history$/, needs: 'settings', run: ({ id }) => openingHistory(db, 'driver_opening', id) },
@@ -162,7 +164,10 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
       res.end(body);
     };
     const json = (status: number, data: unknown, headers?: Record<string, string>) => send(status, JSON.stringify(data), 'application/json', headers);
-    const file = async ([name, type]: File) => send(200, await readFile(new URL(name, PUBLIC)), type);
+    const file = async ([name, type]: File) => {
+      const bytes = await readFile(new URL(name, PUBLIC));
+      send(200, testCopy && type === 'text/html' ? bytes.toString().replace(/<body(?: class="([^"]*)")?>/, (_, own = '') => `<body class="${own} test-copy">`) : bytes, type);
+    };
     const cookie = (token: string, seconds: number) => ({ 'Set-Cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${hosted ? '; Secure' : ''}` });
     /** Who is asking. A home has very many of the newer, long addresses, so only the part they share counts. */
     const from = () => { const address = String((hosted && req.headers['do-connecting-ip']) || req.socket.remoteAddress); return hosted && address.includes(':') ? address.split(':').slice(0, 4).join(':') : address; };

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { asked, listed, loggedIn, ok, refused, type Visitor } from './helpers.ts';
+import { asked, listed, loggedIn, ok, OWNER, refused, type Visitor } from './helpers.ts';
 import { closedExample } from './example.ts';
 import { calculate, readBook } from './read-xlsx.ts';
 import { statement, toll, topUp } from './statement.ts';
@@ -202,7 +202,7 @@ test('the first month is labelled, and nothing before the start counts', async t
   await ok(owner.post('/api/login', { username: 'owner', password: 'made-up pass' }));
   assert.deepEqual(await home('2026-02-01', '2026-02-10').then(p => [p.first_month, p.checking]), [false, true]);
   t.mock.timers.setTime(Date.parse('2026-03-02T06:00:00Z'));
-  assert.deepEqual(await home('2026-03-01', '2026-03-02').then(p => [p.first_month, p.checking]), [false, false]);
+  assert.deepEqual(await home('2026-03-01', '2026-03-02').then(p => [p.first_month, p.checking]), [false, true]);
   assert.equal((await home('2026-01-01', '2026-01-31')).first_month, true);
 });
 
@@ -344,4 +344,26 @@ test('money that was written off can still come', async t => {
   const [load] = (await ok(owner.get('/api/trips'))).old;
   assert.deepEqual([load.left, load.write_off_reason], [12000_00, null]);
   await ok(owner.post('/api/old-payments', { oldMoneyId: '1', amount: '12000', by: 'bank', paidOn: '2026-01-12' }));
+});
+
+test('profit is marked as being checked until the owner says the first full month matches', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-02-28T06:00:00Z') });
+  const owner = await closedExample(t), checking = async () => (await ok(owner.get('/api/home'))).checking, month = async () => (await ok(owner.get('/api/opening'))).full_month;
+  const say = (matched: boolean) => owner.put('/api/opening/matched', { matched });
+  await refused(say(true), /Choose the start date first/);
+  await ok(owner.put('/api/opening', { startsOn: '2026-01-01' }));
+  assert.deepEqual(await month(), { from: '2026-02-01', to: '2026-02-28', over: false, matched: false });
+  await refused(say(true), /28 Feb 2026/);
+
+  t.mock.timers.setTime(Date.parse('2026-03-20T06:00:00Z'));
+  await ok(owner.post('/api/login', OWNER));
+  assert.deepEqual([(await month()).over, await checking()], [true, true]);
+  await ok(say(true)); // no trip changes, so nothing is asked although one is closed
+  assert.deepEqual([(await month()).matched, await checking()], [true, false]);
+  await ok(say(false));
+  assert.equal(await checking(), true);
+  // Another start has another first full month, which nobody has compared.
+  await ok(say(true));
+  await ok(owner.put('/api/opening', { startsOn: '2025-12-01', reason: 'Older records', closedOk: true, closedReason: 'Older records' }));
+  assert.deepEqual([await month(), await checking()], [{ from: '2026-01-01', to: '2026-01-31', over: true, matched: false }, true]);
 });

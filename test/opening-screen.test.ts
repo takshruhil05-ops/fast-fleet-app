@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { screenTest } from './screens.ts';
 import { OWNER } from './helpers.ts';
-import { firstDayOf } from '../lib/cost-rules.js';
+import { addDays, firstDayOf } from '../lib/cost-rules.js';
 import { dayInIndia } from '../lib/expense-rules.js';
 
 screenTest('the owner enters the starting figures, collects old freight and sees it as cash only', async ({ page, url, look }) => {
@@ -108,4 +108,28 @@ screenTest('the owner enters the starting figures, collects old freight and sees
   await look('opening-write-off');
   await button('Save').click();
   await card.getByRole('button', { name: /Town X to Town Y.*₹5,000/ }).waitFor();
+});
+
+screenTest('the owner says that the first full month matches, and Home stops saying it is being checked', async ({ page, url, look }) => {
+  const send = async (method: string, path: string, data: object) => { const res = await page.request.fetch(url + path, { method, data, headers: { 'x-fast-fleet': '1' } }); assert.equal(res.status(), 200, await res.text()); };
+  const last = firstDayOf(addDays(firstDayOf(dayInIndia(Date.now())), -1)), start = firstDayOf(addDays(last, -1));
+  await send('POST', '/api/setup', OWNER);
+  await send('POST', '/api/trucks', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG' });
+  await send('PUT', '/api/opening', { startsOn: start });
+  await page.goto(url);
+  await page.getByText('Still being checked').waitFor();
+
+  await page.goto(`${url}/settings`);
+  const form = page.getByRole('dialog'), row = page.getByRole('button', { name: /First full month/ });
+  await row.filter({ hasText: 'Not checked yet' }).click();
+  await look('opening-match');
+  await form.getByRole('button', { name: 'It matches' }).click();
+  await row.filter({ hasText: 'Matches' }).waitFor();
+  await page.goto(url);
+  await page.getByText('Trips done').waitFor();
+  assert.equal(await page.getByText('Still being checked').count(), 0);
+  await page.goto(`${url}/settings`);
+  await row.click();
+  await form.getByRole('button', { name: 'It does not match' }).click();
+  await row.filter({ hasText: 'Not checked yet' }).waitFor();
 });

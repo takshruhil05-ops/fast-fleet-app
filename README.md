@@ -9,6 +9,8 @@ The older fuel app in `../fuel-app` keeps running on port 4310. The two share no
 
 To try the Tata screens and Needs review with made-up trucks, double-click `try-tata.command`. It opens http://127.0.0.1:4330/try already logged in, saves nothing, and never contacts the real Tata.
 
+To check trips by hand without touching the real records, double-click `test-copy.command`. It opens http://127.0.0.1:4321, marked "Test copy", keeps its records in `data/test-copy`, and never asks Tata.
+
 ## Data
 Everything is in `data/`, which never goes into git (`data/db-photos`, if it is there, is left from when the app kept photos). A backup is made each night into `data/backups`, but that is on this same Mac, so do not rely on it for real records until the app is on the server. There is no "forgot password" screen yet.
 
@@ -59,6 +61,8 @@ Everything is in `data/`, which never goes into git (`data/db-photos`, if it is 
 - `lib/fastag.ts` saves tolls, top-ups and which truck each tag belongs to. After any change to a trip, `updateTolls` matches that truck's tolls again and saves the total in `trip.tolls`, so the history keeps the old figure. A toll with a truck and no trip is the truck's own cost. `auto_trip_id` is what the times say. `settled` means a person decided, and that place is kept; if the trips then say something new, `to_check` asks again. "Checked, it's fine" on a toll settles it where it is.
 - `opening` holds the start date and the FASTag balance on it. Until it is chosen nothing below applies. `lib/start-date.ts` says when the business and each truck begin (`TRUCK_BEGINS`: the time of the truck's starting fuel, never before the start date). `refuseEarly`, called for every save and restore, refuses a record dated before the start; a new dated table needs a line in `DATED` there. Freight received is let through, because an advance may come before its trip.
 - `gatherHome` moves its From date up to the start date, so costs already running count only from then. The month of the start is always labelled first month, incomplete.
+- After that, profit says "Still being checked" until the owner says in Settings that the first full month matches the old way of working. `matched_month` keeps which month was compared, so another start date asks again. It is the one starting figure that needs no reason after a trip closed.
+- `test/launch.test.ts` holds four trips worked out by hand, and `test/launch-screen.test.ts` types in a whole trip: checks 2, 3 and 7 of section 16 of the spec.
 - A toll from before its truck begins is on no trip and is nobody's cost, and no person can place it (`isBefore` in `lib/fastag-rules.ts`). It still lowers the FASTag balance, unless the bank took it before the start date (`processed_at`): the balance entered holds those.
 - `driver_opening` is an `opening` line in the driver's balance. It sets the balance as its day began, whatever stands before it. Salary counts from the start date for a driver who had a truck then, or who has a starting balance and got a truck that month which no other driver had before them. Saved salaries from before the start stay in the table and are left out (`SALARY` in `lib/drivers.ts`).
 - `lib/old-money.ts` keeps unpaid freight and bills from before the start, with their payments in `old_payment`. They are in the cash steps, still due and driver balances, and never in a profit.
@@ -75,4 +79,4 @@ Everything is in `data/`, which never goes into git (`data/db-photos`, if it is 
 - `lib/read.ts` reads typed amounts, dates and times. Money is in paise; times are saved in UTC and typed in Indian time.
 - `lib/people.ts` says what each kind of login may do. Every web request names the permission it needs.
 
-Settings for a server are in `HOSTING.md`. Others: `PORT`, `FAST_FLEET_DATA` (database folder; its backups go beside it), `FAST_FLEET_SETUP=1` (lets the first visitor create the owner login; only for this Mac), `FAST_FLEET_ERASE=1` (allows erasing deleted records for good), and `TATA_HOST`, `TATA_CLIENT_ID` and `TATA_CLIENT_SECRET` for a server. Without those three, the Tata details are typed in Settings and kept in this Mac's Keychain.
+Settings for a server are in `HOSTING.md`. Others: `PORT`, `FAST_FLEET_DATA` (database folder; its backups go beside it), `FAST_FLEET_SETUP=1` (lets the first visitor create the owner login; only for this Mac), `FAST_FLEET_ERASE=1` (allows erasing deleted records for good), `FAST_FLEET_TEST_COPY=1` (marks every page and keeps Tata off), and `TATA_HOST`, `TATA_CLIENT_ID` and `TATA_CLIENT_SECRET` for a server. Without those three, the Tata details are typed in Settings and kept in this Mac's Keychain.

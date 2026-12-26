@@ -18,6 +18,7 @@ import { readDay, rupees, text, today, type Input } from './read.ts';
 import { transact } from './records.ts';
 import { openItems, reviewItem, type Item } from './review-items.ts';
 import { recordItems } from './review.ts';
+import { isMatched } from './opening.ts';
 import { startDay, startOf } from './start-date.ts';
 import { isUnusual, tripsPage } from './trips.ts';
 import { endedWithin, steadyTotal, truckProfit } from './truck-profit.ts';
@@ -114,12 +115,12 @@ export async function gatherHome(db: Db, input: Input) {
     };
   });
 
-  // The app's figures are being compared with the old way of working until its first full month is over.
+  // The app's figures are being compared with the old way of working until the owner says that its first full month matches. Without a start date, until that month is over.
   // The month the records began in is never full: trips that were under way are not in it.
-  const began = trips.length ? dayInIndia(trips.at(-1)!.started_at) : null, full = start ? lastDayOf(addDays(lastDayOf(start), 1)) : began && lastDayOf(began === firstDayOf(began) ? began : addDays(lastDayOf(began), 1));
+  const began = trips.length ? dayInIndia(trips.at(-1)!.started_at) : null, full = began && lastDayOf(began === firstDayOf(began) ? began : addDays(lastDayOf(began), 1));
   const page = {
     from, to, today: now, trucks: perTruck, profit: perTruck.reduce((all, k) => all + k.profit, 0),
-    final: isFinal(ended), estimated: ended.some(t => t.estimated), checking: Boolean(full && now <= full), first_month: Boolean(start && to >= start && from <= lastDayOf(start)),
+    final: isFinal(ended), estimated: ended.some(t => t.estimated), checking: start ? !await isMatched(db) : Boolean(full && now <= full), first_month: Boolean(start && to >= start && from <= lastDayOf(start)),
     trips_done: ended.filter(t => t.stage !== 'cancelled').length, due: trips.reduce((all, t) => all + (t.stage === 'running' ? 0 : Math.max(0, t.due)), 0) + old.reduce((all, m) => all + (m.kind === 'freight' ? m.left : 0), 0),
     review: items, checked: (await db.query('SELECT id, title, words, note, checked_at FROM review_check ORDER BY id DESC LIMIT 100')).rows
   };

@@ -1,6 +1,7 @@
 // When the business's records begin, and each truck's. Until the owner chooses a date, there is no limit.
 import { Bad } from './bad.ts';
 import type { Queryable } from './db.ts';
+import { addDays, lastDayOf } from './cost-rules.js';
 import { dayInIndia } from './expense-rules.js';
 import { sayDay } from './fuel-rules.ts';
 
@@ -8,6 +9,9 @@ import { sayDay } from './fuel-rules.ts';
 export const startOf = (day: string) => new Date(`${day}T00:00+05:30`).toISOString();
 
 export const startDay = async (q: Queryable) => (await q.query<{ starts_on: string }>('SELECT starts_on FROM opening')).rows[0]?.starts_on ?? null;
+
+/** The first month that every truck is in from beginning to end. The month of the start is never full: trips that were under way are not in it. */
+export const firstFullMonth = (start: string) => { const from = addDays(lastDayOf(start), 1); return { from, to: lastDayOf(from) }; };
 
 type Dated = {
   /** The column that says when it happened, and whether that is a day or a moment. */
