@@ -47,7 +47,7 @@ export function openingCard(store) {
     openForm({
       title: matched ? `${month} matches` : `Does ${month} match?`, action: matched ? 'It does not match' : 'It matches', actionClass: matched ? 'danger' : 'go', leave: matched ? 'Close' : 'Not yet',
       fields: matched ? [] : [el('p', {}, 'One CNG truck: its profit against your own figures.'), el('p', {}, 'Whole business: cash against the bank statement.'), el('a', { className: 'button', href: `/?${new URLSearchParams({ from, to })}` }, `Open ${month}`)],
-      save: () => store('PUT', '/api/opening/matched', { matched: !matched }, matched ? `${month} is being checked again.` : `${month} matches.`)
+      save: () => store('PUT', '/api/opening/matched', { matched: !matched, version: data.version }, matched ? `${month} is being checked again.` : `${month} matches.`)
     });
   }
   function editDriver(d) {

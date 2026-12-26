@@ -362,8 +362,10 @@ test('profit is marked as being checked until the owner says the first full mont
   assert.deepEqual([(await month()).matched, await checking()], [true, false]);
   await ok(say(false));
   assert.equal(await checking(), true);
-  // Another start has another first full month, which nobody has compared.
+  const { version } = await ok(owner.get('/api/opening'));
   await ok(say(true));
+  await refused(owner.put('/api/opening/matched', { matched: false, version }), /has changed/);
+  // Another start has another first full month, which nobody has compared.
   await ok(owner.put('/api/opening', { startsOn: '2025-12-01', reason: 'Older records', closedOk: true, closedReason: 'Older records' }));
   assert.deepEqual([await month(), await checking()], [{ from: '2026-01-01', to: '2026-01-31', over: true, matched: false }, true]);
 });

@@ -45,6 +45,13 @@ The server makes no backup until it has records, so its empty database cannot re
 
 Keep the fuel app's `data/` folder afterwards.
 
+### If the records stay on this Mac for now
+Run these in the `app` folder. Do it before the trucks' starting figures are entered: an odometer or fuel left blank there is filled in from the readings.
+
+1. Close Fast Fleet, then stop the fuel app.
+2. `FAST_FLEET_DATA="$PWD/data/db" node carry-readings.ts`. If it says the numbers do not add up, start the fuel app again.
+3. Open Fast Fleet and connect Tata in Settings. A new answer must show within 5 minutes; if not, start the fuel app again.
+
 ## After a loss
 **Keep the app stopped until the records are back.** Make a new empty database, then `node restore.ts latest` with `DATABASE_URL`, `DATABASE_CA` and the four `BACKUP_` settings. A name such as `monthly/2026-12.gz` restores an older one. It refuses a database that already has records, and one that a running app is using.
 

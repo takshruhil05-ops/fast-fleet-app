@@ -34,6 +34,7 @@ export const isMatched = async (q: Queryable) => { const opening = await loadOpe
 export const saveMatched = (db: Db, person: Person, input: Input) => transact(db, person, input, async (tx, save) => {
   const opening = await loadOpening(tx);
   if (!opening) throw new Bad('Choose the start date first.');
+  refuseOldForm(input.version, (await latestChanges(tx, ['opening']))('opening', opening.id));
   const { from, to, over } = fullMonth(opening);
   if (input.matched === true && !over) throw new Bad(`The month ends on ${sayDay(to)}. Compare it after that.`);
   return save({ record: 'opening', id: opening.id, values: { matched_month: input.matched === true ? from : null } });

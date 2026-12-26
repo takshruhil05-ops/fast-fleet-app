@@ -32,25 +32,25 @@ async function fourTrips(t: TestContext) {
 }
 const lines = async (owner: Visitor, id: number) => {
   const t = (await ok(owner.get('/api/trips'))).trips.find((x: any) => x.id === id);
-  return { stage: t.stage, freight: t.freight / 100, fee: t.fee / 100, fuel: t.fuel_cost / 100, tolls: t.tolls / 100, bhatta: t.bhatta / 100, profit: t.profit / 100 };
+  return { stage: t.stage, freight: t.freight / 100, fee: t.fee / 100, fuel: t.fuel_cost / 100, tolls: t.tolls / 100, diary: t.costs / 100, deduction: t.lines.reduce((all: number, l: any) => all + l.amount, 0) / 100, bhatta: t.bhatta / 100, profit: t.profit / 100 };
 };
 const month = async (owner: Visitor, from: string, to: string) => (await ok(owner.get(`/api/home?from=${from}&to=${to}`))).trucks[0];
 
 test('four trips match the hand calculation, line by line', async t => {
-  const owner = await fourTrips(t), same = { stage: 'closed', bhatta: 1000 };
+  const owner = await fourTrips(t), same = { stage: 'closed', bhatta: 1000, deduction: 0 };
   // A simple trip: 400 km is 50 kg at 90. 25,000 − 99 − 4,500 − 1,240.50 − 1,350 − 1,000.
-  assert.deepEqual(await lines(owner, 1), { ...same, freight: 25000, fee: 99, fuel: 4500, tolls: 1240.5, profit: 16810.5 });
+  assert.deepEqual(await lines(owner, 1), { ...same, freight: 25000, fee: 99, fuel: 4500, tolls: 1240.5, diary: 1350, profit: 16810.5 });
   // With a repair on the way: 320 km is 40 kg at 91.50. 30,000 − 1,050 − 3,660 − 800 − 1,000 − 1,000. The repair is not in it.
-  assert.deepEqual(await lines(owner, 2), { ...same, freight: 30000, fee: 1050, fuel: 3660, tolls: 800, profit: 22490 });
+  assert.deepEqual(await lines(owner, 2), { ...same, freight: 30000, fee: 1050, fuel: 3660, tolls: 800, diary: 1000, profit: 22490 });
   // Over the end of January, with a toll on each side: 40,000 − 3,660 − 1,200 − 1,500 − 1,000.
-  assert.deepEqual(await lines(owner, 3), { ...same, freight: 40000, fee: 0, fuel: 3660, tolls: 1200, profit: 32640 });
+  assert.deepEqual(await lines(owner, 3), { ...same, freight: 40000, fee: 0, fuel: 3660, tolls: 1200, diary: 1500, profit: 32640 });
   // 160 km is 20 kg at 94.125. 20,000 − 700 − 1,882.50 − 600 − 900 − 1,000.
-  assert.deepEqual(await lines(owner, 4), { ...same, freight: 20000, fee: 700, fuel: 1882.5, tolls: 600, profit: 14917.5 });
+  assert.deepEqual(await lines(owner, 4), { ...same, freight: 20000, fee: 700, fuel: 1882.5, tolls: 600, diary: 900, profit: 14917.5 });
 
   // Changed after closing: 1,000 less, and the old figure is kept.
   const line = { tripId: '4', kind: 'deduction', amount: '1000', reason: 'Shortage' };
   await ok(owner.post('/api/lines', line));
-  assert.deepEqual(await lines(owner, 4), { ...same, freight: 20000, fee: 700, fuel: 1882.5, tolls: 600, profit: 13917.5 });
+  assert.deepEqual(await lines(owner, 4), { ...same, freight: 20000, fee: 700, fuel: 1882.5, tolls: 600, diary: 900, deduction: 1000, profit: 13917.5 });
   const [latest] = await ok(owner.get('/api/trips/4/history'));
   assert.deepEqual([latest.old_values.profit, latest.new_values.profit], [14917_50, 13917_50]);
 

@@ -19,7 +19,7 @@ import { transact } from './records.ts';
 import { openItems, reviewItem, type Item } from './review-items.ts';
 import { recordItems } from './review.ts';
 import { isMatched } from './opening.ts';
-import { startDay, startOf } from './start-date.ts';
+import { firstFullMonth, startDay, startOf } from './start-date.ts';
 import { isUnusual, tripsPage } from './trips.ts';
 import { endedWithin, steadyTotal, truckProfit } from './truck-profit.ts';
 
@@ -117,7 +117,7 @@ export async function gatherHome(db: Db, input: Input) {
 
   // The app's figures are being compared with the old way of working until the owner says that its first full month matches. Without a start date, until that month is over.
   // The month the records began in is never full: trips that were under way are not in it.
-  const began = trips.length ? dayInIndia(trips.at(-1)!.started_at) : null, full = began && lastDayOf(began === firstDayOf(began) ? began : addDays(lastDayOf(began), 1));
+  const began = trips.length ? dayInIndia(trips.at(-1)!.started_at) : null, full = began && (began === firstDayOf(began) ? lastDayOf(began) : firstFullMonth(began).to);
   const page = {
     from, to, today: now, trucks: perTruck, profit: perTruck.reduce((all, k) => all + k.profit, 0),
     final: isFinal(ended), estimated: ended.some(t => t.estimated), checking: start ? !await isMatched(db) : Boolean(full && now <= full), first_month: Boolean(start && to >= start && from <= lastDayOf(start)),
