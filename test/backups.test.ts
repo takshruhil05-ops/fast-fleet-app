@@ -3,28 +3,17 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Backups, type Store } from '../lib/backups.ts';
-import { restoreCopy } from '../lib/copies.ts';
+import { Backups } from '../lib/backups.ts';
+import { makeCopy, restoreCopy } from '../lib/copies.ts';
 import { openPlace } from '../lib/db.ts';
-import { folderStore } from '../lib/stores.ts';
+import { folderStore, s3Store } from '../lib/stores.ts';
 import { busy } from './busy.ts';
 import { fakeStorage } from './fake-storage.ts';
-import { emptyDb, loggedIn, ok, OWNER, refused, startApp, Visitor } from './helpers.ts';
-import { s3Store } from '../lib/stores.ts';
+import { addTruck, emptyDb, loggedIn, memoryStore, ok, OWNER, refused, startApp, Visitor } from './helpers.ts';
 
 const HOUR = 3_600_000;
-/** A store in memory. `broken` makes it refuse everything. */
-function memory() {
-  const files = new Map<string, Buffer>(), box = { files, broken: false };
-  const store: Store = {
-    put: async (name, bytes) => { if (box.broken) throw new Error('made-up trouble'); files.set(name, bytes); },
-    get: async name => files.get(name)!, list: async () => [...files.keys()], remove: async name => { files.delete(name); }
-  };
-  return { box, store };
-}
-
 test('a restored copy gives the same pages, and new records never reuse an old number', async t => {
-  const { box, store } = memory(), owner = await busy(t, { store });
+  const { box, store } = memoryStore(), owner = await busy(t, { store });
   const sent = await ok(owner.post('/api/driver-money', { driverId: '3', amount: '777', sentOn: '2026-01-20' }));
   await ok(owner.delete(`/api/driver-money/${sent.id}`));
   await ok(owner.post('/api/backups/copy'));
@@ -42,16 +31,16 @@ test('a restored copy gives the same pages, and new records never reuse an old n
 });
 
 test('a copy is never restored over records', async t => {
-  const { box, store } = memory(), owner = await busy(t, { store });
+  const { box, store } = memoryStore(), owner = await busy(t, { store });
   await ok(owner.post('/api/backups/copy'));
   const { db } = await startApp(t);
-  await db.exec("INSERT INTO truck (name, registration, fuel) VALUES ('Truck 9', 'HR00T0009', 'CNG')");
+  await addTruck(db);
   await assert.rejects(restoreCopy(db, [...box.files.values()][0]!), /already has records/);
   await assert.rejects(restoreCopy(await openPlace(), [...box.files.values()][0]!.subarray(0, 500)), /damaged/);
 });
 
 test('the test of a backup restores it apart from the app and compares one month\'s profit', async t => {
-  const { box, store } = memory(), owner = await busy(t, { store });
+  const { box, store } = memoryStore(), owner = await busy(t, { store });
   await refused(owner.post('/api/backups/test'), /no backup/i);
   await ok(owner.post('/api/backups/copy'));
   assert.equal((await owner.get('/api/backups')).json.test_due, true);
@@ -72,8 +61,9 @@ test('the test of a backup restores it apart from the app and compares one month
 
 test('a copy is made each night, kept for 30 days and 12 months, and a failure is told and tried again', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2025-01-01T06:00:00Z') });
-  const { box, store } = memory(), { db } = await startApp(t), backups = new Backups({ db, store });
+  const { box, store } = memoryStore(), { db } = await startApp(t), backups = new Backups({ db, store });
   const at = (time: string) => t.mock.timers.setTime(Date.parse(time));
+  await addTruck(db);
   // Every fifth night at first, to get through a year sooner, and then every night.
   for (let day = 0; day < 430; day += day < 390 ? 5 : 1) { t.mock.timers.setTime(Date.parse('2025-01-01T21:00:00Z') + day * 24 * HOUR); await backups.tick(); }
   const daily = [...box.files.keys()].filter(n => n.startsWith('daily/')).sort(), monthly = [...box.files.keys()].filter(n => n.startsWith('monthly/')).sort();
@@ -96,13 +86,43 @@ test('a copy is made each night, kept for 30 days and 12 months, and a failure i
   assert.ok(box.files.has('daily/2026-03-08.gz'));
 });
 
-test('silence is a failure too, and so is a server without storage', async t => {
+test('silence is a failure too, also after a restart, and so is a server without storage', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T06:00:00Z') });
-  const { store } = memory(), { db } = await startApp(t), backups = new Backups({ db, store });
+  const { store } = memoryStore(), { db } = await startApp(t), backups = new Backups({ db, store });
+  await addTruck(db);
   await backups.tick();
+  t.mock.timers.setTime(Date.parse('2026-01-02T06:00:00Z'));
+  assert.equal((await new Backups({ db, store }).status()).failed, false);
   t.mock.timers.setTime(Date.parse('2026-01-03T06:00:00Z'));
-  assert.equal((await backups.status()).failed, true);
+  assert.equal((await new Backups({ db, store }).status()).failed, true);
   assert.equal((await new Backups({ db }).status()).missing, true);
+});
+
+test('a backup that was cut off is told after the restart, and not tried again at once', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T06:00:00Z') });
+  const { box, store } = memoryStore(), { db } = await startApp(t);
+  await addTruck(db);
+  let begun = () => {};
+  const reached = new Promise<void>(resolve => { begun = resolve; }), cutOff = new Backups({ db, store: { ...store, put: () => { begun(); return new Promise(() => {}); } } });
+  void cutOff.tick();
+  await reached;
+  assert.equal((await cutOff.status()).failed, false); // still busy
+  const again = new Backups({ db, store });
+  assert.deepEqual([(await again.status()).failed, (await again.status()).error], [true, 'The backup did not finish.']);
+  await again.tick();
+  assert.equal(box.files.size, 0);
+  t.mock.timers.setTime(Date.parse('2026-01-01T07:01:00Z'));
+  await again.tick();
+  assert.equal((await again.status()).failed, false);
+});
+
+test('an empty database never replaces a backup', async t => {
+  const { box, store } = memoryStore(), { db } = await startApp(t), backups = new Backups({ db, store });
+  await backups.tick();
+  assert.equal(box.files.size, 0);
+  assert.equal((await backups.status()).failed, false);
+  await assert.rejects(backups.copy(), /no trucks yet/i);
+  await assert.rejects(restoreCopy(await openPlace(), await makeCopy(db)), /no records/);
 });
 
 test('copies go to a folder or to storage on the internet, and come back the same', async t => {
@@ -121,8 +141,8 @@ test('copies go to a folder or to storage on the internet, and come back the sam
   assert.deepEqual(await folderStore(folder).list(), ['monthly/2026-01.gz']);
   assert.deepEqual((await readdir(join(folder, 'monthly'))), ['2026-01.gz']);
   storage.refuse = true;
-  await assert.rejects(s3Store(storage.settings).put('daily/2026-01-02.gz', Buffer.from('x')), /The backup storage refused \(code 403\)/);
-  await assert.rejects(s3Store({ ...storage.settings, keySecret: 'wrong' }).list(), /code 403/);
+  await assert.rejects(s3Store(storage.settings).put('daily/2026-01-02.gz', Buffer.from('x')), /The backup storage refused/);
+  await assert.rejects(s3Store({ ...storage.settings, keySecret: 'wrong' }).list(), /refused/);
 });
 
 test('without a login nobody sees or makes a backup', async t => {

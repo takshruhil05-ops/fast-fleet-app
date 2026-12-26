@@ -1,12 +1,13 @@
 // Brings the fuel app's saved Tata readings into this app's database. Stop Fast Fleet first; the fuel app may keep running. See HOSTING.md.
 import { fileURLToPath } from 'node:url';
 import { carryReadings } from './lib/carry.ts';
-import { openDb } from './lib/db.ts';
-import { recordsPlace } from './lib/places.ts';
+import { bringUpTo } from './lib/db.ts';
+import { openForCommand } from './lib/places.ts';
 
-if (!process.env.DATABASE_URL && !process.env.FAST_FLEET_DATA) { console.error('Say where to: set DATABASE_URL, or FAST_FLEET_DATA to the database folder.'); process.exit(1); }
-const db = await openDb({ ...recordsPlace(), now: true });
+const db = await openForCommand();
 try {
-  const { found, added, unusable } = await carryReadings(db, process.argv[2] ?? fileURLToPath(new URL('../fuel-app/data/fuel.sqlite', import.meta.url)));
-  console.log(`${found} readings in the fuel app: ${added} added, ${found - added - unusable} already here, ${unusable} without a usable time.`);
+  await bringUpTo(db);
+  const { found, added, already, unusable } = await carryReadings(db, process.argv[2] ?? fileURLToPath(new URL('../fuel-app/data/fuel.sqlite', import.meta.url)));
+  console.log(`${found} readings in the fuel app: ${added} added, ${already} already here, ${unusable} without a truck number or time.`);
+  if (found !== added + already + unusable) { console.error('THESE DO NOT ADD UP. Keep the fuel app running.'); process.exitCode = 1; }
 } finally { await db.close(); }

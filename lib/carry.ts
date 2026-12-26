@@ -14,10 +14,12 @@ export async function carryReadings(db: Db, path: string) {
     const calls = old.prepare('SELECT at, kind, status FROM api_call').all() as { at: number; kind: string; status: number }[];
     return await transact(db, null, 'automatic', async (tx, save) => {
       const count = async () => (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM tata_reading')).rows[0]!.n, before = await count(), trucks = new Set<string>();
-      let unusable = 0;
+      const there = async (r: { registration: string; at: number }) => (await tx.query('SELECT 1 FROM tata_reading WHERE registration = $1 AND at = $2', [r.registration, new Date(r.at).toISOString()])).rows.length > 0;
+      let unusable = 0, already = 0;
       for (const { raw, received, last_seen } of readings) {
         const reading = parseReading(JSON.parse(raw), received);
         if (!reading) { unusable++; continue; }
+        if (await there(reading)) already++;
         await saveReading(tx, reading, received);
         if (last_seen > received) await saveReading(tx, reading, last_seen); // a parked truck repeats one reading for hours
         trucks.add(reading.registration);
@@ -25,7 +27,7 @@ export async function carryReadings(db: Db, path: string) {
       // They tell a silent truck from an app that was off, and they count towards Tata's hourly limit.
       for (const c of calls) await tx.query('INSERT INTO tata_call (at, status, login) SELECT $1::timestamptz, $2::int, $3::boolean WHERE NOT EXISTS (SELECT 1 FROM tata_call WHERE at = $1::timestamptz AND login = $3::boolean)', [new Date(c.at).toISOString(), c.status, c.kind === 'login']);
       for (const { id } of (await tx.query<{ id: number }>('SELECT id FROM truck WHERE registration = ANY($1) ORDER BY id', [[...trucks]])).rows) await updateFuel(tx, save, id, 'the fuel app\'s readings were added');
-      return { found: readings.length, added: await count() - before, unusable };
+      return { found: readings.length, added: await count() - before, already, unusable };
     });
   } finally { old.close(); }
 }

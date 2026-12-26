@@ -91,5 +91,7 @@ test('on the server, the login only travels encrypted, and one guesser does not 
   const guess = (address: string, password: string) => app.visitor().send('POST', '/api/login', { ...OWNER, password }, { 'do-connecting-ip': address });
   for (let i = 0; i < 10; i++) await guess('192.0.2.1', 'wrong');
   assert.match((await guess('192.0.2.1', OWNER.password)).json.error, /Too many/);
+  for (let i = 0; i < 10; i++) await guess(`2001:db8:0:1::${i}`, 'wrong'); // one home has very many of these
+  assert.match((await guess('2001:db8:0:1::99', OWNER.password)).json.error, /Too many/);
   assert.equal((await guess('192.0.2.2', OWNER.password)).status, 200);
 });

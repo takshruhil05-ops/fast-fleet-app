@@ -164,7 +164,8 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
     const json = (status: number, data: unknown, headers?: Record<string, string>) => send(status, JSON.stringify(data), 'application/json', headers);
     const file = async ([name, type]: File) => send(200, await readFile(new URL(name, PUBLIC)), type);
     const cookie = (token: string, seconds: number) => ({ 'Set-Cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${hosted ? '; Secure' : ''}` });
-    const from = () => String((hosted && req.headers['do-connecting-ip']) || req.socket.remoteAddress);
+    /** Who is asking. A home has very many of the newer, long addresses, so only the part they share counts. */
+    const from = () => { const address = String((hosted && req.headers['do-connecting-ip']) || req.socket.remoteAddress); return hosted && address.includes(':') ? address.split(':').slice(0, 4).join(':') : address; };
     const loggedIn = (token: string) => json(200, { ok: true }, cookie(token, SESSION_DAYS * 86400));
 
     try {

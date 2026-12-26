@@ -462,11 +462,11 @@ const STEPS = [
 const parsers = { [types.TIMESTAMPTZ]: (value: string) => new Date(value).toISOString(), [types.DATE]: (value: string) => value };
 
 /** Where the records are: a folder on this computer, or the address of a PostgreSQL with the certificate it is known by. Without either, a temporary database in memory. */
-export type Place = { folder?: string; url?: string; ca?: string; /** Refuse instead of waiting when the app has this database open. */ now?: boolean };
+export type Place = { folder?: string; url?: string; ca?: string };
 
-/** Opens the database as it is. Most code wants `openDb`. */
-export async function openPlace({ folder, url, ca, now }: Place = {}): Promise<Db> {
-  if (url) return connect(url, { ca, now });
+/** Opens the database as it is. Most code wants `openDb`. `refuseIfOpen` is for a server's database that a running app may have. */
+export async function openPlace({ folder, url, ca }: Place = {}, { refuseIfOpen = false } = {}): Promise<Db> {
+  if (url) return connect(url, { ca, refuseIfOpen });
   if (folder) mkdirSync(folder, { recursive: true, mode: 0o700 });
   return PGlite.create({ ...(folder && { dataDir: folder }), parsers });
 }
@@ -496,7 +496,7 @@ export async function openTestDb(db: Db, { url, ca }: Place = {}): Promise<Db> {
   await drop(); // one that a stopped test left behind
   await db.exec(`CREATE DATABASE "${name}"`);
   try {
-    const made = await openPlace({ url: address.href, ca, now: true });
+    const made = await openPlace({ url: address.href, ca });
     return { ...made, close: async () => { await made.close(); await drop(); } };
   } catch (e) { await drop(); throw e; }
 }

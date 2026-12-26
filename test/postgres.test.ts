@@ -2,8 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, openPlace } from '../lib/db.ts';
+import { connect } from '../lib/postgres.ts';
 import { Backups } from '../lib/backups.ts';
-import { emptyDb } from './helpers.ts';
+import { emptyDb, memoryStore } from './helpers.ts';
 
 const skip = !process.env.TEST_DATABASE_URL;
 
@@ -19,7 +20,7 @@ test('a change that fails leaves nothing behind, and others wait for it', { skip
 
 test('only one copy of the app has the database: a command is refused, and a new version waits for the old one', { skip }, async () => {
   const place = await emptyDb(), first = await openDb(place);
-  await assert.rejects(openPlace({ ...place, now: true }), /Stop it first/);
+  await assert.rejects(openPlace(place, { refuseIfOpen: true }), /Stop it first/);
   let opened = false;
   const second = openDb(place).then(db => { opened = true; return db; });
   await new Promise(resolve => setTimeout(resolve, 200));
@@ -35,10 +36,18 @@ test('a lost connection is opened again', { skip }, async t => {
   assert.equal((await db.query<{ n: number }>('SELECT 1 AS n')).rows[0]!.n, 1);
 });
 
-test('a backup is tested in a database of its own, which is gone afterwards', { skip }, async t => {
-  const place = await emptyDb(), db = await openDb(place), files = new Map<string, Buffer>();
+test('a server that stops answering holds nobody up for long', { skip }, async t => {
+  const db = await connect((await emptyDb()).url!, { answerWithin: 200 });
   t.after(() => db.close());
-  const backups = new Backups({ db, place, store: { put: async (name, bytes) => { files.set(name, bytes); }, get: async name => files.get(name)!, list: async () => [...files.keys()], remove: async () => {} } });
+  const stuck = db.transaction(tx => tx.query('SELECT pg_sleep(3)')), next = db.query<{ n: number }>('SELECT 1 AS n');
+  await assert.rejects(stuck, /timeout/);
+  assert.equal((await next).rows[0]!.n, 1);
+});
+
+test('a backup is tested in a database of its own, which is gone afterwards', { skip }, async t => {
+  const place = await emptyDb(), db = await openDb(place), { box: { files }, store } = memoryStore();
+  t.after(() => db.close());
+  const backups = new Backups({ db, place, store });
   const others = async () => (await db.query<{ name: string }>("SELECT datname::text AS name FROM pg_database WHERE datname LIKE current_database() || '_%'")).rows;
   await db.exec("INSERT INTO truck (name, registration, fuel) VALUES ('Truck 1', 'HR00T0001', 'CNG')");
   await backups.copy();

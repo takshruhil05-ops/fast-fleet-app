@@ -30,7 +30,7 @@ test('the fuel app\'s readings give an earlier trip its fuel by Tata, and carryi
   await ok(owner.post('/api/trips', { truckId: '1', from: 'Town A', to: 'Town B', source: 'FR8', freight: '32000', startedAt: '2026-01-05T08:00' }));
   await ok(owner.post('/api/unloading', { truckId: '1', endedAt: '2026-01-07T18:30' }));
   old.add([...parked('2026-01-05T08:00', 80, 1000), ...parked('2026-01-07T18:30', 40, 1320)]);
-  assert.deepEqual(await carryReadings(db, old.path), { found: 6, added: 6, unusable: 0 });
+  assert.deepEqual(await carryReadings(db, old.path), { found: 6, added: 6, already: 0, unusable: 0 });
   const trip = (await owner.get('/api/trips')).json.trips[0];
   assert.deepEqual([trip.fuel_by, trip.fuel_milli, trip.fuel_km], ['tata', 36_000, 320]);
   const page = (await owner.get('/api/tata')).json;
@@ -38,7 +38,7 @@ test('the fuel app\'s readings give an earlier trip its fuel by Tata, and carryi
 
   // The fuel app went on reading meanwhile.
   old.add(parked('2026-01-08T09:00', 40, 1320), 3_600_000);
-  assert.deepEqual(await carryReadings(db, old.path), { found: 9, added: 3, unusable: 0 });
+  assert.deepEqual(await carryReadings(db, old.path), { found: 9, added: 3, already: 6, unusable: 0 });
   const [last] = (await db.query("SELECT seen_at FROM tata_reading ORDER BY at DESC LIMIT 1")).rows;
   assert.equal(last!.seen_at, '2026-01-08T04:41:00.000Z');
   assert.equal((await db.query('SELECT 1 FROM tata_call')).rows.length, 9);

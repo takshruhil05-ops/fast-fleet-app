@@ -11,6 +11,17 @@ import { Tata, type Options } from '../lib/tata.ts';
 
 export const OWNER = { username: 'owner', password: 'made-up pass' };
 
+/** A place for backups, in memory. `broken` makes it refuse to keep them. */
+export function memoryStore() {
+  const files = new Map<string, Buffer>(), box = { files, broken: false };
+  const store: Store = {
+    put: async (name, bytes) => { if (box.broken) throw new Error('made-up trouble'); files.set(name, bytes); },
+    get: async name => files.get(name)!, list: async () => [...files.keys()], remove: async name => { files.delete(name); }
+  };
+  return { box, store };
+}
+export const addTruck = (db: Db) => db.exec("INSERT INTO truck (name, registration, fuel) VALUES ('Truck 9', 'HR00T0009', 'CNG')");
+
 /** An empty database: in memory, or on the PostgreSQL server at TEST_DATABASE_URL, to test against what the hosted app uses. */
 export async function emptyDb(): Promise<Place> {
   const server = process.env.TEST_DATABASE_URL;

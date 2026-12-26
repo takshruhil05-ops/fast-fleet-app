@@ -27,7 +27,7 @@ export function s3Store({ url, region, keyId, keySecret }: S3Settings): Store {
     let res: Response;
     try { res = await client.fetch(`${base}/${path}`, { method, body: body && new Uint8Array(body), signal: AbortSignal.timeout(120_000) }); }
     catch (e) { console.error(e); throw new Bad('The backup storage could not be reached.'); }
-    if (!res.ok) { console.error('Backup storage:', res.status, (await res.text()).slice(0, 500)); throw new Bad(`The backup storage refused (code ${res.status}).`); }
+    if (!res.ok) { console.error('Backup storage:', res.status, (await res.text()).slice(0, 500)); throw new Bad('The backup storage refused.'); }
     return Buffer.from(await res.arrayBuffer());
   }
   return {

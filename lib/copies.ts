@@ -8,6 +8,10 @@ import { dayInIndia } from './expense-rules.js';
 import { gatherHome } from './home.ts';
 import { today } from './read.ts';
 
+/** Without a truck nothing else can be entered, so there is nothing to lose. Such a copy must never replace a good one. */
+export const hasRecords = async (q: Queryable) => await countOf(q, 'truck') > 0;
+export const latestOf = (names: string[]) => names.filter(n => n.startsWith('daily/')).sort().at(-1);
+
 /** One month's profit, as the app had it when the copy was made. A restored copy must give the same. */
 export type Figure = { from: string; to: string; profit: number };
 /** The first line of the file. Each line after it is a table's name and some of its rows. `last_ids` are the numbers given out so far. */
@@ -70,6 +74,7 @@ async function unpack(copy: Buffer) {
   } catch { throw damaged; }
   if (head.app !== 'Fast Fleet') throw damaged;
   if (head.step > LAST_STEP) throw new Bad('This backup is from a newer version of Fast Fleet.');
+  if (!head.rows.truck) throw new Bad('This backup has no records.');
   return { bytes, head };
 }
 

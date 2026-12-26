@@ -34,13 +34,18 @@ Never set `FAST_FLEET_SETUP` there. The owner's login comes with the records.
 ## Moving the records and readings
 Tata allows 60 requests an hour for both apps together, and keeps no history. So the fuel app runs until the last moment.
 
+The server makes no backup until it has records, so its empty database cannot replace anything.
+
 1. On the Mac, press **Back up now** in Settings, then close Fast Fleet.
 2. Stop the app on the server. Restore the backup into its empty database: `DATABASE_URL=… DATABASE_CA="$(cat ca.crt)" node restore.ts data/backups/daily/<day>.gz`. It prints one month's profit, before and after.
-3. Stop the fuel app. Carry its readings over: `DATABASE_URL=… DATABASE_CA="$(cat ca.crt)" node carry-readings.ts`. The number found must equal added plus already here. It only reads the fuel app's data, and can be run again.
+3. Stop the fuel app. Carry its readings over: `DATABASE_URL=… DATABASE_CA="$(cat ca.crt)" node carry-readings.ts`. It says so if the numbers do not add up. It only reads the fuel app's data, and can be run again.
 4. Set the three `TATA_` settings and start the app. Settings must show a new Tata answer within 5 minutes. If Tata refuses the server, start the fuel app again at once, and add a dedicated egress IP before the next try.
-5. Press **Back up now** and **Test the backup** on the server.
+5. Check the login limit: eleven wrong passwords, each with a different made-up `do-connecting-ip` header, must still end in "Too many wrong passwords".
+6. Press **Back up now** and **Test the backup** on the server.
 
 Keep the fuel app's `data/` folder afterwards.
 
 ## After a loss
-Make a new empty database, then `node restore.ts latest` with `DATABASE_URL`, `DATABASE_CA` and the four `BACKUP_` settings. A name such as `monthly/2026-12.gz` restores an older one. It refuses a database that already has records, and one that a running app is using.
+**Keep the app stopped until the records are back.** Make a new empty database, then `node restore.ts latest` with `DATABASE_URL`, `DATABASE_CA` and the four `BACKUP_` settings. A name such as `monthly/2026-12.gz` restores an older one. It refuses a database that already has records, and one that a running app is using.
+
+The first backup afterwards replaces that day's file. S3 keeps the replaced one for 30 days: open the file in the S3 console, choose **Versions**, and download it.
