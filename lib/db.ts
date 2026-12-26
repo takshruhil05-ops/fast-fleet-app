@@ -440,7 +440,8 @@ const STEPS = [
      driver_id integer CONSTRAINT old_payment_driver_exists REFERENCES driver, -- empty when it went through the bank
      paid_on date NOT NULL
    );
-   CREATE INDEX old_payment_of ON old_payment (old_money_id);`
+   CREATE INDEX old_payment_of ON old_payment (old_money_id);`,
+  `ALTER TABLE toll ADD COLUMN processed_at timestamptz; -- when the bank took the money; empty for tolls saved before this was kept`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

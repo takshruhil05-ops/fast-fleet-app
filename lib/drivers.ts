@@ -23,7 +23,7 @@ async function driverMoves(q: Queryable) {
   const start = await startDay(q), there = new Set((await q.query<{ driver_id: number }>('SELECT driver_id FROM driver_opening')).rows.map(d => d.driver_id));
   const all = Map.groupBy((await q.query<{ driver_id: number; at: string; truck_id: number | null }>(
     `SELECT record_id AS driver_id, at, (new_values->>'truck_id')::int AS truck_id FROM change WHERE record = 'driver' AND new_values ? 'truck_id' ORDER BY id`)).rows, m => m.driver_id);
-  return new Map([...all].map(([id, history]) => [id, sinceStart(history, start, there.has(id))]));
+  return new Map([...all].map(([id, history]) => [id, sinceStart(history, start, there.has(id), [...all].filter(([other]) => other !== id).map(([, moves]) => moves))]));
 }
 
 /** Adds the salary of every month that has ended and has none yet. It gives the same result whenever it runs, so it runs before anything reads a balance,
@@ -45,11 +45,27 @@ export async function addSalaries(tx: Queryable, save: Save) {
   }
 }
 
+/** A driver given a starting balance was there from the start date. When the salary of that month was already added for fewer days, it is
+ * worked out again, unless the amount is no longer what the settings give: then a person changed it. */
+export async function fillFirstMonth(tx: Queryable, save: Save, driverId: number) {
+  const start = await startDay(tx), on = start && lastDayOf(start), months = workedMonths((await driverMoves(tx)).get(driverId) ?? [], today()).filter(m => m.on === on);
+  const saved = (await tx.query<{ id: number; truck_id: number; days: number | null; amount: number; monthly: number | null }>(
+    'SELECT s.id, s.truck_id, s.days, s.amount, k.salary AS monthly FROM salary s JOIN truck k ON k.id = s.truck_id WHERE s.driver_id = $1 AND s.earned_on = $2', [driverId, on])).rows;
+  for (const month of months) {
+    const old = saved.find(s => s.truck_id === month.truck_id);
+    if (!old || old.monthly === null || old.days === null || old.days === month.days || old.amount !== salaryFor(old.monthly, { on: month.on, days: old.days })) continue;
+    await save({ record: 'salary', id: old.id, values: { days: month.days, amount: salaryFor(old.monthly, month) }, reason: 'The driver was there from the start date' });
+  }
+}
+
+/** Salaries from before the start are in the drivers' starting balances. They stay saved, in case the start moves back. */
+const SALARY = "(SELECT * FROM salary WHERE earned_on >= coalesce((SELECT starts_on FROM opening), '-infinity')) s";
+
 /** What each truck's salaries come to between two days, building up day by day. A month that has not ended yet has no saved salary, so it goes by the settings.
  * `driverBalances` must have run, so that finished months are saved. */
 export async function salariesBetween(q: Queryable, from: string, to: string) {
   const moves = await driverMoves(q), names = new Map((await q.query<{ id: number; name: string }>('SELECT id, name FROM driver')).rows.map(d => [d.id, d.name]));
-  const saved = (await q.query<{ driver_id: number; truck_id: number; earned_on: string; amount: number }>('SELECT driver_id, truck_id, earned_on, amount FROM salary WHERE earned_on >= $1 ORDER BY id', [from])).rows;
+  const saved = (await q.query<{ driver_id: number; truck_id: number; earned_on: string; amount: number }>(`SELECT driver_id, truck_id, earned_on, amount FROM ${SALARY} WHERE earned_on >= $1 ORDER BY id`, [from])).rows;
   const now = today(), end = lastDayOf(now), rows = saved.map(s => ({ ...s, days: truckDays(moves.get(s.driver_id) ?? [], firstDayOf(s.earned_on), s.earned_on).get(s.truck_id) ?? [s.earned_on] }));
   if (now < end) {
     const monthly = new Map((await q.query<{ id: number; salary: number }>('SELECT id, salary FROM truck WHERE salary IS NOT NULL')).rows.map(t => [t.id, t.salary]));
@@ -70,7 +86,7 @@ export const driverBalances = (db: Db) => transact(db, null, 'automatic', async 
   const lines = Map.groupBy((await tx.query<Line>(
     `SELECT l.*, l.place = 7 AS old, k.name AS truck, t.from_place || ' to ' || t.to_place AS route FROM (
        SELECT 0 AS place, 'opening' AS kind, id, driver_id, as_of AS "on", owed AS amount, NULL::int AS truck_id, NULL::int AS trip_id, NULL AS what, NULL::int AS days FROM driver_opening
-       UNION ALL SELECT 1, 'salary', id, driver_id, earned_on, amount, truck_id, NULL, NULL, days FROM salary
+       UNION ALL SELECT 1, 'salary', id, driver_id, earned_on, amount, truck_id, NULL, NULL, days FROM ${SALARY}
        UNION ALL SELECT 2, 'bhatta', id, driver_id, (ended_at AT TIME ZONE 'Asia/Kolkata')::date, bhatta, truck_id, id, NULL, NULL FROM trip WHERE ended_at IS NOT NULL AND bhatta > 0
        UNION ALL SELECT 3, 'expense', e.id, p.driver_id, p.paid_on, p.amount, e.truck_id, e.trip_id, e.what, NULL FROM payment p JOIN expense e ON e.id = p.expense_id WHERE p.paid_by = 'driver' AND p.amount > 0
        UNION ALL SELECT 4, 'refill', id, driver_id, (filled_at AT TIME ZONE 'Asia/Kolkata')::date, paid_amount, truck_id, NULL, NULL, NULL FROM refill WHERE paid_by = 'driver' AND paid_amount > 0

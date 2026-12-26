@@ -154,7 +154,7 @@ function cashSheet({ page, trips, old, balances, cash }: Gathered, profitTotal: 
     const late = t.due_on ? daysSince(t.due_on) : 0;
     return late > 0 ? overdue(late) : t.due_on ? 'Not due yet' : t.stage === 'cancelled' ? 'Trip cancelled' : t.proof_sent ? 'Proof not approved' : 'Proof not sent';
   };
-  const oldOwing = old.filter(m => m.kind === 'freight' && m.left > 0), late = (on: string | null) => on && daysSince(on) > 0 ? overdue(daysSince(on)) : on ? 'Not due yet' : 'From before the start';
+  const oldOwing = old.filter(m => m.kind === 'freight' && m.left > 0), late = (on: string | null) => on && daysSince(on) > 0 ? overdue(daysSince(on)) : on ? 'Not due yet' : 'No due date';
   rows.push(...orNone([...oldOwing.map((m): Row => [text(m.name), rs(m.left), day(m.due_on, 'Not set'), text(late(m.due_on)), text(m.source)]),
     ...owing.map((t): Row => [text(route(t)), rs(t.due), day(t.due_on, 'Not set'), text(dueState(t)), text(t.source), text(trucks.get(t.truck_id)!), cell('number', t.id)])], 'Nothing'));
   rows.push(totalRow('Total still due', { paise: add(owing, t => t.due) + add(oldOwing, m => m.left), column: 'B', top: dueTop }));

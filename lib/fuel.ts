@@ -207,17 +207,16 @@ async function itemsOf(q: Queryable, records: Records, readAt: string | null): P
   const enterBill = (at: string | number): [string, string] => ['Enter the bill', `/fuel?${new URLSearchParams({ bill: String(truck_id), at: new Date(at).toISOString() })}`];
   const opened = truck.fuel === 'CNG' ? 'Possible cause: closed cylinder opened.' : 'Possible cause: refill missing.';
 
-  const opens = await startDay(q), soon = opens !== null && opens > today(), old = Boolean(start && opens && start.at < startOf(opens));
-  // Before a start date that is still to come, there is nothing to read yet.
-  if (soon && (!start || old)) { /* asked for on the day */ }
-  else if (!start || old) add({ kind: 'start', key: [truck_id], group: 2, stops: true, trip_ids: trips.slice(0, 1).map(t => t.id), from: trips[0]?.started_at ?? refills[0]?.filled_at ?? today(), when: '', text: old ? `Starting fuel and odometer are from before ${sayDay(opens!)}.` : 'Starting fuel and odometer missing.', fix: ['Enter starting fuel', `/fuel?start=${truck_id}`] });
+  const opens = await startDay(q), stale = Boolean(start && opens && start.at < startOf(opens)), missing = !start || stale;
+  // Before a start date that is still to come, there is nothing to read yet: it is asked for on the day.
+  if (missing) { if (!opens || opens <= today()) add({ kind: 'start', key: [truck_id], group: 2, stops: true, trip_ids: trips.slice(0, 1).map(t => t.id), from: trips[0]?.started_at ?? refills[0]?.filled_at ?? today(), when: '', text: stale ? `Starting fuel and odometer are from before ${sayDay(opens!)}.` : 'Starting fuel and odometer missing.', fix: ['Enter starting fuel', `/fuel?start=${truck_id}`] }); }
   else if (result && result.shortSince) {
     const left = balanceOf(start, result).left.quantity;
     add({ kind: 'short', key: [truck_id], figures: [result.shortSince], group: 2, from: start.at, when: '', text: `${left <= -100 ? `${said(-left)} more` : 'More'} fuel used than the tank had. Possible cause: refill missing or rough mileage too low.`, fix: ['Open Fuel', '/fuel'] });
   }
 
-  const seen = start && !old && result ? startSeen(start, result, truck.full_tank_milli) : null, kg = (milli: number) => Math.round(milli / 1000);
-  if (seen !== null) add({ kind: 'start-fuel', key: [truck_id], figures: [kg(seen), kg(start!.quantity_milli)], group: 2, from: start!.at, when: '', text: `Starting fuel looks like ${said(kg(seen) * 1000)}, not ${said(start!.quantity_milli)}.`, fix: ['Correct starting fuel', `/fuel?start=${truck_id}&fuel=${kg(seen)}`] });
+  const seen = start && !stale && result ? startSeen(start, result, truck.full_tank_milli) : null, whole = (milli: number) => Math.round(milli / 1000);
+  if (seen !== null) add({ kind: 'start-fuel', key: [truck_id], figures: [whole(seen), whole(start!.quantity_milli)], group: 2, from: start!.at, when: '', text: `Starting fuel looks like ${said(whole(seen) * 1000)}, not ${said(start!.quantity_milli)}.`, fix: ['Correct starting fuel', `/fuel?start=${truck_id}&fuel=${whole(seen)}`] });
 
   const doubtful = new Set<number>(); // rises found as refills that are more likely a cylinder being opened
   if (gauge) {

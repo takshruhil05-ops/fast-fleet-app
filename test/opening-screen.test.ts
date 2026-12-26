@@ -92,4 +92,20 @@ screenTest('the owner enters the starting figures, collects old freight and sees
   await form.getByText('Old freight received').waitFor();
   await form.getByText('In ₹7,000, out ₹2,000').waitFor();
   await look('opening-cash');
+
+  // Money written off by mistake can be taken back.
+  await page.goto(`${url}/trips`);
+  await page.getByRole('button', { name: /Town X to Town Y/ }).click();
+  await button('Will never come').click();
+  await form.getByLabel('Reason').fill('Wet bags');
+  await button('Save').click();
+  await page.getByText('Nothing due.').waitFor();
+  await page.goto(`${url}/settings`);
+  await fold('Old freight').click();
+  await card.getByRole('button', { name: /Town X to Town Y/ }).click();
+  await button('Edit').click();
+  await form.getByLabel('Will never come').fill('0');
+  await look('opening-write-off');
+  await button('Save').click();
+  await card.getByRole('button', { name: /Town X to Town Y.*₹5,000/ }).waitFor();
 });

@@ -1,9 +1,9 @@
 // Freight and bills from before the records began that were still unpaid, and the money that has moved for them since. It is cash only: never profit, and never a cost.
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
-import { sum } from './expense-rules.js';
+import { leftToPay, sum } from './expense-rules.js';
 import type { Person } from './people.ts';
-import { needMoney, readDay, readId, readReason, rupees, text, today, type Input } from './read.ts';
+import { needMoney, readMoney, readDay, readId, readReason, rupees, text, today, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact } from './records.ts';
 import { startDay } from './start-date.ts';
 import { SOURCES } from './trip-money.js';
@@ -17,7 +17,7 @@ export async function loadOldMoney(q: Queryable) {
   const payments = Map.groupBy((await q.query<OldPayment>('SELECT * FROM old_payment ORDER BY paid_on, id')).rows, p => p.old_money_id);
   return rows.map(m => {
     const paid = payments.get(m.id) ?? [];
-    return { ...m, name: m.what ?? m.source!, payments: paid.map(p => ({ ...p, version: latest('old_payment', p.id) })), left: m.amount - m.written_off - sum(paid), version: latest('old_money', m.id) };
+    return { ...m, name: m.what ?? m.source!, payments: paid.map(p => ({ ...p, version: latest('old_payment', p.id) })), left: leftToPay(m.amount - m.written_off, paid), version: latest('old_money', m.id) };
   });
 }
 async function oneOf(q: Queryable, id: number | null) {
@@ -35,9 +35,12 @@ export const saveOldMoney = (db: Db, person: Person, input: Input, id?: number) 
   const source = kind === 'freight' ? SOURCES.find(s => s === input.source) ?? null : null, what = text(input.what).slice(0, 200) || null;
   if (kind === 'freight' && !source) throw new Bad('Choose FR8, Raaho or Transporter.');
   if (kind === 'bill' && !what) throw new Bad('Enter what the bill is for.');
-  const amount = needMoney(input.amount, 'the unpaid amount'), settled = old ? old.amount - old.left : 0;
+  // Money that was written off may still come, so the write-off can be lowered.
+  const written_off = old?.written_off && input.writtenOff !== undefined ? readMoney(input.writtenOff, 'the amount that will never come') ?? 0 : old?.written_off ?? 0;
+  if (old && written_off > old.written_off) throw new Bad(`It cannot be more than ${rupees(old.written_off)}.`);
+  const amount = needMoney(input.amount, 'the unpaid amount'), settled = old ? sum(old.payments) + written_off : 0;
   if (amount < settled) throw new Bad(`${rupees(settled)} ${kind === 'freight' ? 'has already come or was written off' : 'is already paid'}. Correct that first.`);
-  return save({ record: 'old_money', id, values: { kind, what, source, amount, due_on: readDay(input.dueOn, 'the money is due', { future: true }) }, reason: readReason(input) });
+  return save({ record: 'old_money', id, values: { kind, what, source, amount, due_on: readDay(input.dueOn, 'the money is due', { future: true }), written_off, write_off_reason: written_off ? old!.write_off_reason : null }, reason: readReason(input) });
 });
 
 /** What is left of an old load will never come. No profit changes. */

@@ -6,7 +6,7 @@ import { tollsUntil } from './trip-money.js';
 /** 'unclear' is a row with unfamiliar wording. A person says whether it is a toll, a refund, or not a cost. */
 export type StatementRow = {
   kind: 'toll' | 'adjustment' | 'top_up' | 'unclear';
-  bankId: string; vehicle: string | null; tag: string | null; at: string; plaza: string | null; wording: string; amount: number;
+  bankId: string; vehicle: string | null; tag: string | null; at: string; /** When the bank took the money. */ processed: string; plaza: string | null; wording: string; amount: number;
 };
 /** Moving money from the pool to a tag comes with every toll and is never a cost, so those rows are left out. */
 const KINDS: Record<string, StatementRow['kind'] | 'transfer'> = {
@@ -54,7 +54,7 @@ export function readStatement(csv: string) {
     times.push(processed ?? at);
     const wording = cell('Activity') ?? 'No wording', known = KINDS[wording.toLowerCase()], amount = known === 'top_up' ? topUp : toll;
     if (known === 'transfer') return;
-    const row = { bankId, vehicle: cell('Vehicle Number')?.toUpperCase().replace(/[ -]/g, '') ?? null, tag: cell('Tag ID'), at, plaza: cell('Plaza Name'), wording };
+    const row = { bankId, vehicle: cell('Vehicle Number')?.toUpperCase().replace(/[ -]/g, '') ?? null, tag: cell('Tag ID'), at, processed: processed ?? at, plaza: cell('Plaza Name'), wording };
     // A known wording without its usual amount is as unfamiliar as a new wording.
     rows.push(known && amount && (known === 'top_up' || row.vehicle && row.tag) ? { ...row, kind: known, amount } : { ...row, kind: 'unclear', amount: Math.max(...amounts) });
   });
@@ -66,6 +66,10 @@ export function readStatement(csv: string) {
 export type TollKind = 'toll' | 'adjustment' | 'refund' | 'unclear' | 'ignored';
 /** What a row does to costs. An unfamiliar row counts for nothing until someone says what it is. */
 export const COST_SIGN: Record<TollKind, 1 | -1 | 0> = { toll: 1, adjustment: 1, refund: -1, unclear: 0, ignored: 0 };
+
+/** What is left in FASTag: the balance at the start, with the money added and the tolls taken since. Unknown until the starting balance is entered.
+ * @param topUps and `tolls` are totals */
+export const fastagBalance = (opening: number | null, topUps: number, tolls: number) => opening === null ? null : opening + topUps - tolls;
 
 /** Why a toll needs a person: it is close to a trip change, on no trip, or the trips changed since someone settled it. */
 export type Check = 'change' | 'none' | 'moved';

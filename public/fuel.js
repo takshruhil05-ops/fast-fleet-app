@@ -82,7 +82,7 @@ export async function fuelPage() {
     openForm({
       title: `Starting fuel, ${truck.name}`,
       fields: [
-        time('When', 'at', localTime(start?.at ?? first?.started_at ?? Date.now())), el('p', { className: 'mute' }, startsOn ? `When it first unloaded on or after ${shortDay(startsOn)}, or 12:00 am that day if it was empty.` : 'Trips and refills count from this time.'),
+        time('When', 'at', localTime(start?.at ?? first?.started_at ?? Date.now())), el('p', { className: 'mute' }, startsOn ? `First unloading from ${shortDay(startsOn)}. If empty, 12:00 am that day.` : 'Trips and refills count from this time.'),
         tata && el('p', { className: 'mute' }, 'Blank odometer, fuel or mileage uses Tata.'),
         odometerField(start?.odometer_km, 'Odometer in km'), full, quantity, moneyField(`Last price per ${one}`, 'price', typed(start?.price)),
         quantityField(`Rough mileage in km per ${one}`, 'mileage', start ? plain(start.rough_m_per_unit) : ''),

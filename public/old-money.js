@@ -33,7 +33,8 @@ export function oldMoney(store, drivers) {
       fields: [
         kind === 'freight' && choiceField('Load from', 'source', SOURCES.map(s => [s, s]), m?.source),
         textField(words.what, 'what', m?.what ?? '', { maxLength: 200, ...(kind === 'freight' && { placeholder: 'Such as Delhi to Jaipur' }) }),
-        moneyField('Unpaid at the start', 'amount', typed(m?.amount)), dayField('Due on (optional)', 'dueOn', m?.due_on, { max: '' }), m && reasonField()
+        moneyField('Unpaid at the start', 'amount', typed(m?.amount)), dayField('Due on (optional)', 'dueOn', m?.due_on, { max: '' }),
+        m?.written_off && moneyField('Will never come', 'writtenOff', typed(m.written_off)), m && reasonField()
       ],
       extra: m && underForm(deleteButton(`${words.title.toLowerCase()}, ${rupees(m.amount)}`, `/api/old-money/${m.id}`, store, m.payments.length ? 'Also deletes its payments.' : ''), historyOf(`/api/old-money/${m.id}`, m, (key, value) => ({
         kind: () => ['Kind', WORDS[value].title], what: () => [kind === 'freight' ? 'Load' : 'What for', value ?? 'not set'], source: () => ['Load from', value ?? 'none'], amount: () => ['Unpaid at the start', rupees(value)], due_on: () => ['Due on', value ? shortDay(value) : 'not set'],

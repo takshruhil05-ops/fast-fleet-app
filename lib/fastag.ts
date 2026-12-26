@@ -2,13 +2,13 @@
 import { Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { loadTripList } from './expenses.ts';
-import { COST_SIGN, isBefore, matchToll, readStatement, settle, tripsAround, updatePlace, type Check, type Place, type Span, type TollKind } from './fastag-rules.ts';
+import { COST_SIGN, fastagBalance, isBefore, matchToll, readStatement, settle, tripsAround, updatePlace, type Check, type Place, type Span, type TollKind } from './fastag-rules.ts';
 import { loadLimits } from './limits.ts';
 import type { Person } from './people.ts';
 import { readId, readReason, rupees, text, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact, type Save, type Values } from './records.ts';
 import { reviewItem, type Item } from './review-items.ts';
-import { TRUCK_BEGINS, truckBegins } from './start-date.ts';
+import { START_AT, TRUCK_BEGINS, truckBegins } from './start-date.ts';
 
 const NO_TRUCK = 'That truck was not found.', NO_TOLL = 'That toll was not found.', NO_TAG = 'That tag was not found.';
 type Tag = { id: number; tag: string; vehicle: string; truck_id: number | null; outside: boolean; removed: boolean };
@@ -24,7 +24,7 @@ const PLACE_OPEN = `${COUNTS} AND truck_id IS NOT NULL AND to_check IS NOT NULL`
 /** From before the truck's records begin. */
 const BEFORE = `EXISTS (SELECT 1 FROM ${TRUCK_BEGINS} b WHERE b.truck_id = toll.truck_id AND toll.at < b.at)`;
 /** Of a toll or top-up: already in the FASTag balance that the owner entered for the start. */
-const IN_BALANCE = "(at < (SELECT starts_on::timestamp AT TIME ZONE 'Asia/Kolkata' FROM opening))";
+const IN_BALANCE = `(at < ${START_AT})`;
 const SHOWN = `id, fastag_id, kind, unfamiliar, wording, at, plaza, amount, ${COST} AS cost, truck_id, trip_id, auto_trip_id, to_check, settled, ${BEFORE} AS before_start,
   (SELECT max(c.id) FROM change c WHERE c.record = 'toll' AND c.record_id = toll.id) AS version`;
 
@@ -113,12 +113,12 @@ export const uploadStatement = (db: Db, person: Person, input: Input) => transac
 
   const added = { tolls: 0, topUps: 0, unclear: 0 }, changed = new Set<number>();
   let skipped = 0;
-  for (const { kind, bankId, vehicle, tag, at, plaza, wording, amount } of rows) {
+  for (const { kind, bankId, vehicle, tag, at, processed, plaza, wording, amount } of rows) {
     if (known.has(bankId)) { skipped++; continue; }
     known.add(bankId);
     if (kind === 'top_up') { await save({ record: 'top_up', values: { bank_id: bankId, at, amount } }); added.topUps++; continue; }
     const owner = tag && vehicle ? await tagOf(tag, vehicle) : null, truckId = owner?.truck_id ?? null;
-    await save({ record: 'toll', values: { bank_id: bankId, fastag_id: owner?.id ?? null, kind, unfamiliar: kind === 'unclear', wording, at, plaza, amount, ...placeByTime(truckId, at, trips.get(truckId!) ?? [], tollMinutes) } });
+    await save({ record: 'toll', values: { bank_id: bankId, fastag_id: owner?.id ?? null, kind, unfamiliar: kind === 'unclear', wording, at, processed_at: processed, plaza, amount, ...placeByTime(truckId, at, trips.get(truckId!) ?? [], tollMinutes) } });
     added[kind === 'unclear' ? 'unclear' : 'tolls']++;
     if (truckId) changed.add(truckId);
   }
@@ -265,6 +265,9 @@ export const listTolls = async (db: Db, owner: 'trip' | 'truck' | 'tag' | 'toll'
 
 export const fastagPage = async (db: Db) => {
   const rows = async (sql: string) => (await db.query(sql)).rows;
+  // The balance goes by when the bank took the money: a truck may have passed the day before the start.
+  const held = (await db.query<{ opening: number | null; top_ups: number; tolls: number }>(`SELECT fastag_balance AS opening, (SELECT coalesce(sum(amount), 0)::int FROM top_up WHERE at >= ${START_AT}) AS top_ups,
+    (SELECT coalesce(sum(${COST}), 0)::int FROM toll WHERE coalesce(processed_at, at) >= ${START_AT}) AS tolls FROM opening`)).rows[0];
   const toCheck = (await db.query<Toll>(`SELECT ${SHOWN} FROM toll WHERE kind = 'unclear' OR (${PLACE_OPEN}) ORDER BY at, id`)).rows, trips = (await loadTripList(db)).reverse();
   return {
     /** The tolls to settle, by id. Those in one group are one question. */
@@ -274,7 +277,7 @@ export const fastagPage = async (db: Db) => {
     notCosts: await rows(`SELECT ${SHOWN} FROM toll WHERE kind = 'ignored' ORDER BY at DESC, id DESC`),
     topUps: (await rows('SELECT count(*)::int AS count, coalesce(sum(amount), 0) AS total FROM top_up'))[0],
     /** What is left in FASTag by the uploaded statements. Empty until the starting balance is entered. */
-    balance: (await db.query<{ balance: number | null }>(`SELECT (fastag_balance + (SELECT coalesce(sum(amount), 0) FROM top_up WHERE NOT ${IN_BALANCE}) - (SELECT coalesce(sum(${COST}), 0) FROM toll WHERE NOT ${IN_BALANCE}))::int AS balance FROM opening`)).rows[0]?.balance ?? null,
+    balance: held ? fastagBalance(held.opening, held.top_ups, held.tolls) : null,
     totals: await rows(`SELECT truck_id, trip_id, before_start, count(*)::int AS count, sum(cost) AS total FROM (SELECT truck_id, trip_id, ${COST} AS cost, ${BEFORE} AS before_start FROM toll WHERE ${COUNTS} AND truck_id IS NOT NULL) x GROUP BY truck_id, trip_id, before_start`),
     tags: await rows(`SELECT f.*, (SELECT max(c.id) FROM change c WHERE c.record = 'fastag' AND c.record_id = f.id) AS version, count(x.id)::int AS count, coalesce(sum(x.cost), 0) AS total FROM fastag f
       LEFT JOIN (SELECT id, fastag_id, ${COST} AS cost FROM toll WHERE ${COUNTS}) x ON x.fastag_id = f.id GROUP BY f.id ORDER BY f.vehicle, f.id`),

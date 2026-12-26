@@ -21,8 +21,8 @@ export function openingCard(store) {
       row(shortDay(start), [data.fastag_balance === null ? soon ? null : warn('FASTag balance not entered') : `FASTag balance ${rupees(data.fastag_balance)}`], edit(), editStart),
       fold('trucks', 'Trucks', missing(trucks.filter(t => !t.entered)), String(trucks.length), trucks.map(t => row(t.name, t.entered ? [`From ${dateTime(t.at)}`, `${kilometres(t.odometer_km)}, ${amountOf(t.quantity_milli, t.fuel)}`] : [soon ? `Enter from ${shortDay(start)}` : warn('Not entered')],
         soon ? '' : edit(), () => { if (!soon) location.href = `/fuel?start=${t.id}`; }))),
-      fold('drivers', 'Driver balances', missing(drivers.filter(d => d.owed === null)), String(drivers.length), drivers.map(d => row(d.name, [d.owed === null ? soon ? null : warn('Not entered') : `${d.owed < 0 ? 'Driver owes you' : 'Owed to driver'}, ${shortDay(d.as_of)}`],
-        d.owed === null ? edit() : rupees(Math.abs(d.owed)), () => editDriver(d)))),
+      fold('drivers', 'Driver balances', missing(drivers.filter(d => !d.entered && d.truck_id)), String(drivers.length), drivers.map(d => row(d.name, [!d.entered ? soon ? `Enter from ${shortDay(start)}` : d.truck_id ? warn('Not entered') : 'No truck' : `${d.owed < 0 ? 'Driver owes you' : 'Owed to driver'}, ${shortDay(d.as_of)}`],
+        soon ? '' : d.entered ? rupees(Math.abs(d.owed)) : edit(), () => { if (!soon) editDriver(d); }))),
       money('freight', 'Old freight to receive'), money('bill', 'Old bills to pay'),
       el('div', { className: 'pad' }, el('a', { className: 'button', href: '/expenses#monthly' }, 'Insurance, permits and loans')));
   }
@@ -41,8 +41,8 @@ export function openingCard(store) {
   function editDriver(d) {
     openForm({
       title: `Starting balance, ${d.name}`,
-      fields: [moneyField('Balance after the old trip\'s diary is settled', 'amount', typedOrZero(d.owed === null ? null : Math.abs(d.owed))), choiceField('Who owes it?', 'side', [['owed', 'You owe driver'], ['holds', 'Driver owes you']], d.owed === null ? undefined : d.owed < 0 ? 'holds' : 'owed'),
-        dayField('Settled on', 'asOf', d.as_of ?? data.starts_on), d.owed !== null && reasonField()],
+      fields: [moneyField('Balance after the old trip', 'amount', typedOrZero(d.owed === null ? null : Math.abs(d.owed))), choiceField('Who owes it?', 'side', [['owed', 'You owe driver'], ['holds', 'Driver owes you']], d.owed === null ? undefined : d.owed < 0 ? 'holds' : 'owed'),
+        dayField('Settled on', 'asOf', d.entered ? d.as_of : data.starts_on), d.owed !== null && reasonField()],
       extra: d.owed !== null && historyOf(`/api/drivers/${d.id}/opening`, d, (key, value) => ({ driver_id: () => ['Driver', d.name], owed: () => [value < 0 ? 'Driver owed you' : 'Owed to driver', rupees(Math.abs(value))], as_of: () => ['Settled on', shortDay(value)] })[key]()),
       save: values => store('PUT', `/api/drivers/${d.id}/opening`, { ...values, version: d.owed === null ? undefined : d.version }, `Starting balance saved for ${d.name}.`)
     });

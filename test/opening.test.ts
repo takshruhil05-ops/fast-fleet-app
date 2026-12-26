@@ -266,3 +266,82 @@ test('the Excel file holds the starting figures and still matches', async t => {
   assert.equal(calculate(book, 'Cash and money due', `C${sheet.find('Money in minus money out')}`), 'Matches');
   assert.ok(book.get('Profit and loss')!.rows.some(r => r?.[0] === 'First month, incomplete'));
 });
+
+test('a start date is refused while a trip began before its truck\'s starting fuel', async t => {
+  const owner = await loggedIn(t);
+  await ok(owner.post('/api/trucks', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', fullTank: '90' }));
+  await ok(owner.post('/api/trips', { ...LOAD, startedAt: '2026-01-03T18:00' }));
+  await ok(owner.put('/api/trucks/1/fuel-start', { ...START, at: '2026-01-05T08:00' }));
+  await refused(owner.put('/api/opening', { startsOn: '2026-01-01' }), /Town A to Town B began before Truck 1's starting fuel/);
+  await ok(owner.put('/api/trucks/1/fuel-start', START));
+  await ok(owner.put('/api/opening', { startsOn: '2026-01-01' }));
+});
+
+test('the start can slip to a later month, and driver balances are then asked for again', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-20T06:00:00Z') });
+  const owner = await started(t), driver = async () => (await ok(owner.get('/api/opening'))).drivers[0];
+  await ok(owner.put('/api/drivers/1/opening', { amount: '3000', side: 'owed' }));
+  assert.equal((await driver()).entered, true);
+  await ok(owner.put('/api/opening', { startsOn: '2026-02-01' }));
+  assert.equal((await driver()).entered, false);
+  t.mock.timers.setTime(Date.parse('2026-02-02T06:00:00Z'));
+  await ok(owner.post('/api/login', { username: 'owner', password: 'made-up pass' }));
+  await ok(owner.put('/api/drivers/1/opening', { amount: '4000', side: 'owed' }));
+  assert.deepEqual(await driver().then(d => [d.entered, d.as_of, d.owed]), [true, '2026-02-01', 4000_00]);
+});
+
+test('a driver hired in the first month earns only from then, and a late balance still gives the full month', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2025-12-20T04:00:00Z') });
+  const owner = await loggedIn(t), at = async (time: string) => { t.mock.timers.setTime(Date.parse(time)); await ok(owner.post('/api/login', { username: 'owner', password: 'made-up pass' })); };
+  for (const n of [1, 2]) await ok(owner.post('/api/trucks', { name: `Truck ${n}`, registration: `HR00T000${n}`, fuel: 'CNG', salary: '31000' }));
+  await ok(owner.post('/api/drivers', { name: 'Driver A', truckId: '1' }));
+  await at('2026-01-10T06:00:00Z');
+  await ok(owner.put('/api/opening', { startsOn: '2026-01-01' }));
+  await ok(owner.post('/api/drivers', { name: 'Driver C', truckId: '2' })); // there from the start, typed in late
+  await at('2026-01-20T06:00:00Z');
+  await ok(owner.put('/api/drivers/1', { name: 'Driver A', truckId: '' }));
+  await ok(owner.post('/api/drivers', { name: 'Driver B', truckId: '1' }));
+  await ok(owner.put('/api/drivers/3/opening', { amount: '0' }));
+  await at('2026-02-01T06:00:00Z');
+  const balances = async () => new Map((await ok(owner.get('/api/driver-balances'))).drivers.map((d: any) => [d.name, d.balance]));
+  assert.equal((await balances()).get('Driver C'), 22000_00);
+  await ok(owner.put('/api/drivers/2/opening', { amount: '0' }));
+  const all = await balances();
+  assert.equal(all.get('Driver C'), 31000_00);
+  assert.deepEqual([all.get('Driver A'), all.get('Driver B')], [20000_00, 12000_00]); // both are paid for the 20th, the day they changed over
+  // A driver who left the truck can still be given a balance.
+  assert.ok((await ok(owner.get('/api/opening'))).drivers.some((d: any) => d.name === 'Driver A'));
+});
+
+test('a salary changed by hand survives moving the start date forward and back', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2025-12-01T04:00:00Z') });
+  const owner = await loggedIn(t);
+  await ok(owner.post('/api/trucks', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', salary: '31000' }));
+  await ok(owner.post('/api/drivers', { name: 'Driver A', truckId: '1' }));
+  t.mock.timers.setTime(Date.parse('2026-01-04T06:00:00Z'));
+  await ok(owner.post('/api/login', { username: 'owner', password: 'made-up pass' }));
+  const driver = async () => (await ok(owner.get('/api/driver-balances'))).drivers[0];
+  await ok(owner.put(`/api/salaries/${(await driver()).lines[0].id}`, { amount: '20000' }));
+  await ok(owner.put('/api/opening', { startsOn: '2026-01-01' }));
+  assert.equal((await driver()).balance, 0);
+  await ok(owner.put('/api/opening', { startsOn: '2025-12-01' }));
+  assert.equal((await driver()).balance, 20000_00);
+});
+
+test('a toll the bank took after the start lowers the FASTag balance, though the truck passed before', async t => {
+  const owner = await started(t);
+  await ok(owner.post('/api/statements', { csv: statement(toll({ at: '31-12-2025 22:00:00', processed: '02-01-2026 09:00:00', id: '1', amount: 700 }), toll({ at: '30-12-2025 22:00:00', id: '2', amount: 300 })) }));
+  assert.equal((await ok(owner.get('/api/fastag'))).balance, 4300_00);
+  await cash(owner, '2026-01-01', '2026-01-31');
+});
+
+test('money that was written off can still come', async t => {
+  const owner = await started(t);
+  await ok(owner.post('/api/old-money', FREIGHT));
+  await ok(owner.post('/api/old-money/1/write-off', { why: 'Wet bags' }));
+  await refused(owner.put('/api/old-money/1', { ...FREIGHT, writtenOff: '12001' }), /more than/);
+  await ok(owner.put('/api/old-money/1', { ...FREIGHT, writtenOff: '0' }));
+  const [load] = (await ok(owner.get('/api/trips'))).old;
+  assert.deepEqual([load.left, load.write_off_reason], [12000_00, null]);
+  await ok(owner.post('/api/old-payments', { oldMoneyId: '1', amount: '12000', by: 'bank', paidOn: '2026-01-12' }));
+});
