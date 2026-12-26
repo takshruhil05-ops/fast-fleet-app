@@ -3,18 +3,22 @@
 Trip and truck profit for one trucking business. What it does is decided in `../02-Build Spec.md`; how it is built in `../docs/how-to-build.md`.
 
 ## Start
-Double-click `start.command` and keep its window open. The page opens at http://localhost:4320. The first time, it asks you to create the owner login.
+Open **Fast Fleet** in Applications. `mac/build.command` puts it there, and replaces it after a change to the code: quit the app first. The first time, it asks you to create the owner login.
 
-The older fuel app in `../fuel-app` keeps running on port 4310. The two share nothing.
+Closing the window leaves the app running, so it goes on reading Tata; click its icon in the Dock to see it again. Quitting stops the readings. **Fast Fleet > Open When Mac Starts** opens it by itself.
+
+The older fuel app in `../fuel-app` runs on port 4310 until its readings are moved: see `HOSTING.md`.
 
 To try the Tata screens and Needs review with made-up trucks, double-click `try-tata.command`. It opens http://127.0.0.1:4330/try already logged in, saves nothing, and never contacts the real Tata.
 
 To check trips by hand without touching the real records, double-click `test-copy.command`. It opens http://127.0.0.1:4321, marked "Test copy", keeps its records in `data/test-copy`, and never asks Tata.
 
 ## Data
-Everything is in `data/`, which never goes into git (`data/db-photos`, if it is there, is left from when the app kept photos). A backup is made each night into `data/backups`, but that is on this same Mac, so do not rely on it for real records until the app is on the server. There is no "forgot password" screen yet.
+The Mac app keeps its records in `~/Library/Application Support/Fast Fleet/db`, and a backup each night in `db-backups` beside it (**File > Show Backups**). Started with `npm start`, the app uses `data/` here instead, which never goes into git and holds only old trial records. The backup is on this same Mac, so do not rely on it for real records until the app is on the server. There is no "forgot password" screen yet.
 
 ## For builders
+- The Mac app: `mac/main.swift` shows the pages in a window and runs `server.ts` with a Node of its own, both inside the bundle. The server stops when that app is gone (`FAST_FLEET_WINDOW=1`), and is started again if it stops by itself. What the server says goes to `~/Library/Logs/Fast Fleet.log`. It is signed for this Mac only.
+- To try a build without touching the real records, put it elsewhere (`mac/build.command <folder>`) and start `Contents/MacOS/Fast Fleet` with `FAST_FLEET_TEST_COPY=1`, `PORT` and `FAST_FLEET_DATA`.
 - `npm test` checks types and runs every test. A new machine first needs `npm ci` and `npx playwright install chromium --only-shell`.
 - Turn on the commit check in a new copy: `git config core.hooksPath .githooks`. It blocks private data, then runs `npm test`. Made-up truck numbers use district 00, such as `HR00T0001`.
 - `test/screens.ts` is the shared script for screens: `screenTest(name, ...)` runs once at phone and once at computer size, and `look('name')` saves a picture in `screenshots/`.

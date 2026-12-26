@@ -37,7 +37,7 @@ Tata allows 60 requests an hour for both apps together, and keeps no history. So
 The server makes no backup until it has records, so its empty database cannot replace anything.
 
 1. On the Mac, press **Back up now** in Settings, then close Fast Fleet.
-2. Stop the app on the server. Restore the backup into its empty database: `DATABASE_URL=… DATABASE_CA="$(cat ca.crt)" node restore.ts data/backups/daily/<day>.gz`. It prints one month's profit, before and after.
+2. Stop the app on the server. Restore the backup into its empty database: `DATABASE_URL=… DATABASE_CA="$(cat ca.crt)" node restore.ts ~/Library/Application\ Support/Fast\ Fleet/db-backups/daily/<day>.gz`. It prints one month's profit, before and after.
 3. Stop the fuel app. Carry its readings over: `DATABASE_URL=… DATABASE_CA="$(cat ca.crt)" node carry-readings.ts`. It says so if the numbers do not add up. It only reads the fuel app's data, and can be run again.
 4. Set the three `TATA_` settings and start the app. Settings must show a new Tata answer within 5 minutes. If Tata refuses the server, start the fuel app again at once, and add a dedicated egress IP before the next try.
 5. Check the login limit: eleven wrong passwords, each with a different made-up `do-connecting-ip` header, must still end in "Too many wrong passwords".
@@ -49,7 +49,7 @@ Keep the fuel app's `data/` folder afterwards.
 Run these in the `app` folder. Do it before the trucks' starting figures are entered: an odometer or fuel left blank there is filled in from the readings.
 
 1. Close Fast Fleet, then stop the fuel app.
-2. `FAST_FLEET_DATA="$PWD/data/db" node carry-readings.ts`. If it says the numbers do not add up, start the fuel app again.
+2. `FAST_FLEET_DATA="$HOME/Library/Application Support/Fast Fleet/db" node carry-readings.ts`. If it says the numbers do not add up, start the fuel app again.
 3. Open Fast Fleet and connect Tata in Settings. A new answer must show within 5 minutes; if not, start the fuel app again.
 
 ## After a loss

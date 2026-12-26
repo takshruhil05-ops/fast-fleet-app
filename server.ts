@@ -36,11 +36,17 @@ console.log(hosted ? 'Fast Fleet is running.' : `Fast Fleet is running: ${url}`)
 void tata.start();
 backups.start();
 
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, async () => {
+let stopping = false;
+async function stop() {
+  if (stopping) return;
+  stopping = true;
   holder.close();
   holder.closeAllConnections();
   await tata.stop();
   await backups.stop();
   await db.close();
   process.exit(0);
-});
+}
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, stop);
+// The Mac app holds the other end of this. It closes when that app is gone, also after a crash.
+if (process.env.FAST_FLEET_WINDOW === '1') process.stdin.on('end', stop).resume();
