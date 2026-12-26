@@ -1,6 +1,7 @@
 import { dayInIndia, groupExpenses, leftToPay, leftWithout, sum } from './expense-rules.js';
 import { costsCard } from './costs.js';
 import { driversCard } from './drivers.js';
+import { oldMoney } from './old-money.js';
 import { fastagCard } from './fastag.js';
 import { api, box, choiceField, count, dayField, deleteButton, driverField, el, firstFew, folder, historyOf, moneyField, moreFields, openDetails, openForm, PAID_BY, paidByFields, paiseIn, reasonField, route, row, rupees, saver, selectField, shortDay, textField, tickField, today, typed, underForm, warn } from './page.js';
 
@@ -12,7 +13,8 @@ export async function expensesPage() {
   const perGroup = make => ({ trip: make(), truck: make(), other: make() }), boxes = perGroup(() => el('div')), totals = perGroup(() => el('b'));
   const badges = { fastag: el('span', { className: 'badge', role: 'img' }), drivers: el('span', { className: 'badge', role: 'img' }) };
   const billsBox = el('div'), billsTotal = el('b');
-  let data = { expenses: [], trips: [], trucks: [], drivers: [] };
+  let data = { expenses: [], trips: [], trucks: [], drivers: [], old: [] };
+  const oldBills = oldMoney(store, () => data.drivers);
   const nameOf = (list, id, none) => id == null ? none : list.find(x => x.id === id)?.name ?? 'unknown';
   const truckName = id => nameOf(data.trucks, id, 'no truck'), driverName = id => nameOf(data.drivers, id, 'no driver');
   const tripOf = id => data.trips.find(t => t.id === id);
@@ -23,10 +25,10 @@ export async function expensesPage() {
   async function refresh() {
     [data] = await Promise.all([api('GET', '/api/expenses'), fastag.refresh(), driverMoney.refresh()]);
     monthly.refresh(data);
-    const bills = data.expenses.filter(e => e.left > 0);
-    billsTotal.textContent = rupees(sum(bills.map(e => ({ amount: e.left }))));
-    billsBox.replaceChildren(...firstFew(bills.map(e => row(e.what, [`${place(e)}, ${shortDay(e.spent_on)}`, `Full bill ${rupees(e.amount)}`], rupees(e.left), () => details(e)))));
-    if (!bills.length) billsBox.append(el('p', { className: 'pad mute' }, 'No bills to pay.'));
+    const bills = data.expenses.filter(e => e.left > 0), old = data.old.filter(m => m.left > 0);
+    billsTotal.textContent = rupees(sum([...bills, ...old].map(e => ({ amount: e.left }))));
+    billsBox.replaceChildren(...firstFew([...old.map(m => row(m.name, ['Old bill', m.due_on && `Due ${shortDay(m.due_on)}`], rupees(m.left), () => oldBills.details(m))), ...bills.map(e => row(e.what, [`${place(e)}, ${shortDay(e.spent_on)}`, `Full bill ${rupees(e.amount)}`], rupees(e.left), () => details(e)))]));
+    if (!bills.length && !old.length) billsBox.append(el('p', { className: 'pad mute' }, 'No bills to pay.'));
 
     const { trip, truck, other } = groupExpenses(data.expenses), folds = { trip: folder(boxes.trip), truck: folder(boxes.truck) };
     // Trips follow the order they ran in, newest first.
@@ -153,11 +155,12 @@ export async function expensesPage() {
 
   await refresh();
   const link = new URLSearchParams(location.search), of = (list, name) => list.find(x => String(x.id) === link.get(name));
-  const wanted = { trip: of(data.trips, 'trip'), diary: of(data.trips, 'diary'), expense: of(data.expenses, 'expense') };
+  const wanted = { trip: of(data.trips, 'trip'), diary: of(data.trips, 'diary'), expense: of(data.expenses, 'expense'), old: of(data.old, 'old') };
   if (link.size) history.replaceState(null, '', `/expenses${location.hash}`);
   if (wanted.trip) editExpense(undefined, wanted.trip);
   else if (wanted.diary) editDiary(undefined, wanted.diary);
   else if (wanted.expense) details(wanted.expense);
+  else if (wanted.old) oldBills.details(wanted.old);
   else await fastag.openLink(link);
   const button = (text, onclick, go = true) => el('button', { className: go ? 'go' : '', onclick }, text), acts = (...buttons) => el('div', { className: 'acts wide' }, ...buttons);
   const card = (title, total, box) => el('section', { className: 'card wide' }, el('h2', { className: 'split' }, `${title} `, total), box);

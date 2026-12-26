@@ -6,6 +6,7 @@ import { loadLimits } from './limits.ts';
 import type { Person } from './people.ts';
 import { readId, readReason, readTime, thisMinute, type Input } from './read.ts';
 import { transact, type Save } from './records.ts';
+import { TRUCK_BEGINS } from './start-date.ts';
 
 type Idle = { id: number; truck_id: number; started_at: string; ended_at: string | null };
 
@@ -46,14 +47,14 @@ export async function giveBackIdle(tx: Queryable, save: Save, truckId: number, f
   if (cut.length) for (const t of (await tx.query<{ started_at: string; ended_at: string | null }>('SELECT started_at, ended_at FROM trip WHERE truck_id = $1 ORDER BY started_at', [truckId])).rows) await cutIdle(tx, save, truckId, t.started_at, t.ended_at);
 }
 
-type Truck = { id: number; name: string; fuel: 'CNG' | 'Diesel'; bhatta: number | null; tata: boolean; ended_at: string | null; running: boolean; moved_at: string | null };
+type Truck = { id: number; name: string; fuel: 'CNG' | 'Diesel'; bhatta: number | null; tata: boolean; /** Where its first trip begins, once its starting figures are in. */ begins_at: string | null; ended_at: string | null; running: boolean; moved_at: string | null };
 /** Every idle time of the trucks that was not taken out. */
 export const loadIdle = async (q: Queryable) => (await q.query<Idle>('SELECT id, truck_id, started_at, ended_at FROM idle_period WHERE ended_at IS DISTINCT FROM started_at ORDER BY started_at')).rows;
 
 /** The trucks, with their idle time since the last trip and whether to suggest marking one idle. */
 export async function parkedTrucks(q: Queryable) {
   const trucks = (await q.query<Truck>(
-    `SELECT k.id, k.name, k.fuel, k.bhatta, k.tata_from IS NOT NULL AND k.tata_until IS NULL AS tata,
+    `SELECT k.id, k.name, k.fuel, k.bhatta, k.tata_from IS NOT NULL AND k.tata_until IS NULL AS tata, (SELECT at FROM ${TRUCK_BEGINS} b WHERE b.truck_id = k.id AND b.entered) AS begins_at,
        (SELECT max(ended_at) FROM trip WHERE truck_id = k.id) AS ended_at, EXISTS (SELECT 1 FROM trip WHERE truck_id = k.id AND ended_at IS NULL) AS running,
        CASE WHEN k.tata_from IS NOT NULL AND k.tata_until IS NULL THEN (SELECT min(at) FROM tata_reading r WHERE r.registration = k.registration
          AND r.odometer_km >= (SELECT max(odometer_km) FROM tata_reading m WHERE m.registration = k.registration) - 1) END AS moved_at

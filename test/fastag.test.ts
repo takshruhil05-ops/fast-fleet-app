@@ -52,7 +52,7 @@ test('a person settles tolls, and the choice stays until the trips say something
   await ok(owner.post('/api/tolls/place', { ids: idle, place: 'truck' }));
   assert.deepEqual((await page(owner)).toCheck, []);
   assert.deepEqual([(await trip(owner, 1)).tolls, (await trip(owner, 2)).tolls], [80_00, 100_00]);
-  assert.deepEqual((await page(owner)).totals.find((x: any) => x.trip_id === null), { truck_id: 1, trip_id: null, count: 2, total: 95_50 });
+  assert.deepEqual((await page(owner)).totals.find((x: any) => x.trip_id === null), { truck_id: 1, trip_id: null, before_start: false, count: 2, total: 95_50 });
   await refused(owner.post('/api/tolls/place', { ids: [near], place: '99' }), /not found on this truck/);
   await refused(owner.post('/api/tolls/place', { ids: [], place: '1' }), /not found/);
 

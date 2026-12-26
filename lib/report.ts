@@ -115,7 +115,7 @@ function profitSheet({ page, trips }: Gathered, entries: Entry[], list: ReturnTy
   });
   const tripProfit = add(own, t => t.profit!), column = (letter: string) => sumOf(letter, firstTruck, totalTruck - 1);
   const rows: Row[] = [
-    [cell('title', SHEETS.profit)], [cell('note', dates)], page.checking ? [cell('note', 'Still being checked')] : [],
+    [cell('title', SHEETS.profit)], [cell('note', dates)], page.first_month ? [cell('note', 'First month, incomplete')] : page.checking ? [cell('note', 'Still being checked')] : [],
     [cell('heading', 'Trucks')], heads('Truck', '>Trips', '>Freight', '>Trip profit', '>Truck expenses', '>Truck profit', 'Status'), ...orNone(trucks, 'No trucks yet'),
     [cell('total', ALL), cell('totalCount', done(own), column('B')), rs(add(own, freight), column('C'), 'totalMoney'), rs(tripProfit, column('D'), 'totalMoney'), rs(tripProfit - page.profit, column('E'), 'totalMoney'), rs(page.profit, column('F'), 'totalMoney'), cell('total', state(page.final, page.estimated))],
     [], [cell('heading', 'Trips')],
@@ -136,7 +136,8 @@ function profitSheet({ page, trips }: Gathered, entries: Entry[], list: ReturnTy
   return { sheet, total: `'${SHEETS.profit}'!$F$${totalTruck}` };
 }
 
-function cashSheet({ page, trips, balances, cash }: Gathered, profitTotal: string, dates: string) {
+const overdue = (days: number) => `${days} day${days === 1 ? '' : 's'} overdue`;
+function cashSheet({ page, trips, old, balances, cash }: Gathered, profitTotal: string, dates: string) {
   const { from, to } = page, trucks = new Map(page.trucks.map(k => [k.id, k.name])), routes = new Map(trips.map(t => [t.id, route(t)])), names = new Map(balances.drivers.map(d => [d.id, d.name]));
   const rows: Row[] = [[cell('title', SHEETS.cash)], [cell('note', dates)], []], next = () => rows.length + 1;
   const totalRow = (name: string, ...sums: { paise: number; column: string; top: number }[]): Row => [cell('total', name), ...sums.map(({ paise, column, top }) => rs(paise, `SUM(${column}${top}:${column}${next() - 1})`, 'totalMoney'))];
@@ -151,16 +152,19 @@ function cashSheet({ page, trips, balances, cash }: Gathered, profitTotal: strin
   const owing = trips.filter(t => t.stage !== 'running' && t.due > 0).sort((a, b) => (a.due_on ?? '9').localeCompare(b.due_on ?? '9') || a.id - b.id), dueTop = next();
   const dueState = (t: typeof owing[number]) => {
     const late = t.due_on ? daysSince(t.due_on) : 0;
-    return late > 0 ? `${late} day${late === 1 ? '' : 's'} overdue` : t.due_on ? 'Not due yet' : t.stage === 'cancelled' ? 'Trip cancelled' : t.proof_sent ? 'Proof not approved' : 'Proof not sent';
+    return late > 0 ? overdue(late) : t.due_on ? 'Not due yet' : t.stage === 'cancelled' ? 'Trip cancelled' : t.proof_sent ? 'Proof not approved' : 'Proof not sent';
   };
-  rows.push(...orNone(owing.map(t => [text(route(t)), rs(t.due), day(t.due_on, 'Not set'), text(dueState(t)), text(t.source), text(trucks.get(t.truck_id)!), cell('number', t.id)]), 'Nothing'));
-  rows.push(totalRow('Total still due', { paise: add(owing, t => t.due), column: 'B', top: dueTop }));
+  const oldOwing = old.filter(m => m.kind === 'freight' && m.left > 0), late = (on: string | null) => on && daysSince(on) > 0 ? overdue(daysSince(on)) : on ? 'Not due yet' : 'From before the start';
+  rows.push(...orNone([...oldOwing.map((m): Row => [text(m.name), rs(m.left), day(m.due_on, 'Not set'), text(late(m.due_on)), text(m.source)]),
+    ...owing.map((t): Row => [text(route(t)), rs(t.due), day(t.due_on, 'Not set'), text(dueState(t)), text(t.source), text(trucks.get(t.truck_id)!), cell('number', t.id)])], 'Nothing'));
+  rows.push(totalRow('Total still due', { paise: add(owing, t => t.due) + add(oldOwing, m => m.left), column: 'B', top: dueTop }));
 
   rows.push([], [cell('heading', 'Driver balances')], [cell('note', 'Below zero, the driver holds your money.')],
     heads('Driver', `>Owed on ${sayDay(from)}`, '>Bhatta', '>Salary', '>Paid from own cash', '>Money sent', '>Freight collected', `>Owed on ${sayDay(to)}`));
   const driverTop = next(), people = [...balances.drivers.map(d => ({ name: d.name, lines: d.lines })), ...(balances.nobody.length ? [{ name: NO_NAME, lines: balances.nobody }] : [])].map(({ name, lines }) => {
     const { start, during, end } = balanceAround(lines, from, to), of = (...kinds: string[]) => sum(during.filter(l => kinds.includes(l.kind)));
-    return { name, figures: [start, of('bhatta'), of('salary'), of('expense', 'refill'), of('sent'), of('freight')], end };
+    // A starting balance entered for one of these days belongs to what was owed before them.
+    return { name, figures: [start + add(during.filter(l => l.kind === 'opening'), l => l.change), of('bhatta'), of('salary'), of('expense', 'refill'), of('sent'), of('freight')], end };
   });
   rows.push(...orNone(people.map((p, i) => { const r = driverTop + i; return [text(p.name), ...p.figures.map(f => rs(f)), rs(p.end, `B${r}+C${r}+D${r}+E${r}-F${r}-G${r}`, 'bold')]; }), 'No drivers yet'));
   rows.push(totalRow('All drivers', ...['B', 'C', 'D', 'E', 'F', 'G'].map((column, i) => ({ paise: add(people, p => p.figures[i]!), column, top: driverTop })), { paise: add(people, p => p.end), column: 'H', top: driverTop }));

@@ -19,13 +19,15 @@ export type CashFacts = {
   truckCount: number;
   // Everything ever saved, whatever its date.
   trips: Trip[]; expenses: Expense[]; costs: (Cost & { name: string; kind: string; truck_id: number | null; paid_on: string | null })[];
-  refills: { filled_at: string; truck_id: number; paid_amount: number; paid_by: PaidBy }[];
-  topUps: { at: string; amount: number }[]; tolls: { at: string; cost: number; truck_id: number | null; outside: boolean }[];
+  refills: { filled_at: string; truck_id: number; paid_amount: number; paid_by: PaidBy; /** Already in the truck's starting fuel. */ before?: boolean }[];
+  topUps: { at: string; amount: number }[]; tolls: { at: string; cost: number; truck_id: number | null; outside: boolean; /** From before its truck's records began. */ before?: boolean }[];
+  /** Freight and bills from before the records began. */
+  old?: { kind: 'freight' | 'bill'; name: string; payments: { amount: number; driver_id: number | null; paid_on: string }[] }[];
   driverLines: (Entry & { change: number; driver_id: number | null })[];
 };
 const LOAN = 'Loan instalment', MONTHLY = 'Monthly cost';
 /** Money into or out of the bank. A refund of a cost comes in. */
-export type Move = { on: string; kind: 'Freight' | 'Expense' | 'Refill' | 'FASTag top-up' | 'Money to driver' | typeof LOAN | typeof MONTHLY; amount: number; truck_id: number | null; trip_id?: number; driver_id?: number | null; what?: string };
+export type Move = { on: string; kind: 'Freight' | 'Old freight' | 'Old bill' | 'Expense' | 'Refill' | 'FASTag top-up' | 'Money to driver' | typeof LOAN | typeof MONTHLY; amount: number; truck_id: number | null; trip_id?: number; driver_id?: number | null; what?: string };
 export type Step = { name: string; amount: number };
 
 /** Every payment into and out of the bank between two days, by date. */
@@ -33,6 +35,7 @@ function bankMoves(facts: CashFacts, { from, to }: Dates): Move[] {
   return [
     ...facts.trips.flatMap(t => t.receipts.filter(r => r.received_by === 'bank').map((r): Move => ({ on: r.received_on, kind: 'Freight', amount: r.amount, truck_id: t.truck_id, trip_id: t.id }))),
     ...facts.expenses.flatMap(e => e.payments.filter(p => p.paid_by === 'business').map((p): Move => ({ on: p.paid_on, kind: 'Expense', amount: -p.amount, truck_id: e.truck_id, ...(e.trip_id && { trip_id: e.trip_id }), what: e.what }))),
+    ...(facts.old ?? []).flatMap(o => o.payments.filter(p => p.driver_id === null).map((p): Move => ({ on: p.paid_on, kind: o.kind === 'freight' ? 'Old freight' : 'Old bill', amount: o.kind === 'freight' ? p.amount : -p.amount, truck_id: null, what: o.name }))),
     ...facts.refills.filter(r => r.paid_by === 'business').map((r): Move => ({ on: dayInIndia(r.filled_at), kind: 'Refill', amount: -r.paid_amount, truck_id: r.truck_id })),
     ...facts.topUps.map((t): Move => ({ on: dayInIndia(t.at), kind: 'FASTag top-up', amount: -t.amount, truck_id: null })),
     ...facts.driverLines.filter(l => l.kind === 'sent').map((l): Move => ({ on: l.on, kind: 'Money to driver', amount: -l.amount, truck_id: null, driver_id: l.driver_id })),
@@ -52,13 +55,17 @@ export function cashReport(facts: CashFacts, dates: Dates) {
   // Also what a driver collected: that is in the driver's balance below, whichever trip it was for.
   const otherFreight = sum(facts.trips.filter(t => !ids.has(t.id)).flatMap(t => t.receipts).filter(r => within(r.received_on)));
 
-  const bought = total(facts.refills.filter(r => within(dayInIndia(r.filled_at))), r => r.paid_amount), fuel = total(counted, t => t.fuel_cost ?? 0) + facts.idleFuel - bought;
+  // Also what went through a driver, whose balance below then changes by the same.
+  const oldMoney = (kind: 'freight' | 'bill') => sum((facts.old ?? []).filter(o => o.kind === kind).flatMap(o => o.payments).filter(p => within(p.paid_on)));
+
+  const filled = facts.refills.filter(r => within(dayInIndia(r.filled_at))), bought = total(filled.filter(r => !r.before), r => r.paid_amount), fuel = total(counted, t => t.fuel_cost ?? 0) + facts.idleFuel - bought;
 
   // Topping up moves money into the FASTag balance, and every toll charged takes some out, also one that is not in this profit.
   const charged = facts.tolls.filter(t => within(dayInIndia(t.at))), tolls = (rows: typeof charged) => total(rows, t => t.cost);
-  const pool = paid('FASTag top-up') - tolls(charged), own = charged.filter(t => t.truck_id !== null);
+  const pool = paid('FASTag top-up') - tolls(charged), own = charged.filter(t => t.truck_id !== null && !t.before);
 
-  const lines = facts.driverLines.filter(l => within(l.on)), drivers = total(lines, l => l.change);
+  // A starting balance is from before the records, so no money moved for it.
+  const lines = facts.driverLines.filter(l => within(l.on) && l.kind !== 'opening'), drivers = total(lines, l => l.change);
   const salaryAdded = sum(lines.filter(l => l.kind === 'salary'));
 
   const counts = (e: Expense) => e.counts_in === 'trip' ? ids.has(e.trip_id!) : within(e.spent_on) && (e.counts_in === 'truck' || facts.truckCount > 0);
@@ -73,19 +80,23 @@ export function cashReport(facts: CashFacts, dates: Dates) {
     step(`Freight still due on ${sayDay(to)}`, -due, 'Freight received above what was due'),
     step(`Freight received before ${sayDay(from)}`, -sum(receipts.filter(r => r.received_on < from))),
     step('Freight received for other trips', otherFreight),
+    step('Old freight received', oldMoney('freight')),
     step('GST on freight', total(taxed, t => t.gst)),
     step('TDS held back', -total(taxed, t => t.tds)),
     step('Platform fees not kept back', total(counted.filter(t => !t.fee_kept), t => t.fee)),
     step('Fuel bought, not used yet', fuel, 'Fuel used, bought earlier'),
+    step('Fuel for trips before the start', -total(filled.filter(r => r.before), r => r.paid_amount)),
     step('FASTag balance went up', -pool, 'FASTag balance went down'),
     step('Tolls of outside vehicles', -tolls(charged.filter(t => t.outside))),
     step('Tolls from unknown tags', -tolls(charged.filter(t => t.truck_id === null && !t.outside))),
+    step('Tolls from before the trucks started', -tolls(charged.filter(t => t.before))),
     step('Tolls for other trips and dates', total(counted, t => t.tolls) + facts.idleTolls - tolls(own)),
     step('Drivers are owed less', drivers, 'Drivers are owed more'),
     step('Driver salary for earlier days', facts.salary - salaryAdded, 'Driver salary not added yet'),
     step('Bills not paid yet', unpaid),
     step(`Expenses paid before ${sayDay(from)}`, sum(bills.flatMap(e => e.payments).filter(p => p.paid_on < from))),
     step('Expenses paid for other trips and dates', -sum(others.filter(p => within(p.paid_on)))),
+    step('Old bills paid', -oldMoney('bill')),
     step('Not known who paid', unknown),
     step('Loan, paid on other dates', spread(true) - paid(LOAN)),
     step('Insurance and monthly costs, paid on other dates', spread(false) - paid(MONTHLY))

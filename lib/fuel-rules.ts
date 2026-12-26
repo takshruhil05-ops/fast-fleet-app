@@ -71,7 +71,7 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
   let at = start.odometer_km;
   // Since the last reading: a trip ended, or a refill was made, at a distance that is not known.
   let unsureTrip = false, unsureRefill = false;
-  let cheapest = price, dearest = price, part = 0;
+  let cheapest = price, dearest = price, part = 0, atFirstFull: number | null = null;
 
   placed.forEach((e, index) => {
     const trip = current === null ? null : perTrip.get(current)!, facts = current === null ? undefined : byId.get(current), who = trip ?? outside, km = e.km - at;
@@ -90,6 +90,7 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
       const own = priceOf(e.refill.amount, e.refill.quantity_milli);
       cheapest = Math.min(cheapest, own); dearest = Math.max(dearest, own);
       quantity += e.refill.quantity_milli; value += e.refill.amount;
+      if (e.refill.full && e.good) atFirstFull ??= quantity;
       // An average lies between the prices paid. Outside them, the estimates have used more than the tank held.
       if (quantity > 500) price = Math.min(dearest, Math.max(cheapest, priceOf(value, quantity)));
     } else if (e.ends) {
@@ -108,7 +109,9 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
     trips: perTrip, outside,
     /** The cost of the fuel used outside trips, each part at the time of the reading that showed it. */
     idle,
-    tank: { quantity, value, price }, average, learned: last.length, odometer_km: at,
+    tank: { quantity, value, price },
+    /** What the tank held by these figures right after the first full refill. */
+    atFirstFull: atFirstFull as number | null, average, learned: last.length, odometer_km: at,
     /** When more was first used than the tank held. Anything under a gram is only rounding. */
     shortSince,
     bought: { quantity: counted.reduce((sum, r) => sum + r.quantity_milli, 0), value: counted.reduce((sum, r) => sum + r.amount, 0) },
@@ -120,6 +123,15 @@ export function ledger(start: Start, refills: LedgerRefill[], trips: LedgerTrip[
       return { refill: placed[s.to]!.refill!.id, from: placed[s.from]?.at ?? start.at, to: placed[s.to]!.at, km: s.km, quantity: s.quantity, sure: s.sure, usual: earlier.length ? sum('km') / sum('quantity') * 1000 : null };
     })
   };
+}
+
+/** How far off a starting fuel figure may be, as a share of the full tank. Less than that, a rough mileage can explain. */
+const START_OFF = 0.1;
+/** What must have been in the tank at the start for the first full refill to fill it, or null when the figure entered fits, or no figure would. */
+export function startSeen(start: Start, { atFirstFull }: ReturnType<typeof ledger>, fullTank: number | null) {
+  if (start.full || atFirstFull === null || !fullTank) return null;
+  const seen = start.quantity_milli + fullTank - atFirstFull;
+  return seen < 0 || seen > fullTank || Math.abs(seen - start.quantity_milli) <= fullTank * START_OFF ? null : seen;
 }
 
 /** The balance in whole grams and paise. Each trip is rounded as it is on its own page, so the lines add up exactly. */

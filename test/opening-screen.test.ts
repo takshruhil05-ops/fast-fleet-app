@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { screenTest } from './screens.ts';
+import { OWNER } from './helpers.ts';
+import { firstDayOf } from '../lib/cost-rules.js';
+import { dayInIndia } from '../lib/expense-rules.js';
+
+screenTest('the owner enters the starting figures, collects old freight and sees it as cash only', async ({ page, url, look }) => {
+  const send = async (method: string, path: string, data: object) => { const res = await page.request.fetch(url + path, { method, data, headers: { 'x-fast-fleet': '1' } }); assert.equal(res.status(), 200, await res.text()); };
+  const start = firstDayOf(dayInIndia(Date.now()));
+  await send('POST', '/api/setup', OWNER);
+  await send('POST', '/api/trucks', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', fullTank: '90' });
+  await send('POST', '/api/drivers', { name: 'Driver A', truckId: '1' });
+
+  await page.goto(`${url}/settings`);
+  const form = page.getByRole('dialog'), button = (name: string) => form.getByRole('button', { name, exact: true }), card = page.locator('section', { hasText: 'Starting figures' }).last(), fold = (name: string) => card.locator('summary', { hasText: name });
+  await page.getByRole('button', { name: 'Choose start date' }).click();
+  await form.getByLabel('Records begin on').selectOption(start);
+  await form.getByLabel(/FASTag balance/).fill('5000');
+  await look('opening-date');
+  await button('Save').click();
+  await page.getByText('Start date saved.').waitFor();
+
+  await fold('Driver balances').click();
+  await card.getByRole('button', { name: /Driver A/ }).click();
+  await form.getByLabel(/Balance after/).fill('3000');
+  await form.getByLabel('Driver owes you').check();
+  await look('opening-driver');
+  await button('Save').click();
+  await card.getByRole('button', { name: /Driver A.*₹3,000/ }).waitFor();
+  await fold('Old freight').click();
+  await card.getByRole('button', { name: 'Add old freight' }).click();
+  await form.getByLabel('FR8').check();
+  await form.getByLabel(/Which load/).fill('Town X to Town Y');
+  await form.getByLabel('Unpaid at the start').fill('12000');
+  await look('opening-freight');
+  await button('Save').click();
+  await card.getByRole('button', { name: /Town X to Town Y.*₹12,000/ }).waitFor();
+  await fold('Old bills').click();
+  await card.getByRole('button', { name: 'Add old bill' }).click();
+  await form.getByLabel('What is it for?').fill('Tyre shop');
+  await form.getByLabel('Unpaid at the start').fill('8000');
+  await button('Save').click();
+  await card.getByRole('button', { name: /Tyre shop/ }).waitFor();
+
+  await fold('Trucks').click();
+  await card.getByText('Not entered', { exact: true }).waitFor();
+  await look('opening-card');
+  await card.getByRole('button', { name: /Truck 1/ }).click();
+  await form.getByText('Starting fuel, Truck 1').waitFor();
+  await form.getByLabel('When').fill(`${start}T00:00`);
+  await form.getByLabel('Odometer in km').fill('1000');
+  await form.getByLabel(/Fuel in the tank/).fill('54');
+  await form.getByLabel(/Last price/).fill('93');
+  await form.getByLabel(/Rough mileage/).fill('8');
+  await look('opening-truck');
+  await button('Save').click();
+  await page.getByText('Starting fuel saved for Truck 1.').waitFor();
+
+  // The first trip is offered from where the truck's records begin.
+  await page.goto(`${url}/trips`);
+  await page.getByRole('button', { name: 'New trip' }).click();
+  await form.getByLabel('Truck').selectOption({ index: 1 });
+  assert.equal(await form.locator('[name=startedAt]').inputValue(), `${start}T00:00`);
+  await button('Close').click();
+
+  await page.getByRole('button', { name: /Town X to Town Y/ }).click();
+  await look('opening-old-freight');
+  await button('Freight received').click();
+  await form.getByLabel('Amount received').fill('7000');
+  await button('Save').click();
+  await page.getByRole('button', { name: /Town X to Town Y.*₹5,000/ }).waitFor();
+  await page.getByRole('button', { name: 'Freight received' }).click();
+  await form.getByLabel('Trip').selectOption({ label: 'Old freight, Town X to Town Y: ₹5,000 due' });
+  await form.getByText('Freight received: Town X to Town Y').waitFor();
+  await button('Close').click();
+
+  await page.goto(`${url}/expenses#bills`);
+  await page.getByRole('button', { name: /Tyre shop/ }).click();
+  await button('Pay the rest').click();
+  await form.getByLabel('Amount paid').fill('2000');
+  await button('Save').click();
+  await page.getByRole('button', { name: /Tyre shop.*₹6,000/ }).waitFor();
+  await look('opening-bills');
+  await page.goto(`${url}/expenses#fastag`);
+  await page.getByText('No statement uploaded yet.').waitFor();
+
+  await page.goto(url);
+  await page.getByText('First month, incomplete').waitFor();
+  assert.match(await page.locator('.box.main').innerText(), /₹0/);
+  await look('opening-home');
+  await page.getByRole('button', { name: 'Why cash differs' }).click();
+  await form.getByText('Old freight received').waitFor();
+  await form.getByText('In ₹7,000, out ₹2,000').waitFor();
+  await look('opening-cash');
+});

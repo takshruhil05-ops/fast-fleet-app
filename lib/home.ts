@@ -12,16 +12,15 @@ import { fuelPage } from './fuel.ts';
 import type { Limits } from './limit-rules.js';
 import { loadLimits } from './limits.ts';
 import type { Person } from './people.ts';
+import { loadOldMoney } from './old-money.ts';
 import { paperItems } from './papers.ts';
 import { readDay, rupees, text, today, type Input } from './read.ts';
 import { transact } from './records.ts';
 import { openItems, reviewItem, type Item } from './review-items.ts';
 import { recordItems } from './review.ts';
+import { startDay, startOf } from './start-date.ts';
 import { isUnusual, tripsPage } from './trips.ts';
 import { endedWithin, steadyTotal, truckProfit } from './truck-profit.ts';
-
-/** The start of a day in India. */
-const startOf = (day: string) => new Date(`${day}T00:00+05:30`).toISOString();
 
 /** Closed trips whose profit changed after the month they count in: when it last did, and the first figure. */
 async function laterChanges(db: Db) {
@@ -35,7 +34,7 @@ async function laterChanges(db: Db) {
 type Trips = Awaited<ReturnType<typeof tripsPage>>;
 type Balances = Awaited<ReturnType<typeof driverBalances>>;
 /** What the trips, trucks, drivers and statements still wait for. */
-function tripItems({ trips, trucks }: Trips, balances: Balances, limits: Limits, uploadedTo: string | null) {
+function tripItems({ trips, trucks, old }: Trips, balances: Balances, limits: Limits, uploadedTo: string | null) {
   const items: Item[] = [], add = (item: Parameters<typeof reviewItem>[0]) => { items.push(reviewItem(item)); };
   for (const t of trips) {
     const about = { key: [t.id], truck_id: t.truck_id, fix: ['Open trip', `/trips?trip=${t.id}`] as [string, string] }, name = `${t.from_place} to ${t.to_place}`;
@@ -52,6 +51,7 @@ function tripItems({ trips, trucks }: Trips, balances: Balances, limits: Limits,
       add({ ...about, kind: 'diary', figures: [t.ended_at!], group: 4, from: t.ended_at!, text: `${name}: diary total not entered.`, fix: ['Enter diary total', `/expenses?diary=${t.id}`] });
     if (t.stage === 'delivered' && t.missing.includes('bhatta')) add({ ...about, kind: 'bhatta', group: 2, from: t.ended_at!, text: `${name}: driver bhatta not entered.` });
   }
+  for (const m of old) if (m.left > 0 && m.due_on && m.due_on < today()) add({ kind: 'old-freight', key: [m.id], figures: [m.left, m.due_on], group: 3, truck_id: null, from: m.due_on, text: `${m.name}: ${rupees(m.left)} overdue.`, fix: ['Open freight', `/trips?old=${m.id}`] });
   for (const k of trucks) if (k.suggest_idle) add({ kind: 'still', key: [k.id], figures: [k.still_since!], group: 4, truck_id: k.id, from: k.still_since!, text: 'Not moving since then. Idle?', fix: ['Mark idle', `/trips?idle=${k.id}`] });
   for (const d of balances.drivers) if (d.salary_missing) add({ kind: 'salary', key: [d.id], group: 2, truck_id: d.truck_id, from: today(), when: '', text: `${d.name}: salary not set.`, fix: ['Open Settings', '/settings'] });
   const { nobody } = balances;
@@ -87,11 +87,13 @@ export async function checkItem(db: Db, person: Person, input: Input) {
 
 /** Everything about the chosen dates: the Home page, and the records it was worked out from. The cash list and the Excel file use the same, so their figures cannot differ. */
 export async function gatherHome(db: Db, input: Input) {
-  const now = today(), from = readDay(input.from, 'to start from') ?? firstDayOf(now), to = readDay(input.to, 'to end on') ?? now;
-  if (to < from) throw new Bad('The To date cannot be before the From date.');
+  const now = today(), asked = readDay(input.from, 'to start from') ?? firstDayOf(now), to = readDay(input.to, 'to end on') ?? now;
+  if (to < asked) throw new Bad('The To date cannot be before the From date.');
+  // Nothing counts from before the records began, also not a cost that was already running.
+  const start = await startDay(db), from = start && start > asked && start <= to ? start : asked, isEarlier = Boolean(start && to < start);
   // First, because it also adds the salaries of finished months.
-  const { balances, fuel, trips: { trips, trucks }, items } = await needsReview(db);
-  const [tolls, costs, expenses, changes] = await Promise.all([idleTolls(db), loadCosts(db), loadExpenses(db), laterChanges(db)]);
+  const { balances, fuel, trips: { trips, trucks }, items } = await needsReview(db), old = await loadOldMoney(db);
+  const [tolls, costs, expenses, changes] = await Promise.all([idleTolls(db), isEarlier ? [] : loadCosts(db), loadExpenses(db), laterChanges(db)]);
   const dates = { from, to }, month = { from: firstDayOf(now), to: lastDayOf(now) }, salaries = await salariesBetween(db, from, to);
   const ended = endedWithin(trips, dates).reverse(), facts = { trips, costs, salaries, expenses: expenses.toReversed(), idleFuel: fuel.idle, idleTolls: tolls };
   // Only for the month so far, which still grows.
@@ -113,13 +115,14 @@ export async function gatherHome(db: Db, input: Input) {
   });
 
   // The app's figures are being compared with the old way of working until its first full month is over.
-  const began = trips.length ? dayInIndia(trips.at(-1)!.started_at) : null, full = began && lastDayOf(began === firstDayOf(began) ? began : addDays(lastDayOf(began), 1));
+  // The month the records began in is never full: trips that were under way are not in it.
+  const began = trips.length ? dayInIndia(trips.at(-1)!.started_at) : null, full = start ? lastDayOf(addDays(lastDayOf(start), 1)) : began && lastDayOf(began === firstDayOf(began) ? began : addDays(lastDayOf(began), 1));
   const page = {
     from, to, today: now, trucks: perTruck, profit: perTruck.reduce((all, k) => all + k.profit, 0),
-    final: isFinal(ended), estimated: ended.some(t => t.estimated), checking: Boolean(full && now <= full),
-    trips_done: ended.filter(t => t.stage !== 'cancelled').length, due: trips.reduce((all, t) => all + (t.stage === 'running' ? 0 : Math.max(0, t.due)), 0),
+    final: isFinal(ended), estimated: ended.some(t => t.estimated), checking: Boolean(full && now <= full), first_month: Boolean(start && to >= start && from <= lastDayOf(start)),
+    trips_done: ended.filter(t => t.stage !== 'cancelled').length, due: trips.reduce((all, t) => all + (t.stage === 'running' ? 0 : Math.max(0, t.due)), 0) + old.reduce((all, m) => all + (m.kind === 'freight' ? m.left : 0), 0),
     review: items, checked: (await db.query('SELECT id, title, words, note, checked_at FROM review_check ORDER BY id DESC LIMIT 100')).rows
   };
-  return { page, trips, trucks, balances, costs, expenses, salaries };
+  return { page, trips, trucks, old, balances, costs, expenses, salaries };
 }
 export const homePage = async (db: Db, input: Input) => (await gatherHome(db, input)).page;

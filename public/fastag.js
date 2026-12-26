@@ -20,7 +20,7 @@ export function fastagCard(store) {
 
   async function refresh() {
     data = await api('GET', '/api/fastag');
-    upTo.textContent = data.statement ? `Uploaded up to ${dateTime(data.statement.covers_to)}. Top-ups ${rupees(data.topUps.total)}, not a cost.` : 'No statement uploaded yet.';
+    upTo.textContent = data.statement ? `Uploaded up to ${dateTime(data.statement.covers_to)}. ${data.balance === null ? `Top-ups ${rupees(data.topUps.total)}, not a cost` : `FASTag balance ${rupees(data.balance)}`}.` : 'No statement uploaded yet.';
     const fold = folder(list), checks = checkRows(), tags = data.tags.filter(t => !t.removed), deleted = data.tags.filter(t => t.removed);
     const asked = tags.filter(t => unplaced(t) && t.count), order = t => asked.includes(t) ? 0 : unplaced(t) ? 1 : t.outside ? 3 : 2;
     const onTrips = data.trips.map(trip => ({ trip, tolls: data.totals.find(p => p.trip_id === trip.id) })).filter(x => x.tolls);
@@ -37,8 +37,8 @@ export function fastagCard(store) {
     );
   }
   function truckRow(truck) {
-    const places = data.totals.filter(p => p.truck_id === truck.id), own = places.filter(p => p.trip_id === null), tagged = data.tags.some(t => t.truck_id === truck.id && !t.removed);
-    const small = [count(places.reduce((sum, p) => sum + p.count, 0), 'toll'), own.length && `${total(own)} not on a trip`, !tagged && 'no tag yet'].filter(Boolean).join(', ');
+    const places = data.totals.filter(p => p.truck_id === truck.id), own = places.filter(p => p.trip_id === null && !p.before_start), before = places.filter(p => p.before_start), tagged = data.tags.some(t => t.truck_id === truck.id && !t.removed);
+    const small = [count(places.reduce((sum, p) => sum + p.count, 0), 'toll'), own.length && `${total(own)} not on a trip`, before.length && `${total(before)} before start`, !tagged && 'no tag yet'].filter(Boolean).join(', ');
     return lineTo(truck.name, small, total(places), () => showTolls(truck.name, `/api/trucks/${truck.id}/tolls`, true));
   }
   const tagRow = tag => lineTo(tagName(tag), [tag.vehicle && `Tag ending ${tag.tag.slice(-6)}`, tag.count ? `${count(tag.count, 'toll')}, ${rupees(tag.total)}` : 'no tolls yet'].filter(Boolean).join(', '),
@@ -52,11 +52,11 @@ export function fastagCard(store) {
       : row(`${truckName(t.truck_id)}, ${days(tolls)}`, [warn(CHECK[t.to_check]), count(tolls.length, 'toll')], total(tolls), () => place(tolls)); })
   ];
   const tollLine = (t, onclick, withTrip) => el(onclick ? 'button' : 'div', { className: 'line', ...(onclick && { type: 'button', onclick }) }, el('span', {}, t.plaza ?? t.wording,
-    el('small', {}, `${dateTime(t.at)}${t.kind === 'toll' ? '' : `, ${KIND[t.kind].toLowerCase()}`}${withTrip ? `, ${t.trip_id === null ? 'not on a trip' : route(tripOf(t.trip_id))}` : ''}`), t.to_check ? warn(CHECK[t.to_check]) : null), el('span', {}, rupees(t.cost)));
+    el('small', {}, `${dateTime(t.at)}${t.kind === 'toll' ? '' : `, ${KIND[t.kind].toLowerCase()}`}${withTrip ? `, ${t.before_start ? 'before start' : t.trip_id === null ? 'not on a trip' : route(tripOf(t.trip_id))}` : ''}`), t.to_check ? warn(CHECK[t.to_check]) : null), el('span', {}, rupees(t.cost)));
   async function showTolls(title, path, withTrip) {
     const lines = el('div', {}, el('p', { className: 'pad mute' }, 'Loading.'));
     openDetails(title, lines);
-    try { const tolls = await api('GET', path); lines.replaceChildren(...(tolls.length ? firstFew(tolls.map(t => tollLine(t, t.truck_id ? () => place([t]) : t.unfamiliar ? () => decide(t) : null, withTrip))) : [el('p', { className: 'pad mute' }, 'No tolls yet.')])); }
+    try { const tolls = await api('GET', path); lines.replaceChildren(...(tolls.length ? firstFew(tolls.map(t => tollLine(t, t.truck_id && !t.before_start ? () => place([t]) : t.unfamiliar ? () => decide(t) : null, withTrip))) : [el('p', { className: 'pad mute' }, 'No tolls yet.')])); }
     catch (e) { lines.replaceChildren(el('p', { className: 'pad error' }, e.message)); }
   }
 

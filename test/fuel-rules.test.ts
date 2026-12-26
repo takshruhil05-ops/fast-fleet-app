@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { USUAL } from '../lib/limit-rules.js';
-import { balanceOf, ledger, refillChecks, type LedgerRefill, type LedgerTrip, type Start } from '../lib/fuel-rules.ts';
+import { balanceOf, ledger, refillChecks, startSeen, type LedgerRefill, type LedgerTrip, type Start } from '../lib/fuel-rules.ts';
 
 const near = (a: number, b: number, within = 0.5) => assert.ok(Math.abs(a - b) <= within, `${a} is not ${b}`);
 const at = (hour: number) => new Date(Date.UTC(2026, 0, 1, hour)).toISOString();
@@ -179,4 +179,17 @@ test('a refill is checked for its price, payment, tank and odometer', () => {
   assert.deepEqual(keys({ odometer_km: 999 }), ['odometerOk']);
   assert.deepEqual(keys({ odometer_km: 1401 }), ['odometerOk']);
   assert.deepEqual(keys({ odometer_km: null }), []);
+});
+
+test('the first full refill shows what the starting fuel really was, and the trips before it keep their fuel', () => {
+  // 320 km at 8 km per kg is 40 kg. Then 60 kg fills the 90 kg tank, so 70 kg was in it at the start.
+  const at = (day: string) => `2026-01-${day}T06:00:00.000Z`, start = { at: at('01'), odometer_km: 1000, quantity_milli: 54_000, full: false, price: 9300, rough_m_per_unit: 8000 };
+  const refill = { id: 1, at: at('04'), quantity_milli: 60_000, amount: 558_000, odometer_km: 1320, full: true }, trips = [{ id: 1, started_at: at('01'), ended_at: at('03'), odometer_km: 1320 }];
+  const seen = (quantity_milli: number, full = false, r = refill) => { const s = { ...start, quantity_milli, full }, result = ledger(s, [r], trips); return [startSeen(s, result, 90_000), result.trips.get(1)!.quantity]; };
+  assert.deepEqual(seen(54_000), [70_000, 40_000]);
+  assert.deepEqual(seen(70_000), [null, 40_000]);
+  assert.deepEqual(seen(64_000), [null, 40_000]); // within a tenth of the tank, which the rough mileage can explain
+  assert.equal(seen(54_000, false, { ...refill, full: false })[0], null);
+  assert.equal(seen(90_000, true)[0], null); // it was full, so there is nothing to find out
+  assert.equal(seen(54_000, false, { ...refill, quantity_milli: 20_000 })[0], null); // 110 kg does not fit: a refill is missing
 });

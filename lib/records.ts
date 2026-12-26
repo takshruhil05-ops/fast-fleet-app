@@ -5,9 +5,10 @@ import type { Db, Queryable } from './db.ts';
 import type { Person } from './people.ts';
 import { updateProfits } from './profit.ts';
 import type { Input } from './read.ts';
+import { refuseEarly } from './start-date.ts';
 
 /** Table names. They go straight into SQL, so they never come from what a person typed. */
-export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start' | 'statement' | 'top_up' | 'fastag' | 'toll' | 'salary' | 'driver_money' | 'monthly_cost' | 'idle_period' | 'review_limits' | 'review_check' | 'paper';
+export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start' | 'statement' | 'top_up' | 'fastag' | 'toll' | 'salary' | 'driver_money' | 'monthly_cost' | 'idle_period' | 'review_limits' | 'review_check' | 'paper' | 'opening' | 'driver_opening' | 'old_money' | 'old_payment';
 type Value = string | number | boolean | null;
 export type Values = Record<string, Value>;
 
@@ -30,6 +31,8 @@ const CLASHES: Record<string, string> = {
   monthly_cost_truck_exists: 'That truck was not found.',
   idle_truck_exists: 'That truck was not found.',
   idle_now: 'This truck is already marked idle.',
+  driver_opening_driver_exists: 'That driver was not found.',
+  old_payment_driver_exists: 'That driver was not found.',
   paper_truck_exists: 'That truck was not found.',
   paper_once: 'This truck already has that paper.',
   review_check_once: 'This was already checked.'
@@ -74,6 +77,7 @@ export async function transact<T>(db: Db, person: Person | null, input: Input | 
       const result = await run(tx, save, {
         remove: async (record, id, reason) => moved(record, (await tx.query<{ row: Row }>(`DELETE FROM ${record} x WHERE id = $1 RETURNING to_jsonb(x) AS row`, [id])).rows[0]!.row, reason, true),
         putBack: async (record, row, reason) => {
+          await refuseEarly(tx, record, row);
           const names = Object.keys(row).map(c => `"${c}"`).join(', ');
           await tx.query(`INSERT INTO ${record} (${names}) OVERRIDING SYSTEM VALUE SELECT ${names} FROM jsonb_populate_record(NULL::${record}, $1)`, [row]);
           await moved(record, row, reason, false);
@@ -100,6 +104,7 @@ export async function eraseHistory(tx: Queryable, person: Person, record: Record
 
 /** Adds a record, or changes one when `id` is given. The keys of `values` are column names set by our own code. */
 async function write(tx: Queryable, person: Person | null, { record, id, values, reason = null }: Change) {
+  await refuseEarly(tx, record, values);
   const columns = Object.keys(values), names = columns.map(c => `"${c}"`), marks = columns.map((_, i) => `$${i + 1}`);
 
   if (id === undefined) {

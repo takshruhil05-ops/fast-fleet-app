@@ -69,8 +69,10 @@ export const COST_SIGN: Record<TollKind, 1 | -1 | 0> = { toll: 1, adjustment: 1,
 
 /** Why a toll needs a person: it is close to a trip change, on no trip, or the trips changed since someone settled it. */
 export type Check = 'change' | 'none' | 'moved';
-/** A trip, or idle time when `id` is null. Trips come first, so that a trip wins where the two overlap. */
-export type Span = { id: number | null; started_at: string; ended_at: string | null };
+/** A trip, or idle time when `id` is null. Trips come first, so that a trip wins where the two overlap. `before` is all the time before the truck's records begin. */
+export type Span = { id: number | null; started_at: string; ended_at: string | null; before?: true };
+/** Whether a toll is older than the truck's records. It then belongs to no trip, whatever a person says, and nobody is asked about it. */
+export const isBefore = (at: string, spans: Span[]) => spans.some(s => s.before && at < s.ended_at!);
 /** How close to a trip change is too close to be sure, in minutes. */
 const NEAR = USUAL.tollMinutes;
 const apart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b));
@@ -80,6 +82,7 @@ export const tripsAround = (at: string, trips: Span[], minutes = NEAR) => trips.
 
 /** The trip a truck was on when it passed a toll. `trips` are that truck's. Idle time explains a toll on no trip. */
 export function matchToll(at: string, trips: Span[], minutes = NEAR): { tripId: number | null; check: Check | null } {
+  if (isBefore(at, trips)) return { tripId: null, check: null };
   const during = trips.find(t => t.started_at <= at && (!t.ended_at || at < t.ended_at)), tripId = during?.id ?? null;
   const near = tripsAround(at, trips, minutes).length > 0;
   return { tripId, check: near ? 'change' : during ? null : 'none' };
@@ -101,7 +104,7 @@ export const settle = (at: string, trips: Span[], tripId: number | null): Place 
 /** Places a toll again after the trips changed. A person's answer is never replaced while its trip is on the truck; if the trips now say something new, it is asked about again. */
 export function updatePlace(at: string, trips: Span[], was?: Pick<Place, 'tripId' | 'settled'>, minutes = NEAR): Place {
   const { tripId, check } = matchToll(at, trips, minutes);
-  if (!was?.settled || (was.tripId !== null && !trips.some(t => t.id === was.tripId))) return { tripId, autoTripId: tripId, check, settled: null };
+  if (!was?.settled || isBefore(at, trips) || (was.tripId !== null && !trips.some(t => t.id === was.tripId))) return { tripId, autoTripId: tripId, check, settled: null };
   const stands = tripId === was.tripId || basis(at, trips, was.tripId) === was.settled;
   return { tripId: was.tripId, autoTripId: tripId, check: stands ? null : 'moved', settled: was.settled };
 }

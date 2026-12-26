@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aroundSending, runningBalance, salaryFor, workedMonths } from '../lib/driver-rules.js';
+import { aroundSending, runningBalance, salaryFor, sinceStart, workedMonths } from '../lib/driver-rules.js';
 
 const rs = (rupees: number) => rupees * 100;
 
@@ -42,4 +42,19 @@ test('a month with two trucks is split by days, and days without a truck earn no
 test('the balance before and after sending money leaves out what is being changed', () => {
   assert.deepEqual(aroundSending(rs(17416), rs(15000)), { before: rs(17416), after: rs(2416) });
   assert.deepEqual(aroundSending(rs(2416), rs(14000), rs(15000)), { before: rs(17416), after: rs(3416) });
+});
+
+test('a starting balance sets what is owed on its day, whatever was sent before', () => {
+  const lines = runningBalance([
+    { kind: 'sent', on: '2026-01-02', amount: 2000 }, { kind: 'opening', on: '2026-01-04', amount: 5000 }, { kind: 'sent', on: '2026-01-04', amount: 1000 }, { kind: 'bhatta', on: '2026-01-06', amount: 1500 }]);
+  assert.deepEqual(lines.map(l => [l.change, l.balance]), [[-2000, -2000], [7000, 5000], [-1000, 4000], [1500, 5500]]);
+});
+
+test('work before the start of the records earns no salary, and a driver who was there then works from its first day', () => {
+  const at = (day: string) => `${day}T06:00:00.000Z`, early = [{ at: at('2025-12-10'), truck_id: 1 }], late = [{ at: at('2026-01-05'), truck_id: null }, { at: at('2026-01-07'), truck_id: 2 }];
+  assert.deepEqual(workedMonths(sinceStart(early, '2026-01-01', false), '2026-01-31'), [{ on: '2026-01-31', truck_id: 1, days: 31 }]);
+  assert.deepEqual(workedMonths(sinceStart(late, '2026-01-01', true), '2026-01-31'), [{ on: '2026-01-31', truck_id: 2, days: 31 }]);
+  assert.deepEqual(workedMonths(sinceStart(late, '2026-01-01', false), '2026-01-31'), [{ on: '2026-01-31', truck_id: 2, days: 24 }]);
+  // Someone given a truck only in March was not on it in January.
+  assert.deepEqual(workedMonths(sinceStart([{ at: at('2026-01-05'), truck_id: null }, { at: at('2026-03-10'), truck_id: 2 }], '2026-01-01', true), '2026-02-28'), []);
 });

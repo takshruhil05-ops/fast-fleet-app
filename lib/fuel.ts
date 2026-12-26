@@ -1,13 +1,15 @@
 // Refills and starting fuel, and the fuel each trip used: checks what was typed, saves it, then works the trips out again.
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
+import { updateTolls } from './fastag.ts';
 import { readPaidBy, readPayer, type PaidBy, type Trip } from './expenses.ts';
-import { balanceOf, ledger, odometerCheck, priceOf, refillChecks, sayDay, type FuelState, type TripFuel, type Odometer, type Start } from './fuel-rules.ts';
+import { balanceOf, ledger, odometerCheck, priceOf, refillChecks, sayDay, startSeen, type FuelState, type TripFuel, type Odometer, type Start } from './fuel-rules.ts';
 import type { Person } from './people.ts';
 import { answersNeeded, cylindersOpened, extraFuel, gaugeAlerts, silences } from './fuel-alerts.ts';
 import { loadLimits } from './limits.ts';
 import { loadReadings, lastAnswer } from './readings.ts';
 import { openItems, reviewItem, type Item } from './review-items.ts';
+import { startDay, startOf } from './start-date.ts';
 import { sameRefill, watchGauge } from './tata-rules.ts';
 import { needMoney, readId, readMoney, readOdometer, readQuantity, readReason, readTime, rupees, text, thisMinute, today, type Input } from './read.ts';
 import { history, latestChanges, refuseOldForm, transact, type Save } from './records.ts';
@@ -167,11 +169,14 @@ export const saveRefill = (db: Db, person: Person, input: Input, id?: number) =>
   return saved;
 });
 
+/** Saves a truck's starting figures, which also say when its records begin. */
 export const saveStart = (db: Db, person: Person, truckId: number, input: Input) => transact(db, person, input, async (tx, save) => {
   const records = await loadTruck(tx, truckId), { truck, start } = records;
   if (start) refuseOldForm(input.version, (await latestChanges(tx, ['fuel_start']))('fuel_start', start.id));
   const at = readTime(input.at, 'the fuel records begin'), full = Boolean(input.full);
   if (!at) throw new Bad('Enter the date and time the fuel records begin.');
+  const early = await startDay(tx) && records.trips.find(t => t.started_at < at);
+  if (early) throw new Bad(`${early.from_place} to ${early.to_place} began before this. Enter an earlier time, or correct that trip.`);
   // What is left blank is taken from Tata's readings, if there are any near that time.
   const { gauge } = records, level = gauge?.percentAt(Date.parse(at)), scale = gauge?.scaleAt(Date.parse(at)), live = gauge?.live();
   const odometer_km = readOdometer(input) ?? gauge?.odometerAt(Date.parse(at)) ?? null;
@@ -185,6 +190,7 @@ export const saveStart = (db: Db, person: Person, truckId: number, input: Input)
   const saved = await save({ record: 'fuel_start', id: start?.id, reason: readReason(input),
     values: { truck_id: truckId, at, odometer_km, quantity_milli, full, price, rough_m_per_unit: mileage } });
   await updateFuel(tx, save, truckId, `the starting fuel was ${start ? 'changed' : 'entered'}`);
+  if (start?.at !== at) await updateTolls(tx, save, truckId, 'the time the truck\'s records begin was changed');
   return saved;
 });
 
@@ -201,11 +207,17 @@ async function itemsOf(q: Queryable, records: Records, readAt: string | null): P
   const enterBill = (at: string | number): [string, string] => ['Enter the bill', `/fuel?${new URLSearchParams({ bill: String(truck_id), at: new Date(at).toISOString() })}`];
   const opened = truck.fuel === 'CNG' ? 'Possible cause: closed cylinder opened.' : 'Possible cause: refill missing.';
 
-  if (!start) add({ kind: 'start', key: [truck_id], group: 2, stops: true, trip_ids: trips.slice(0, 1).map(t => t.id), from: trips[0]?.started_at ?? refills[0]?.filled_at ?? today(), when: '', text: 'Starting fuel and odometer missing.', fix: ['Enter starting fuel', `/fuel?start=${truck_id}`] });
+  const opens = await startDay(q), soon = opens !== null && opens > today(), old = Boolean(start && opens && start.at < startOf(opens));
+  // Before a start date that is still to come, there is nothing to read yet.
+  if (soon && (!start || old)) { /* asked for on the day */ }
+  else if (!start || old) add({ kind: 'start', key: [truck_id], group: 2, stops: true, trip_ids: trips.slice(0, 1).map(t => t.id), from: trips[0]?.started_at ?? refills[0]?.filled_at ?? today(), when: '', text: old ? `Starting fuel and odometer are from before ${sayDay(opens!)}.` : 'Starting fuel and odometer missing.', fix: ['Enter starting fuel', `/fuel?start=${truck_id}`] });
   else if (result && result.shortSince) {
     const left = balanceOf(start, result).left.quantity;
     add({ kind: 'short', key: [truck_id], figures: [result.shortSince], group: 2, from: start.at, when: '', text: `${left <= -100 ? `${said(-left)} more` : 'More'} fuel used than the tank had. Possible cause: refill missing or rough mileage too low.`, fix: ['Open Fuel', '/fuel'] });
   }
+
+  const seen = start && !old && result ? startSeen(start, result, truck.full_tank_milli) : null, kg = (milli: number) => Math.round(milli / 1000);
+  if (seen !== null) add({ kind: 'start-fuel', key: [truck_id], figures: [kg(seen), kg(start!.quantity_milli)], group: 2, from: start!.at, when: '', text: `Starting fuel looks like ${said(kg(seen) * 1000)}, not ${said(start!.quantity_milli)}.`, fix: ['Correct starting fuel', `/fuel?start=${truck_id}&fuel=${kg(seen)}`] });
 
   const doubtful = new Set<number>(); // rises found as refills that are more likely a cylinder being opened
   if (gauge) {
@@ -313,6 +325,6 @@ export async function fuelPage(db: Db) {
     idle: perTruck.flatMap(p => p.idle), found: perTruck.flatMap(p => p.found),
     refills: perTruck.flatMap(p => p.refills).sort((a, b) => b.filled_at.localeCompare(a.filled_at) || b.id - a.id),
     trips: perTruck.flatMap(p => p.trips).sort((a, b) => b.started_at.localeCompare(a.started_at) || b.id - a.id),
-    drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
+    drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows, starts_on: await startDay(db)
   };
 }

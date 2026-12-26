@@ -4,6 +4,7 @@ import { loadCosts } from './costs.ts';
 import type { Db, Queryable } from './db.ts';
 import { dayInIndia, leftToPay, leftWithout, sum, tripOn } from './expense-rules.js';
 import { loadLimits } from './limits.ts';
+import { loadOldMoney } from './old-money.ts';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readReason, rupees, text, today, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact, type Save } from './records.ts';
@@ -45,7 +46,9 @@ export const loadTripList = async (q: Queryable) =>
 export const expensesPage = async (db: Db) => ({
   expenses: await loadExpenses(db), costs: await loadCosts(db), trips: await loadTripList(db),
   trucks: (await db.query('SELECT id, name, salary FROM truck ORDER BY id')).rows,
-  drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
+  drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows,
+  /** Bills from before the records began. */
+  old: (await loadOldMoney(db)).filter(m => m.kind === 'bill')
 });
 
 export function readPaidBy(input: Input) {

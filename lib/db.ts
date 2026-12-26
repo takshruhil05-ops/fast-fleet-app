@@ -410,7 +410,37 @@ const STEPS = [
      remind_days integer NOT NULL CHECK (remind_days > 0), -- days before expiry
      red_days integer NOT NULL CHECK (red_days BETWEEN 0 AND remind_days)
    );
-   CREATE UNIQUE INDEX paper_once ON paper (truck_id, kind, lower(coalesce(what, '')));`
+   CREATE UNIQUE INDEX paper_once ON paper (truck_id, kind, lower(coalesce(what, '')));`,
+  `CREATE TABLE opening ( -- one row, from the day the owner chooses when the records begin
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     starts_on date NOT NULL CHECK (extract(day FROM starts_on) = 1),
+     fastag_balance integer -- as that day began; empty until someone enters it
+   );
+   CREATE TABLE driver_opening ( -- what a driver was owed when the records began
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     driver_id integer NOT NULL UNIQUE CONSTRAINT driver_opening_driver_exists REFERENCES driver,
+     owed integer NOT NULL, -- below zero, the driver held the owner's money
+     as_of date NOT NULL -- everything before this day is already in it
+   );
+   CREATE TABLE old_money ( -- freight and bills from before the start that were still unpaid; never profit or a cost
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     kind text NOT NULL CHECK (kind IN ('freight', 'bill')),
+     what text, -- the owner's words; a load may have only its source
+     source text,
+     amount integer NOT NULL CHECK (amount > 0), -- what was still unpaid
+     due_on date,
+     written_off integer NOT NULL DEFAULT 0 CHECK (written_off >= 0),
+     write_off_reason text,
+     CHECK (CASE kind WHEN 'freight' THEN source IS NOT NULL ELSE what IS NOT NULL AND source IS NULL AND written_off = 0 END)
+   );
+   CREATE TABLE old_payment ( -- money that came for old freight, or was paid on an old bill
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     old_money_id integer NOT NULL REFERENCES old_money,
+     amount integer NOT NULL CHECK (amount > 0),
+     driver_id integer CONSTRAINT old_payment_driver_exists REFERENCES driver, -- empty when it went through the bank
+     paid_on date NOT NULL
+   );
+   CREATE INDEX old_payment_of ON old_payment (old_money_id);`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

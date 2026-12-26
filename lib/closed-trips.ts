@@ -10,7 +10,7 @@ export class AskClosed extends Ask {
   /** What was already typed as the reason. */
   reason: string | null;
   constructor(trips: ClosedTrip[], reason: string | null) {
-    super(trips.length === 1 ? 'This changes a closed trip.' : `This changes ${trips.length} closed trips.`, 'closedOk', ['No, go back', 'Yes, save it']);
+    super(!trips.length ? 'A trip is already closed. Why is this changing?' : trips.length === 1 ? 'This changes a closed trip.' : `This changes ${trips.length} closed trips.`, 'closedOk', ['No, go back', 'Yes, save it']);
     this.trips = trips;
     this.reason = reason;
   }
@@ -21,6 +21,8 @@ export const reasonOf = (input: Input) => [input.closedReason, input.reason, inp
 
 /** What the app works out on a trip by itself. Any other column is a person's entry, so a new worked-out column must be added here. */
 const WORKED_OUT = ['fuel_milli', 'fuel_cost', 'fuel_km', 'fuel_state', 'fuel_by', 'tolls', 'profit'];
+/** Starting figures. They change freely only until a trip closes: the truck's own first trip, or any trip for those of the business. */
+const OPENING: string[] = ['opening', 'driver_opening', 'old_money', 'fuel_start'] satisfies Change['record'][];
 type Row = { id: number; route: string; truck: string; profit: number; ended_at: string; fuel_cost: number | null; fuel_state: string | null };
 
 /** Follows the changes of one entry. `old` is the whole record before it, and `changed` the names of what is different now. */
@@ -37,12 +39,15 @@ export class ClosedTrips {
   #restored = new Set<number>();
   /** Something was deleted or restored, so there is no form in which a person could put a trip right first. */
   #moved = false;
+  /** The trucks whose starting figures changed, and null for those of the business. */
+  #opening = new Set<number | null>();
   #deleted: Values[] = [];
   #happened: string | null = null;
 
   saw({ record, id, values, happened }: Change, old: Values | null, changed: string[]) {
     this.#happened ??= happened ?? null;
     if (!changed.length) return;
+    if (old && OPENING.includes(record)) this.#opening.add((old.truck_id as number | undefined) ?? null);
     if (record !== 'trip') { this.#touched(record, old, values); return; }
     if (id === undefined || !old) return;
     if (changed.includes('closed_at')) this.#closing.add(id);
@@ -53,6 +58,7 @@ export class ClosedTrips {
   /** A whole record was deleted or restored. */
   moved(record: Change['record'], row: Values, deleted: boolean) {
     this.#moved = true;
+    if (OPENING.includes(record)) this.#opening.add(null);
     if (record !== 'trip') this.#touched(record, row);
     else if (!deleted) this.#restored.add(row.id as number);
     else if (row.closed_at) this.#deleted.push(row);
@@ -74,7 +80,10 @@ export class ClosedTrips {
     const lost = rows.find(t => t.fuel_cost === null && this.#hadFuel.has(t.id));
     if (lost && !this.#moved) throw new Bad(lost.fuel_state === 'before' ? `The starting fuel must be from before ${lost.route}, which is closed.` : `Enter the odometer. The fuel cost of ${lost.route}, which is closed, needs it.`);
     const listed = rows.filter(t => direct(t) || was(t) !== t.profit);
-    if (!this.#deleted.length && !listed.some(t => direct(t) || !this.#happened || t.ended_at > this.#happened)) return;
+    if (!this.#deleted.length && !listed.some(t => direct(t) || !this.#happened || t.ended_at > this.#happened)) {
+      if (this.#opening.size && !reasonOf(input) && (await tx.query('SELECT 1 FROM trip WHERE closed_at IS NOT NULL AND ($1 OR truck_id = ANY($2)) LIMIT 1', [this.#opening.has(null), [...this.#opening].filter(id => id !== null)])).rows.length) throw new AskClosed([], null);
+      return;
+    }
     if (reasonOf(input) && (input.closedOk === true || (!this.#deleted.length && listed.length === 1 && this.#own.has(listed[0]!.id)))) return;
     const names = new Map((await tx.query<{ id: number; name: string }>('SELECT id, name FROM truck')).rows.map(k => [k.id, k.name]));
     const deleted = this.#deleted.map(t => ({ route: `${t.from_place} to ${t.to_place}`, truck: names.get(t.truck_id as number)!, was: t.profit as number, now: null }));

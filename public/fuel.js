@@ -8,7 +8,7 @@ const relabel = (field, text) => { field.firstChild.textContent = text; };
 export async function fuelPage() {
   const { notice, done, store } = saver(refresh);
   const trucksBox = el('div', { className: 'tiles' }), checksBox = el('section', { className: 'card', hidden: true });
-  let trucks = [], found = [], review = [], refills = [], trips = [], drivers = [];
+  let trucks = [], found = [], review = [], refills = [], trips = [], drivers = [], startsOn = null;
   const truckOf = id => trucks.find(t => t.id === id), driverName = id => id == null ? 'none' : drivers.find(d => d.id === id)?.name ?? 'an unknown driver';
   const percent = value => `${Math.round(value)}%`;
   const round = milli => Math.round(milli / 100) * 100;
@@ -45,7 +45,7 @@ export async function fuelPage() {
   };
 
   async function refresh() {
-    ({ trucks, found, review, refills, trips, drivers } = await api('GET', '/api/fuel'));
+    ({ trucks, found, review, refills, trips, drivers, starts_on: startsOn } = await api('GET', '/api/fuel'));
     const fold = folder(trucksBox);
     trucksBox.replaceChildren(...trucks.map(t => truckCard(t, fold)));
     if (!trucks.length) trucksBox.append(el('p', { className: 'mute' }, 'Add your trucks in Settings first.'));
@@ -73,14 +73,16 @@ export async function fuelPage() {
       el('div', { className: 'pad acts' }, begin));
   }
 
-  function editStart(truck) {
-    const { start, fuel, tata } = truck, one = unit(fuel), many = units(fuel), first = trips.findLast(t => t.truck_id === truck.id);
-    const full = tickField('Tank was full', 'full', start?.full ?? false), quantity = quantityField(`Fuel in the tank in ${many}`, 'quantity', start ? plain(start.quantity_milli) : '');
+  /** `seen` is what the first full refill showed was in the tank. */
+  function editStart(truck, seen) {
+    // Figures from before the start date are typed again, not corrected.
+    const { start: saved, fuel, tata } = truck, start = saved && startsOn && localTime(saved.at) < startsOn ? null : saved, one = unit(fuel), many = units(fuel), first = trips.findLast(t => t.truck_id === truck.id);
+    const full = tickField('Tank was full', 'full', start?.full ?? false), quantity = quantityField(`Fuel in the tank in ${many}`, 'quantity', seen ?? (start ? plain(start.quantity_milli) : ''));
     full.addEventListener('input', () => { if (box(full, 'full').checked && truck.full_tank_milli) box(quantity, 'quantity').value = plain(truck.full_tank_milli); });
     openForm({
       title: `Starting fuel, ${truck.name}`,
       fields: [
-        time('When', 'at', localTime(start?.at ?? first?.started_at ?? Date.now())), el('p', { className: 'mute' }, 'Trips and refills count from this time.'),
+        time('When', 'at', localTime(start?.at ?? first?.started_at ?? Date.now())), el('p', { className: 'mute' }, startsOn ? `When it first unloaded on or after ${shortDay(startsOn)}, or 12:00 am that day if it was empty.` : 'Trips and refills count from this time.'),
         tata && el('p', { className: 'mute' }, 'Blank odometer, fuel or mileage uses Tata.'),
         odometerField(start?.odometer_km, 'Odometer in km'), full, quantity, moneyField(`Last price per ${one}`, 'price', typed(start?.price)),
         quantityField(`Rough mileage in km per ${one}`, 'mileage', start ? plain(start.rough_m_per_unit) : ''),
@@ -90,7 +92,7 @@ export async function fuelPage() {
         at: () => ['When', dateTime(value)], odometer_km: () => ['Odometer', kilometres(value)], quantity_milli: () => ['Fuel in the tank', amountOf(value, fuel)], full: () => ['Tank was full', value ? 'yes' : 'no'],
         price: () => ['Price', `${rupees(value)} per ${one}`], rough_m_per_unit: () => ['Rough mileage', mileage(value / 1000, fuel)]
       })[key]()),
-      save: values => store('PUT', `/api/trucks/${truck.id}/fuel-start`, { ...values, version: start?.version }, `Starting fuel saved for ${truck.name}.`)
+      save: values => store('PUT', `/api/trucks/${truck.id}/fuel-start`, { ...values, version: saved?.version }, `Starting fuel saved for ${truck.name}.`)
     });
   }
 
@@ -141,7 +143,7 @@ export async function fuelPage() {
   const link = new URLSearchParams(location.search), refill = refills.find(r => String(r.id) === link.get('refill')), start = truckOf(Number(link.get('start'))), billed = truckOf(Number(link.get('bill')));
   if (link.size) history.replaceState(null, '', '/fuel');
   if (refill) editRefill(refill);
-  else if (start) editStart(start);
+  else if (start) editStart(start, link.get('fuel') ?? undefined);
   else if (billed) editRefill(null, found.find(f => f.truck_id === billed.id && f.at === link.get('at')) ?? { truck_id: billed.id, at: link.get('at') });
   return [
     notice, done,

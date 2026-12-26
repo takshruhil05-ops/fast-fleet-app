@@ -1,4 +1,5 @@
 import { amountOf, api, box, choiceField, count, dateTime, dayField as day, deleteButton, el, facts, historyOf, kilometres, localTime, moneyField as money, moreFields as more, odometerField, openDetails, openForm, paiseIn, reasonField as reason, route, row, rupees, saver, selectField, shortDay, textField, tickField, tile, time, today, typed, typedOrZero, underForm, warn } from './page.js';
+import { oldMoney } from './old-money.js';
 import { beganBefore, daysSince } from './expense-rules.js';
 import { MISSING, platformFee, SMALL_REST, SOURCES } from './trip-money.js';
 
@@ -11,14 +12,15 @@ const LINE = { extra: 'Extra', deduction: 'Deduction' };
 export async function tripsPage() {
   const { notice, done, store } = saver(refresh);
   const parkedCard = el('section', { className: 'card' }), dueCard = el('section', { className: 'card', id: 'due' }), runningBox = el('section', { className: 'tiles' }), tripsBox = el('div'), dueBox = el('div'), dueTotal = el('b');
-  let trips = [], trucks = [], drivers = [], idle = [];
+  let trips = [], trucks = [], drivers = [], idle = [], old = [];
+  const oldFreight = oldMoney(store, () => drivers);
   const truckName = id => trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
   const fuelOf = id => trucks.find(t => t.id === id)?.fuel;
   const driverName = id => id == null ? 'none' : drivers.find(d => d.id === id)?.name ?? 'an unknown driver';
   const runningOn = truckId => trips.find(t => t.truck_id === truckId && t.stage === 'running');
 
   async function refresh() {
-    ({ trips, trucks, drivers, idle } = await api('GET', '/api/trips'));
+    ({ trips, trucks, drivers, idle, old } = await api('GET', '/api/trips'));
     const group = (stage, title, open) => {
       const list = trips.filter(t => t.stage === stage);
       return list.length ? el('details', { className: 'group', open }, el('summary', {}, title, el('span', { className: 'count' }, String(list.length))), ...list.map(tripRow)) : null;
@@ -31,9 +33,11 @@ export async function tripsPage() {
     parkedCard.hidden = !parked.length;
     if (running.length === trips.length) tripsBox.append(el('p', { className: 'pad mute' }, !trucks.length ? 'Add your trucks in Settings first.' : trips.length ? 'None yet.' : 'No trips yet.'));
     const due = trips.filter(t => t.stage !== 'running' && t.due > 0).sort((a, b) => (a.due_on ?? '9').localeCompare(b.due_on ?? '9') || a.ended_at.localeCompare(b.ended_at));
-    dueTotal.textContent = rupees(due.reduce((sum, t) => sum + t.due, 0));
-    dueBox.replaceChildren(...due.map(t => row(route(t), [`${truckName(t.truck_id)}, ${t.source}`, dueText(t), lateProof(t)], rupees(t.due), () => details(t))));
-    if (!due.length) dueBox.append(el('p', { className: 'pad mute' }, 'Nothing due.'));
+    const oldDue = old.filter(m => m.left > 0);
+    dueTotal.textContent = rupees([...due.map(t => t.due), ...oldDue.map(m => m.left)].reduce((sum, amount) => sum + amount, 0));
+    dueBox.replaceChildren(...oldDue.map(m => row(m.name, [`Old freight, ${m.source}`, m.due_on ? onTime(m.due_on) : 'No due date'], rupees(m.left), () => oldFreight.details(m))),
+      ...due.map(t => row(route(t), [`${truckName(t.truck_id)}, ${t.source}`, dueText(t), lateProof(t)], rupees(t.due), () => details(t))));
+    if (!due.length && !oldDue.length) dueBox.append(el('p', { className: 'pad mute' }, 'Nothing due.'));
   }
   const lastOf = truckId => trips.find(t => t.truck_id === truckId);
   function parkedRow(truck) {
@@ -74,11 +78,9 @@ export async function tripsPage() {
   const changesWhen = t => t.fuel_by === 'tata' ? 'when the real pump bills are entered' : 'at the next full refill';
   const lateProof = t => t.proof_late ? warn('Delivery proof not sent') : null;
   const overText = t => t.receipts.some(r => r.amount) ? 'extra received' : 'we owe';
+  const onTime = day => daysSince(day) > 0 ? warn(`${count(daysSince(day), 'day')} overdue`) : `Due ${shortDay(day)}`;
   function dueText(t) {
-    if (t.due_on) {
-      const late = daysSince(t.due_on);
-      return late > 0 ? warn(`${count(late, 'day')} overdue`) : `Due ${shortDay(t.due_on)}`;
-    }
+    if (t.due_on) return onTime(t.due_on);
     if (t.stage === 'cancelled') return 'No due date';
     if (t.proof_sent) return 'Delivery proof not approved';
     return lateProof(t) ? 'No due date' : 'Delivery proof not sent';
@@ -182,7 +184,8 @@ export async function tripsPage() {
     began.addEventListener('input', () => { ownStart = true; });
     overBhatta.addEventListener('input', () => { ownBhatta = true; });
     function fillPast() {
-      const id = Number(box(truck, 'truckId').value), end = box(over, 'endedAt').value, start = end && beganBefore(trips, idle, id, new Date(`${end}+05:30`).toISOString());
+      const id = Number(box(truck, 'truckId').value), end = box(over, 'endedAt').value, before = end && new Date(`${end}+05:30`).toISOString(), first = !lastOf(id) && trucks.find(t => t.id === id)?.begins_at;
+      const start = before && (beganBefore(trips, idle, id, before) ?? (first && first <= before ? first : null));
       overOdometer.firstChild.textContent = odometerLabel(id);
       if (!ownBhatta) box(overBhatta, 'bhatta').value = typedOrZero(trucks.find(t => t.id === id)?.bhatta);
       if (!ownStart) box(began, 'startedAt').value = start ? localTime(start) : '';
@@ -194,8 +197,8 @@ export async function tripsPage() {
       if (trip) return;
       startsFrom.hidden = true;
       if (isPast()) return fillPast();
-      const last = lastOf(id), idle = trucks.find(t => t.id === id)?.idle;
-      box(began, 'startedAt').value = localTime(idle ? idle.ended_at ?? Date.now() : last?.ended_at ?? Date.now());
+      const last = lastOf(id), { idle, begins_at: first } = trucks.find(t => t.id === id) ?? {};
+      box(began, 'startedAt').value = localTime(idle ? idle.ended_at ?? Date.now() : last?.ended_at ?? first ?? Date.now());
       startsFrom.hidden = !last?.ended_at;
       if (last?.ended_at) startsFrom.textContent = `Truck is at ${last.cancel_place ?? last.to_place} since ${dateTime(last.ended_at)}${idle ? ', idle' : ''}.`;
     });
@@ -267,7 +270,7 @@ export async function tripsPage() {
 
   function receiveFreight(trip, receipt) {
     const list = trips.filter(t => t.due > 0 || t.id === trip?.id || receipt);
-    const pick = selectField('Trip', 'tripId', [['', 'Choose'], ...list.map(t => [t.id, `${route(t)}, ${truckName(t.truck_id)}: ${rupees(Math.max(0, t.due))} due`])], trip?.id);
+    const pick = selectField('Trip', 'tripId', [['', 'Choose'], ...list.map(t => [t.id, `${route(t)}, ${truckName(t.truck_id)}: ${rupees(Math.max(0, t.due))} due`]), ...(trip ? [] : old.filter(m => m.left > 0).map(m => [`old ${m.id}`, `Old freight, ${m.name}: ${rupees(m.left)} due`]))], trip?.id);
     const amount = money('Amount received', 'amount', receipt ? String(receipt.amount / 100) : typed(Math.max(0, trip?.due ?? 0)));
     const question = el('legend'), why = textField('Reason', 'why', '', { maxLength: 300 }), after = el('p', { className: 'mute' });
     const rest = choiceField('', 'rest', [['coming', 'Still to come'], ['never', 'Will never come']]);
@@ -283,6 +286,8 @@ export async function tripsPage() {
       why.hidden = rest.querySelector(':checked')?.value !== 'never';
       after.textContent = chosen ? `Due now ${rupees(before)}, after this ${rupees(why.hidden ? Math.max(0, left) : 0)}.` : '';
     }
+    // Old freight has its own window, because it changes no trip.
+    pick.addEventListener('input', () => { const load = old.find(m => `old ${m.id}` === box(pick, 'tripId').value); if (load) oldFreight.pay(load); });
     pick.addEventListener('input', () => { if (!own) box(amount, 'amount').value = typed(Math.max(0, trips.find(t => t.id === Number(box(pick, 'tripId').value))?.due ?? 0)); update(); });
     amount.addEventListener('input', () => { own = true; update(); });
     rest.addEventListener('input', update);
@@ -329,10 +334,11 @@ export async function tripsPage() {
   }
 
   await refresh();
-  const link = new URLSearchParams(location.search), wanted = trips.find(t => String(t.id) === link.get('trip')), still = trucks.find(t => String(t.id) === link.get('idle'));
+  const link = new URLSearchParams(location.search), wanted = trips.find(t => String(t.id) === link.get('trip')), still = trucks.find(t => String(t.id) === link.get('idle')), load = old.find(m => String(m.id) === link.get('old'));
   if (link.size) history.replaceState(null, '', '/trips');
   if (wanted) details(wanted);
   else if (still) markIdle(still, lastOf(still.id));
+  else if (load) oldFreight.details(load);
   dueCard.append(el('h2', { className: 'split' }, 'Money still due ', dueTotal), dueBox);
   if (location.hash === '#due') requestAnimationFrame(() => dueCard.scrollIntoView());
   return [

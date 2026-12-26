@@ -1,7 +1,7 @@
 import { aroundSending, daysIn } from './driver-rules.js';
 import { api, box, count, dayField, deleteButton, el, historyOf, moneyField, openDetails, openForm, paiseIn, reasonField, row, rupees, selectField, shortDay, today, typedOrZero, underForm, warn } from './page.js';
 
-const KIND = { salary: 'Salary', bhatta: 'Bhatta', refill: 'Fuel paid by driver', sent: 'Money sent', freight: 'Freight collected' };
+const KIND = { opening: 'Starting balance', salary: 'Salary', bhatta: 'Bhatta', refill: 'Fuel paid by driver', sent: 'Money sent', freight: 'Freight collected' };
 
 /** The driver part of the Expenses page. `store` saves an entry and reloads the page; `openExpense` shows one expense. */
 export function driversCard(store, openExpense) {
@@ -26,10 +26,12 @@ export function driversCard(store, openExpense) {
     const openTrip = () => { location.href = `/trips?trip=${l.trip_id}`; }, part = l.days && l.days < daysIn(l.on) && `${l.days} of ${daysIn(l.on)} days`;
     const open = {
       salary: () => editSalary(l, driver), sent: () => sendMoney(driver, l), expense: () => openExpense(l.id),
-      bhatta: openTrip, freight: openTrip, refill: () => { location.href = '/fuel'; }
-    }[l.kind];
+      bhatta: openTrip, freight: openTrip, refill: () => { location.href = '/fuel'; },
+      old: () => { location.href = l.kind === 'freight' ? `/trips?old=${l.id}` : `/expenses?old=${l.id}#bills`; },
+      opening: () => { location.href = '/settings'; }
+    }[l.old ? 'old' : l.kind];
     return el('button', { className: 'line', onclick: open }, el('span', {}, l.what ?? KIND[l.kind], el('small', {}, [shortDay(l.on), l.route ?? l.truck, part].filter(Boolean).join(', '))),
-      el('span', { className: 'fuel-sum' }, rupees(l.change), driver && el('small', {}, `Balance ${rupees(l.balance)}`)));
+      el('span', { className: 'fuel-sum' }, rupees(l.kind === 'opening' ? l.balance : l.change), driver && l.kind !== 'opening' && el('small', {}, `Balance ${rupees(l.balance)}`)));
   }
   function details(d) {
     openDetails(titleOf(d),

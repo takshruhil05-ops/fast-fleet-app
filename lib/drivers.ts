@@ -2,22 +2,29 @@
 import { Ask, Bad } from './bad.ts';
 import type { Db, Queryable } from './db.ts';
 import { firstDayOf, lastDayOf, monthShare } from './cost-rules.js';
-import { runningBalance, salaryFor, truckDays, workedMonths, type Entry } from './driver-rules.js';
+import { runningBalance, salaryFor, sinceStart, truckDays, workedMonths, type Entry } from './driver-rules.js';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readReason, rupees, today, type Input } from './read.ts';
 import { transact, type Save } from './records.ts';
+import { startDay } from './start-date.ts';
 
 type Line = Entry & {
   /** For a salary: how many days of the month it is for. */
   days: number | null;
   /** Of the record the line comes from; for something the driver paid for, the expense. */
   id: number;
+  /** It is money from before the records began, and `id` is that of the old freight or bill. */
+  old: boolean;
   driver_id: number | null; trip_id: number | null; truck: string | null; route: string | null; what: string | null;
 };
 
-/** Each truck every driver was given, oldest first. */
-const driverMoves = async (q: Queryable) => Map.groupBy((await q.query<{ driver_id: number; at: string; truck_id: number | null }>(
-  `SELECT record_id AS driver_id, at, (new_values->>'truck_id')::int AS truck_id FROM change WHERE record = 'driver' AND new_values ? 'truck_id' ORDER BY id`)).rows, m => m.driver_id);
+/** Each truck every driver was given since the records began, oldest first. */
+async function driverMoves(q: Queryable) {
+  const start = await startDay(q), there = new Set((await q.query<{ driver_id: number }>('SELECT driver_id FROM driver_opening')).rows.map(d => d.driver_id));
+  const all = Map.groupBy((await q.query<{ driver_id: number; at: string; truck_id: number | null }>(
+    `SELECT record_id AS driver_id, at, (new_values->>'truck_id')::int AS truck_id FROM change WHERE record = 'driver' AND new_values ? 'truck_id' ORDER BY id`)).rows, m => m.driver_id);
+  return new Map([...all].map(([id, history]) => [id, sinceStart(history, start, there.has(id))]));
+}
 
 /** Adds the salary of every month that has ended and has none yet. It gives the same result whenever it runs, so it runs before anything reads a balance,
  * and before Settings change, so that a finished month keeps the salary it had. A truck without a salary waits until one is entered. */
@@ -61,13 +68,15 @@ export async function salariesBetween(q: Queryable, from: string, to: string) {
 export const driverBalances = (db: Db) => transact(db, null, 'automatic', async (tx, save) => {
   await addSalaries(tx, save);
   const lines = Map.groupBy((await tx.query<Line>(
-    `SELECT l.*, k.name AS truck, t.from_place || ' to ' || t.to_place AS route FROM (
-       SELECT 1 AS place, 'salary' AS kind, id, driver_id, earned_on AS "on", amount, truck_id, NULL::int AS trip_id, NULL AS what, days FROM salary
+    `SELECT l.*, l.place = 7 AS old, k.name AS truck, t.from_place || ' to ' || t.to_place AS route FROM (
+       SELECT 0 AS place, 'opening' AS kind, id, driver_id, as_of AS "on", owed AS amount, NULL::int AS truck_id, NULL::int AS trip_id, NULL AS what, NULL::int AS days FROM driver_opening
+       UNION ALL SELECT 1, 'salary', id, driver_id, earned_on, amount, truck_id, NULL, NULL, days FROM salary
        UNION ALL SELECT 2, 'bhatta', id, driver_id, (ended_at AT TIME ZONE 'Asia/Kolkata')::date, bhatta, truck_id, id, NULL, NULL FROM trip WHERE ended_at IS NOT NULL AND bhatta > 0
        UNION ALL SELECT 3, 'expense', e.id, p.driver_id, p.paid_on, p.amount, e.truck_id, e.trip_id, e.what, NULL FROM payment p JOIN expense e ON e.id = p.expense_id WHERE p.paid_by = 'driver' AND p.amount > 0
        UNION ALL SELECT 4, 'refill', id, driver_id, (filled_at AT TIME ZONE 'Asia/Kolkata')::date, paid_amount, truck_id, NULL, NULL, NULL FROM refill WHERE paid_by = 'driver' AND paid_amount > 0
        UNION ALL SELECT 5, 'sent', id, driver_id, sent_on, amount, NULL, NULL, NULL, NULL FROM driver_money WHERE amount > 0
        UNION ALL SELECT 6, 'freight', r.id, t.driver_id, r.received_on, r.amount, t.truck_id, t.id, NULL, NULL FROM freight_receipt r JOIN trip t ON t.id = r.trip_id WHERE r.received_by = 'driver' AND r.amount > 0
+       UNION ALL SELECT 7, CASE m.kind WHEN 'freight' THEN 'freight' ELSE 'expense' END, m.id, p.driver_id, p.paid_on, p.amount, NULL, NULL, 'Old ' || m.kind || ': ' || coalesce(m.what, m.source), NULL FROM old_payment p JOIN old_money m ON m.id = p.old_money_id WHERE p.driver_id IS NOT NULL
      ) l LEFT JOIN trip t ON t.id = l.trip_id LEFT JOIN truck k ON k.id = coalesce(l.truck_id, t.truck_id) ORDER BY l."on", l.place, l.id`)).rows, l => l.driver_id);
   const drivers = (await tx.query<{ id: number; name: string; truck_id: number | null; truck: string | null; salary_missing: boolean; bhatta_missing: number }>(
     `SELECT d.id, d.name, d.truck_id, k.name AS truck, k.id IS NOT NULL AND k.salary IS NULL AS salary_missing,

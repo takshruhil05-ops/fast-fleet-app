@@ -96,7 +96,7 @@ export async function homePage() {
     tataBox.replaceChildren(...(tata.silent ? [el('section', { className: 'card' }, el('h2', {}, 'No Tata readings'), el('p', { className: 'pad' },
       `${tata.last_answer ? `Since ${dateTime(tata.last_answer)}.` : ''} ${tata.error ?? ''} `, el('a', { href: '/settings' }, 'Open Settings')))] : []));
     excel.href = `/api/report?${new URLSearchParams({ from, to })}`;
-    datesButton.replaceChildren(el('b', {}, name), ' ', el('small', {}, range({ from, to })));
+    datesButton.replaceChildren(el('b', {}, name), ' ', el('small', {}, range({ from: page.from, to })));
 
     const waiting = page.review.length, now = to === page.today ? '' : ' today';
     const folds = [folder(profitCard), folder(checkCard)];
@@ -113,7 +113,7 @@ export async function homePage() {
     const box = (tag, colour, label, figure, props, small) => el(tag, { className: `box ${colour}`, ...props }, el('span', {}, label), ' ', el('b', {}, figure), small && el('small', {}, small));
     const open = card => ({ onclick: () => { card.querySelector('details').open = true; card.scrollIntoView({ block: 'nearest' }); } });
     boxes.replaceChildren(
-      box('button', page.profit < 0 ? 'main red' : 'main green', page.profit < 0 ? 'Loss' : 'Profit', inRupees(page.profit), open(profitCard), page.checking && 'Still being checked'),
+      box('button', page.profit < 0 ? 'main red' : 'main green', page.profit < 0 ? 'Loss' : 'Profit', inRupees(page.profit), open(profitCard), page.first_month ? 'First month, incomplete' : page.checking && 'Still being checked'),
       box('a', 'blue', 'Trips done', String(page.trips_done), { href: '/trips' }), box('a', 'amber', `Still due${now}`, inRupees(page.due), { href: '/trips#due' }),
       box('button', 'red', `To review${now}`, String(waiting), open(checkCard)));
   }

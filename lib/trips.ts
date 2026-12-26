@@ -9,6 +9,7 @@ import { afterIdle, cutIdle, dropIdle, loadIdle, parkedTrucks } from './idle.ts'
 import { loadLimits } from './limits.ts';
 import { askAboutOdometer, fuelSoFar, updateFuel } from './fuel.ts';
 import type { FuelState } from './fuel-rules.ts';
+import { loadOldMoney } from './old-money.ts';
 import { askAboutPapers } from './papers.ts';
 import type { Person } from './people.ts';
 import { moneyOf, type MoneyRow } from './profit.ts';
@@ -16,6 +17,7 @@ import { needMoney, readDay, readId, readMoney, readOdometer, readReason, readTi
 import { transact, type Save, type Values } from './records.ts';
 import { sayWhen, type Item } from './review-items.ts';
 import { recordItems, stopping } from './review.ts';
+import { truckBegins } from './start-date.ts';
 import { dueDate, isEstimated, MISSING, platformFee, SMALL_REST, SOURCES, stillMissing, tollsUntil } from './trip-money.js';
 
 const USUAL_FREIGHT = [5000_00, 200000_00] as const;
@@ -73,7 +75,9 @@ async function oneTrip(q: Queryable, id: number) {
 /** `review` is what is open on Needs review about the records, where a page has it already. */
 export const tripsPage = async (db: Db, review?: Item[]) => ({
   trips: await loadTrips(db, { live: true, review: review ?? await recordItems(db, { truckIds: await unloadedTrucks(db) }) }), trucks: await parkedTrucks(db), idle: await loadIdle(db),
-  drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows
+  drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows,
+  /** Freight from before the records began. */
+  old: (await loadOldMoney(db)).filter(m => m.kind === 'freight')
 });
 
 /** The trucks with a trip that is still to be closed. */
@@ -114,8 +118,10 @@ export async function updateCosts(tx: Queryable, save: Save, truckId: number, ca
   await noteTrips(tx, save, truckId);
 }
 
-/** A truck has one running trip, and its trips never overlap. `id` is the trip being changed, if any. */
+/** A truck has one running trip, its trips never overlap, and none is from before its records begin. `id` is the trip being changed, if any. */
 export async function refuseOverlap(q: Queryable, truckId: number, start: string, end: string | null, id: number | null = null) {
+  const begins = await truckBegins(q, truckId);
+  if (begins?.entered && start < begins.at) throw new Bad(`${begins.name}'s records begin on ${sayWhen(begins.at)}. Leave out older trips.`);
   const others = (await q.query<TripRow & { truck: string }>(
     'SELECT t.*, k.name AS truck FROM trip t JOIN truck k ON k.id = t.truck_id WHERE t.truck_id = $1 AND t.id IS DISTINCT FROM $2 ORDER BY t.started_at', [truckId, id])).rows;
   const running = end === null && others.find(o => !o.ended_at);
@@ -134,8 +140,10 @@ export const addTrip = (db: Db, person: Person, input: Input) => transact(db, pe
   if (input.unloaded && !ended_at) throw new Bad('Enter the date and time of unloading.');
   const last = (await tx.query<{ ended_at: string | null }>('SELECT ended_at FROM trip WHERE truck_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1', [truck_id])).rows[0];
   // A trip runs from the end of the previous unloading, so the empty run belongs to it. Idle time after that does not.
+  // A truck's first trip runs from where its records begin, which is where the old trip unloaded.
+  const begins = await truckBegins(tx, truck_id), first = !last && begins?.entered && !(ended_at && begins.at > ended_at) ? begins.at : null;
   const started_at = readTime(input.startedAt, 'the trip began') 
-    ?? (ended_at ? beganBefore(await loadTripList(tx), await loadIdle(tx), truck_id, ended_at) : await afterIdle(tx, truck_id) ?? last?.ended_at ?? thisMinute());
+    ?? (ended_at ? beganBefore(await loadTripList(tx), await loadIdle(tx), truck_id, ended_at) ?? first : await afterIdle(tx, truck_id) ?? last?.ended_at ?? first ?? thisMinute());
   if (!started_at) throw new Bad('Enter the date and time the trip began.');
   if (ended_at && ended_at < started_at) throw new Bad('The trip cannot end before the trip began.');
   await refuseOverlap(tx, truck_id, started_at, ended_at);

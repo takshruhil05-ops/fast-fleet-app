@@ -4,6 +4,7 @@ import { KINDS, type Kind } from './cost-rules.js';
 import type { Db, Queryable } from './db.ts';
 import { leftToPay } from './expense-rules.js';
 import { dropTripNotes, noteTrips } from './expenses.ts';
+import { loadOldMoney } from './old-money.ts';
 import { reclaimTolls, releaseTolls, updateTolls, type Answer } from './fastag.ts';
 import { sayDay } from './fuel-rules.ts';
 import { updateFuel } from './fuel.ts';
@@ -14,7 +15,7 @@ import { eraseHistory, transact, type RecordName, type Row, type Save } from './
 import { refuseOverlap, updateCosts } from './trips.ts';
 
 const NAMES = {
-  trip: 'Trip', freight_receipt: 'Freight received', trip_line: 'Extra or deduction', expense: 'Expense', payment: 'Payment', refill: 'Refill', driver_money: 'Money to driver', monthly_cost: 'Monthly cost', idle_period: 'Idle time'
+  trip: 'Trip', freight_receipt: 'Freight received', trip_line: 'Extra or deduction', expense: 'Expense', payment: 'Payment', refill: 'Refill', driver_money: 'Money to driver', monthly_cost: 'Monthly cost', idle_period: 'Idle time', old_money: 'Old freight or bill', old_payment: 'Payment of old money'
 } satisfies Partial<Record<RecordName, string>>;
 export type Deletable = keyof typeof NAMES;
 type Part = { record: Deletable; row: Row };
@@ -31,6 +32,7 @@ async function withParts(q: Queryable, record: Deletable, id: number) {
   if (!parts.length) throw new Bad('That record was not found.');
   if (record === 'trip') for (const [table, where] of [['trip_line', 'trip_id = $1'], ['freight_receipt', 'trip_id = $1'], ['expense', "trip_id = $1 AND counts_in = 'trip'"]] as const) parts.push(...await find(q, table, where, id));
   parts.push(...await find(q, 'payment', 'expense_id = ANY($1)', parts.filter(p => p.record === 'expense').map(p => p.row.id)));
+  if (record === 'old_money') parts.push(...await find(q, 'old_payment', 'old_money_id = $1', id));
   return parts;
 }
 
@@ -48,6 +50,8 @@ async function describe(q: Queryable, { record, row }: Part): Promise<{ title: s
     case 'refill': return { title: NAMES[record], about: join(await truck(row.truck_id), day(row.filled_at)), amount: row.paid_amount as number };
     case 'driver_money': return { title: NAMES[record], about: join(await one('SELECT name FROM driver WHERE id = $1', row.driver_id), day(row.sent_on)), amount };
     case 'monthly_cost': return { title: String(row.what ?? KINDS[row.kind as Kind]), about: join(row.truck_id ? await truck(row.truck_id) : 'All trucks', `from ${day(row.starts_on)}`), amount };
+    case 'old_money': return { title: `Old ${row.kind}: ${row.what ?? row.source}`, about: null, amount };
+    case 'old_payment': return { title: `Payment for ${await one('SELECT coalesce(what, source) AS name FROM old_money WHERE id = $1', row.old_money_id)}`, about: day(row.paid_on), amount };
     case 'idle_period': return { title: NAMES[record], about: join(await truck(row.truck_id), day(row.started_at)), amount: null };
   }
 }
@@ -86,13 +90,17 @@ const iso = (value: unknown) => value ? new Date(value as string).toISOString() 
 
 /** Refuses a record that no longer fits what was entered since it was deleted. */
 async function refuseMisfit(tx: Queryable, { record, row }: Part) {
-  for (const [parent, id] of [['trip', record === 'expense' && row.counts_in !== 'trip' ? null : row.trip_id], ['expense', row.expense_id]] as const) {
+  for (const [parent, id] of [['trip', record === 'expense' && row.counts_in !== 'trip' ? null : row.trip_id], ['expense', row.expense_id], ['old_money', row.old_money_id]] as const) {
     if (!id || (await tx.query(`SELECT 1 FROM ${parent} WHERE id = $1`, [id])).rows.length) continue;
     const item = (await tx.query<{ title: string }>('SELECT title FROM deleted_record WHERE record = $1 AND record_id = $2 AND contents IS NOT NULL', [parent, id])).rows[0];
     throw new Bad(item ? `First restore ${item.title}, which this belongs to.` : 'What this belonged to is gone, so it cannot be restored.');
   }
   if (record === 'trip') await refuseOverlap(tx, row.truck_id as number, iso(row.started_at)!, iso(row.ended_at));
   if (record === 'idle_period') await refuseIdle(tx, row.truck_id as number, iso(row.started_at)!, iso(row.ended_at));
+  if (record === 'old_payment') {
+    const { left } = (await loadOldMoney(tx)).find(m => m.id === row.old_money_id)!;
+    if ((row.amount as number) > left) throw new Bad(left ? `Only ${rupees(left)} is left. The rest is settled already.` : 'This is settled already.');
+  }
   if (record === 'payment') {
     const bill = (await tx.query<{ amount: number }>('SELECT amount FROM expense WHERE id = $1', [row.expense_id])).rows[0]!;
     const left = leftToPay(bill.amount, (await tx.query<{ amount: number }>('SELECT amount FROM payment WHERE expense_id = $1', [row.expense_id])).rows);
