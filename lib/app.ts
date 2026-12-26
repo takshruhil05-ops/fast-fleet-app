@@ -12,6 +12,7 @@ import { fuelPage, saveRefill, saveStart, startHistory } from './fuel.ts';
 import { checkItem, homePage } from './home.ts';
 import { saveIdle } from './idle.ts';
 import { saveCost } from './costs.ts';
+import { papersPage, renewPaper, savePaper } from './papers.ts';
 import { history } from './records.ts';
 import type { Input } from './read.ts';
 import { reportFile } from './report.ts';
@@ -31,6 +32,7 @@ const PAGE: File = ['index.html', 'text/html'];
 const PAGES: Record<string, File> = { '/': PAGE, '/trips': PAGE, '/fuel': PAGE, '/expenses': PAGE, '/settings': PAGE };
 const FILES: Record<string, File> = {
   ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
+  '/paper-rules.js': ['../lib/paper-rules.js', 'text/javascript'], '/papers.js': ['papers.js', 'text/javascript'],
   '/limit-rules.js': ['../lib/limit-rules.js', 'text/javascript'], '/review.js': ['review.js', 'text/javascript'],
   '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript'],
   '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript'],
@@ -64,8 +66,10 @@ export function createApp({ db, allowSetup = false, allowErase = false, tata = n
   const routes: Route[] = [
     { method: 'GET', path: /^\/api\/settings$/, needs: 'settings', run: () => settings(db) },
     { method: 'PUT', path: /^\/api\/limits$/, needs: 'settings', run: ({ person, input }) => saveLimits(db, person, input) },
+    { method: 'GET', path: /^\/api\/papers$/, needs: 'settings', run: () => papersPage(db) },
+    { method: 'POST', path: /^\/api\/papers\/(\d{1,9})\/renew$/, needs: 'settings', run: ({ person, id, input }) => renewPaper(db, person, id, input) },
     { method: 'GET', path: /^\/api\/limits\/history$/, needs: 'settings', run: () => limitsHistory(db) },
-    ...([['truck', saveTruck], ['driver', saveDriver]] as const).flatMap(([record, store]): Route[] => [
+    ...([['truck', saveTruck], ['driver', saveDriver], ['paper', savePaper]] as const).flatMap(([record, store]): Route[] => [
       { method: 'POST', path: new RegExp(`^/api/${record}s$`), needs: 'settings', run: ({ person, input }) => store(db, person, input) },
       { method: 'PUT', path: new RegExp(`^/api/${record}s/(\\d{1,9})$`), needs: 'settings', run: ({ person, id, input }) => store(db, person, input, id) },
       { method: 'GET', path: new RegExp(`^/api/${record}s/(\\d{1,9})/history$`), needs: 'settings', run: ({ id }) => history(db, record, id) }

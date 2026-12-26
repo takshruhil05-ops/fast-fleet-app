@@ -12,6 +12,7 @@ import { fuelPage } from './fuel.ts';
 import type { Limits } from './limit-rules.js';
 import { loadLimits } from './limits.ts';
 import type { Person } from './people.ts';
+import { paperItems } from './papers.ts';
 import { readDay, rupees, text, today, type Input } from './read.ts';
 import { transact } from './records.ts';
 import { openItems, reviewItem, type Item } from './review-items.ts';
@@ -61,11 +62,13 @@ function tripItems({ trips, trucks }: Trips, balances: Balances, limits: Limits,
 }
 const dayInWords = (at: string) => new Date(at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
 
-/** The whole list of Needs review, in the order of the spec: by group, and in each the oldest first. The pages that Home also needs come with it. */
+/** The whole list of Needs review, in the order of the spec: by group, and in each the oldest first. Renewals come last, or first once something has expired. The pages that Home also needs come with it. */
 async function needsReview(db: Db) {
   const balances = await driverBalances(db), fuel = await fuelPage(db), records = await recordItems(db, { fuel: fuel.items }), trips = await tripsPage(db, records);
   const uploadedTo = (await db.query<{ at: string | null }>('SELECT max(covers_to) AS at FROM statement')).rows[0]!.at, names = new Map(trips.trucks.map(k => [k.id, k.name]));
-  const items = [...records, ...await openItems(db, tripItems(trips, balances, await loadLimits(db), uploadedTo))].sort((a, b) => a.group - b.group || a.at.localeCompare(b.at));
+  const items = [...records, ...await openItems(db, tripItems(trips, balances, await loadLimits(db), uploadedTo)), ...await paperItems(db)];
+  const top = items.find(i => i.expired)?.group, place = (i: Item) => i.group === top ? 0 : i.group;
+  items.sort((a, b) => place(a) - place(b) || a.at.localeCompare(b.at));
   return { balances, fuel, trips, items: items.map(i => ({ ...i, title: i.truck_id === null ? 'All trucks' : names.get(i.truck_id)! })) };
 }
 

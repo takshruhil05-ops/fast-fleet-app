@@ -6,8 +6,8 @@ export type Item = {
   id: string; kind: string;
   /** What a person's "Checked, it's fine" rests on. The item returns when these change. */
   figures: string;
-  /** 1 possible loss, 2 profit may be wrong, 3 money to collect, 4 tidy up. */
-  group: 1 | 2 | 3 | 4;
+  /** 1 possible loss, 2 profit may be wrong, 3 money to collect, 4 tidy up, 5 renewals. */
+  group: 1 | 2 | 3 | 4 | 5;
   truck_id: number | null;
   /** Whether it keeps trips from closing, and which. Without a list, those are the trips the truck was on at the time. */
   stops: boolean; trip_ids: number[] | null;
@@ -17,10 +17,12 @@ export type Item = {
   /** The page that puts the record right, if there is one. */
   fix: { label: string; href: string } | null;
   can_check: boolean;
+  /** Shown in red. `expired` also brings its whole group to the top. */
+  red: boolean; expired: boolean;
   refill_id: number | null; toll_ids: number[];
 };
 type Moment = string | number;
-type Draft = Pick<Item, 'kind' | 'group' | 'text' | 'truck_id'> & Partial<Pick<Item, 'stops' | 'trip_ids' | 'can_check' | 'refill_id' | 'toll_ids'>> & {
+type Draft = Pick<Item, 'kind' | 'group' | 'text' | 'truck_id'> & Partial<Pick<Item, 'stops' | 'trip_ids' | 'can_check' | 'red' | 'expired' | 'refill_id' | 'toll_ids'>> & {
   key: Moment[]; figures?: Moment[]; from: Moment; to?: Moment;
   /** Left empty when only the order needs a time. */
   when?: ''; fix?: [label: string, href: string];
@@ -36,7 +38,7 @@ export function sayWhen(from: Moment, to: Moment = from) {
 }
 
 export const reviewItem = ({ kind, key, figures = [], from, to = from, when, fix, ...rest }: Draft): Item => ({
-  stops: false, trip_ids: null, can_check: true, refill_id: null, toll_ids: [], ...rest, kind,
+  stops: false, trip_ids: null, can_check: true, red: false, expired: false, refill_id: null, toll_ids: [], ...rest, kind,
   id: [kind, ...key].join(' '), figures: figures.join(' '), at: iso(from), until: iso(to), when: when ?? sayWhen(from, to), fix: fix ? { label: fix[0], href: fix[1] } : null
 });
 

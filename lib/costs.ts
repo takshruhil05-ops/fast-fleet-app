@@ -4,7 +4,7 @@ import { KINDS, perMonth, type Cost, type Kind } from './cost-rules.js';
 import type { Db, Queryable } from './db.ts';
 import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readReason, rupees, text, type Input } from './read.ts';
-import { latestChanges, refuseOldForm, transact } from './records.ts';
+import { latestChanges, refuseOldForm, transact, type Save } from './records.ts';
 
 /** `truck_id` is empty when all trucks share the cost. */
 type CostRow = Cost & { id: number; truck_id: number | null; kind: Kind; what: string | null; paid_on: string | null };
@@ -14,6 +14,19 @@ export async function loadCosts(q: Queryable) {
   const latest = await latestChanges(q, ['monthly_cost']);
   return (await q.query<CostRow>('SELECT * FROM monthly_cost ORDER BY truck_id NULLS LAST, id')).rows
     .map(c => ({ ...c, name: c.what ?? KINDS[c.kind], per_month: perMonth(c), version: latest('monthly_cost', c.id) }));
+}
+
+type Values = Omit<CostRow, 'id'>;
+/** A saved cost of the same kind and amount whose dates overlap. `id` is the cost being changed, if any. */
+const findSame = (saved: Awaited<ReturnType<typeof loadCosts>>, { truck_id, kind, what, amount, starts_on, ends_on }: Values, id?: number) => saved.find(c => c.id !== id && c.truck_id === truck_id && c.kind === kind && c.what === what && c.amount === amount
+  && (!c.ends_on || starts_on <= c.ends_on) && (!ends_on || c.starts_on <= ends_on));
+const sayingSame = (same: { name: string; amount: number }) => `${same.name} of ${rupees(Math.abs(same.amount))} is already saved for these dates. Is this the same one?`;
+
+/** Adds the cost of a renewed paper. When the same one is saved already, the first answer renews without adding it again. */
+export async function addRenewalCost(tx: Queryable, save: Save, input: Input, values: Values) {
+  const same = input.sameCost !== true && input.notSame !== true && findSame(await loadCosts(tx), values);
+  if (same) throw new Ask(sayingSame(same), 'notSame', ['Yes, do not add', 'No, add it'], 'sameCost');
+  if (input.sameCost !== true) await save({ record: 'monthly_cost', values, reason: 'Paper renewed' });
 }
 
 export const saveCost = (db: Db, person: Person, input: Input, id?: number) => transact(db, person, input, async (tx, save) => {
@@ -33,11 +46,10 @@ export const saveCost = (db: Db, person: Person, input: Input, id?: number) => t
   if (every === 'period' && !ends_on) throw new Bad('Enter the date it ends.');
   if (ends_on && ends_on < starts_on) throw new Bad('It cannot end before it starts.');
   const paid = input.paidOn === undefined ? old?.paid_on ?? null : readDay(input.paidOn, 'it is paid', { future: true }), paid_on = paid === starts_on ? null : paid;
-  const values = { truck_id, kind, what, every, amount: kind === 'refund' ? -typed : typed, starts_on, ends_on, paid_on };
+  const values: Values = { truck_id, kind, what, every, amount: kind === 'refund' ? -typed : typed, starts_on, ends_on, paid_on };
 
   const unchanged = old && old.truck_id === truck_id && old.kind === kind && old.amount === values.amount;
-  const same = !unchanged && input.notSame !== true && saved.find(c => c.id !== id && c.truck_id === truck_id && c.kind === kind && c.what === what && c.amount === values.amount
-    && (!c.ends_on || starts_on <= c.ends_on) && (!ends_on || c.starts_on <= ends_on));
-  if (same) throw new Ask(`${same.name} of ${rupees(typed)} is already saved for these dates. Is this the same one?`, 'notSame', ['Yes, do not add', 'No, add it']);
+  const same = !unchanged && input.notSame !== true && findSame(saved, values, id);
+  if (same) throw new Ask(sayingSame(same), 'notSame', ['Yes, do not add', 'No, add it']);
   return save({ record: 'monthly_cost', id, values, reason: readReason(input) });
 });

@@ -9,6 +9,7 @@ import { afterIdle, cutIdle, dropIdle, loadIdle, parkedTrucks } from './idle.ts'
 import { loadLimits } from './limits.ts';
 import { askAboutOdometer, fuelSoFar, updateFuel } from './fuel.ts';
 import type { FuelState } from './fuel-rules.ts';
+import { askAboutPapers } from './papers.ts';
 import type { Person } from './people.ts';
 import { moneyOf, type MoneyRow } from './profit.ts';
 import { needMoney, readDay, readId, readMoney, readOdometer, readReason, readTime, rupees, text, thisMinute, type Input } from './read.ts';
@@ -139,6 +140,7 @@ export const addTrip = (db: Db, person: Person, input: Input) => transact(db, pe
   if (ended_at && ended_at < started_at) throw new Bad('The trip cannot end before the trip began.');
   await refuseOverlap(tx, truck_id, started_at, ended_at);
   askAboutFreight(input, values.freight);
+  if (!ended_at) await askAboutPapers(tx, input, truck_id, 'Start the trip?');
   const truck = (await tx.query<{ driver_id: number | null; bhatta: number | null }>('SELECT d.id AS driver_id, k.bhatta FROM truck k LEFT JOIN driver d ON d.truck_id = k.id WHERE k.id = $1', [truck_id])).rows[0];
   const driver_id = input.driverId === undefined ? truck?.driver_id ?? null : readId(input.driverId, 'That driver was not found.');
   const odometer_km = ended_at ? readOdometer(input) : null;
@@ -179,6 +181,7 @@ export const changeTrip = (db: Db, person: Person, id: number, input: Input) => 
   }
   await refuseOverlap(tx, truckId, started_at, ended_at, id);
   if (values.freight !== trip.freight) askAboutFreight(input, values.freight as number);
+  if (!ended_at && truckId !== trip.truck_id) await askAboutPapers(tx, input, truckId, 'Use this truck?');
   if (ended_at && (values.odometer_km !== trip.odometer_km || ended_at !== trip.ended_at || truckId !== trip.truck_id))
     await askAboutOdometer(tx, input, truckId, ended_at, values.odometer_km as number | null, id);
   const saved = await save({ record: 'trip', id, values: { ...values, started_at, ended_at }, reason: readReason(input) });

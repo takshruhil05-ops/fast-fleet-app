@@ -7,7 +7,7 @@ import { updateProfits } from './profit.ts';
 import type { Input } from './read.ts';
 
 /** Table names. They go straight into SQL, so they never come from what a person typed. */
-export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start' | 'statement' | 'top_up' | 'fastag' | 'toll' | 'salary' | 'driver_money' | 'monthly_cost' | 'idle_period' | 'review_limits' | 'review_check';
+export type RecordName = 'truck' | 'driver' | 'trip' | 'trip_line' | 'freight_receipt' | 'expense' | 'payment' | 'refill' | 'fuel_start' | 'statement' | 'top_up' | 'fastag' | 'toll' | 'salary' | 'driver_money' | 'monthly_cost' | 'idle_period' | 'review_limits' | 'review_check' | 'paper';
 type Value = string | number | boolean | null;
 export type Values = Record<string, Value>;
 
@@ -30,6 +30,8 @@ const CLASHES: Record<string, string> = {
   monthly_cost_truck_exists: 'That truck was not found.',
   idle_truck_exists: 'That truck was not found.',
   idle_now: 'This truck is already marked idle.',
+  paper_truck_exists: 'That truck was not found.',
+  paper_once: 'This truck already has that paper.',
   review_check_once: 'This was already checked.'
 };
 

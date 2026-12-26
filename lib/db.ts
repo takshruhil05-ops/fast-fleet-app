@@ -399,7 +399,18 @@ const STEPS = [
    -- The trial diary lines keep what they say, but must not hold on to a trip or receipt that is deleted.
    ALTER TABLE old_diary_page DROP CONSTRAINT IF EXISTS diary_page_trip_id_fkey;
    ALTER TABLE old_diary_line DROP CONSTRAINT IF EXISTS diary_line_waiting_trip_id_fkey, DROP CONSTRAINT IF EXISTS diary_line_receipt_id_fkey;`,
-  `ALTER TABLE monthly_cost ADD COLUMN paid_on date; -- when it first left the bank; empty when that is the day it starts`
+  `ALTER TABLE monthly_cost ADD COLUMN paid_on date; -- when it first left the bank; empty when that is the day it starts`,
+  `CREATE TABLE paper ( -- something of a truck that expires; what each kind is called is in paper-rules.js
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     truck_id integer NOT NULL CONSTRAINT paper_truck_exists REFERENCES truck,
+     kind text NOT NULL,
+     what text, -- the owner's words, only for a kind that says little by itself
+     expires_on date, -- its last good day; without one there is no reminder
+     active boolean NOT NULL, -- false when the owner turned it off
+     remind_days integer NOT NULL CHECK (remind_days > 0), -- days before expiry
+     red_days integer NOT NULL CHECK (red_days BETWEEN 0 AND remind_days)
+   );
+   CREATE UNIQUE INDEX paper_once ON paper (truck_id, kind, lower(coalesce(what, '')));`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

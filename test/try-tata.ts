@@ -49,6 +49,9 @@ for (let i = 1; i <= 20; i++) stood.push([1490 - i * 10, 80 - i * 1.25, 52000 + 
 stood.push([1280, 55, 52160], [1275, 55, 52160], [1270, 55, 52160], [1200, 35, 52160], [1195, 35, 52160], [1190, 35, 52160], [1100, 90, 52160], [1095, 90, 52160], [1090, 90, 52160]);
 for (const [minutes, percent, km, driving] of stood) await tata.save([second(minutes, percent, km, driving)], Date.now() - (minutes - 1) * MIN);
 await send('POST', '/api/refills', { truckId: '2', quantity: '49.5', pump: '4554', paid: '4600', gapOk: true, filledAt: ago(1100) });
+// Papers to renew: one expired, one in its last week, and one with more time.
+const inDays = (days: number) => ago(-days * 24 * 60).slice(0, 10);
+for (const [truckId, kind, days] of [['1', 'insurance', -3], ['1', 'pollution', 5], ['2', 'permit', 12], ['2', 'fitness', 200]] as const) await send('POST', '/api/papers', { truckId, kind, expiresOn: inDays(days), active: 'on' });
 const began = Date.now();
 Object.defineProperty(fake, 'vehicles', { get: () => { const gone = (Date.now() - began) / MIN; return [snapshot(ago(0), Math.max(5, 21 - gone * 0.1), Math.round(81724 + gone * 0.7), drive), second(0, 90, 52160)]; } });
 await tata.start();

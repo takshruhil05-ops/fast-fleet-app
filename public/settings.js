@@ -1,17 +1,20 @@
 import { LIMITS } from './limit-rules.js';
 import { api, dateTime, el, folder, historyOf, moneyField, openDetails, openForm, rupees, saver, shortDay, textField, tickField, typedOrZero, units, warn } from './page.js';
+import { papersCard } from './papers.js';
 
 const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${units(fuel)}`;
 
 export async function settingsPage() {
   const trucksBox = el('div'), driversBox = el('div'), tataBox = el('div'), binCard = el('section', { className: 'card' });
   const { notice, done, store: send } = saver(refresh);
+  const papers = papersCard(send);
   let trucks = [], drivers = [], limits, version;
   const truckName = id => id == null ? 'no truck' : trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
 
   async function refresh() {
-    let tata, bin;
-    [{ trucks, drivers, limits, limits_version: version }, tata, bin] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata'), api('GET', '/api/bin')]);
+    let tata, bin, page;
+    [{ trucks, drivers, limits, limits_version: version }, tata, bin, page] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata'), api('GET', '/api/bin'), api('GET', '/api/papers')]);
+    papers.refresh(page);
     binCard.replaceChildren(folder(binCard)('bin', 'Deleted records', null, String(bin.items.length), bin.items.map(i => binRow(i, bin.can_erase)), 10, 'Nothing deleted.'));
     showTata(tata);
     trucksBox.replaceChildren(...trucks.map(t => row(t.name,
@@ -110,11 +113,15 @@ export async function settingsPage() {
   }
 
   await refresh();
+  const link = new URLSearchParams(location.search);
+  if (link.size) history.replaceState(null, '', '/settings');
+  papers.renewById(Number(link.get('renew')));
   const signOut = el('button', { onclick: async () => { await api('POST', '/api/logout'); location.replace('/login'); } }, 'Sign out');
   return [
     notice, done,
     el('section', { className: 'card' }, el('h2', {}, 'Trucks'), trucksBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editTruck() }, 'Add truck'))),
     el('section', { className: 'card' }, el('h2', {}, 'Drivers'), driversBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editDriver() }, 'Add driver'))),
+    papers.card,
     el('section', { className: 'card' }, el('h2', {}, 'Tata connection'), tataBox),
     el('section', { className: 'card' }, el('h2', {}, 'Needs review'), el('div', { className: 'pad' }, el('button', { onclick: editLimits }, 'Change limits'))),
     binCard,

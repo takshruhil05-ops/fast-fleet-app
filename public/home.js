@@ -10,7 +10,7 @@ const DATES = {
   last: ['Last month', () => { const end = addDays(firstDayOf(today()), -1); return [firstDayOf(end), end]; }],
   week: ['Last 7 days', () => [addDays(today(), -6), today()]]
 };
-const GROUPS = { 1: 'Possible loss', 2: 'Profit may be wrong', 3: 'Money to collect', 4: 'Tidy up' };
+const GROUPS = { 1: 'Possible loss', 2: 'Profit may be wrong', 3: 'Money to collect', 4: 'Tidy up', 5: 'Renewals' };
 
 export async function homePage() {
   const tataBox = el('div'), datesButton = el('button', { className: 'dates', onclick: chooseDates }), boxes = el('div', { className: 'boxes' }), profitCard = el('section', { className: 'card' }), checkCard = el('section', { className: 'card' });
@@ -105,10 +105,7 @@ export async function homePage() {
       row(k.name, [whereIs(k), k.last && count(k.trips.length, 'trip')], el('span', { className: k.profit < 0 ? 'loss' : '' }, inRupees(k.profit)), () => details(k, page))), 5, 'Add your trucks in Settings first.'));
     checkCard.replaceChildren(folds[1]('review', 'Needs review', null, String(waiting), [
       ...(waiting ? [] : [el('p', { className: 'pad mute' }, 'Nothing to check.')]),
-      ...Object.entries(GROUPS).flatMap(([group, name]) => {
-        const items = page.review.filter(i => i.group === Number(group));
-        return items.length ? [el('h3', {}, `${name} (${items.length})`), ...firstFew(items.map(i => reviewRow(i, store)), 5)] : [];
-      }),
+      ...[...Map.groupBy(page.review, i => i.group)].flatMap(([group, items]) => [el('h3', {}, `${GROUPS[group]} (${items.length})`), ...firstFew(items.map(i => reviewRow(i, store)), 5)]),
       ...(page.checked.length ? [folds[1]('checked', 'Already checked', null, String(page.checked.length), page.checked.map(c =>
         el('div', { className: 'line' }, el('span', {}, `${c.title}. ${c.words}`, el('small', {}, `Checked ${shortDay(c.checked_at)}${c.note ? `. ${c.note}` : ''}`)))), 5)] : [])
     ], Infinity));
