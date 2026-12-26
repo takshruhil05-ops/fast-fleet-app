@@ -4,5 +4,5 @@
     "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "verbatimModuleSyntax": true,
     "allowJs": true, "checkJs": true, "noUncheckedIndexedAccess": true, "skipLibCheck": true
   },
-  "include": ["server.ts", "lib", "test"]
+  "include": ["*.ts", "lib", "test"]
 }

@@ -1,3 +1,4 @@
+import { backupCard } from './backup.js';
 import { LIMITS } from './limit-rules.js';
 import { openingCard } from './opening.js';
 import { api, dateTime, el, folder, historyOf, moneyField, openDetails, openForm, rupees, saver, shortDay, textField, tickField, typedOrZero, units, warn } from './page.js';
@@ -8,13 +9,14 @@ const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${uni
 export async function settingsPage() {
   const trucksBox = el('div'), driversBox = el('div'), tataBox = el('div'), binCard = el('section', { className: 'card' });
   const { notice, done, store: send } = saver(refresh);
-  const papers = papersCard(send), opening = openingCard(send);
+  const papers = papersCard(send), opening = openingCard(send), backup = backupCard(send);
   let trucks = [], drivers = [], limits, version;
   const truckName = id => id == null ? 'no truck' : trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
 
   async function refresh() {
-    let tata, bin, page, start;
-    [{ trucks, drivers, limits, limits_version: version }, tata, bin, page, start] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata'), api('GET', '/api/bin'), api('GET', '/api/papers'), api('GET', '/api/opening')]);
+    let tata, bin, page, start, copies;
+    [{ trucks, drivers, limits, limits_version: version }, tata, bin, page, start, copies] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata'), api('GET', '/api/bin'), api('GET', '/api/papers'), api('GET', '/api/opening'), api('GET', '/api/backups')]);
+    backup.refresh(copies);
     papers.refresh(page);
     opening.refresh(start);
     binCard.replaceChildren(folder(binCard)('bin', 'Deleted records', null, String(bin.items.length), bin.items.map(i => binRow(i, bin.can_erase)), 10, 'Nothing deleted.'));
@@ -127,6 +129,7 @@ export async function settingsPage() {
     papers.card,
     el('section', { className: 'card' }, el('h2', {}, 'Tata connection'), tataBox),
     el('section', { className: 'card' }, el('h2', {}, 'Needs review'), el('div', { className: 'pad' }, el('button', { onclick: editLimits }, 'Change limits'))),
+    backup.card,
     binCard,
     el('div', {}, signOut)
   ];

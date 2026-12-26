@@ -1,5 +1,6 @@
 import { addDays, firstDayOf, lastDayOf } from './cost-rules.js';
 import { api, closeDialog, count, dateTime, dayField, el, firstFew, folder, openDetails, route, row, rupees, saver, shortDay, today, warn } from './page.js';
+import { backupTrouble } from './backup.js';
 import { reviewRow } from './review.js';
 import { MISSING } from './trip-money.js';
 
@@ -13,7 +14,7 @@ const DATES = {
 const GROUPS = { 1: 'Possible loss', 2: 'Profit may be wrong', 3: 'Money to collect', 4: 'Tidy up', 5: 'Renewals' };
 
 export async function homePage() {
-  const tataBox = el('div'), datesButton = el('button', { className: 'dates', onclick: chooseDates }), boxes = el('div', { className: 'boxes' }), profitCard = el('section', { className: 'card' }), checkCard = el('section', { className: 'card' });
+  const tataBox = el('div'), backupBox = el('div'), datesButton = el('button', { className: 'dates', onclick: chooseDates }), boxes = el('div', { className: 'boxes' }), profitCard = el('section', { className: 'card' }), checkCard = el('section', { className: 'card' });
   const error = el('p', { className: 'error', role: 'alert' }), { notice, done, store } = saver(refresh);
 
   function chosen() {
@@ -90,11 +91,13 @@ export async function homePage() {
 
   async function refresh() {
     const { name, from, to } = chosen();
-    let page, tata;
-    try { [page, tata] = await Promise.all([api('GET', `/api/home?${new URLSearchParams({ from, to })}`), api('GET', '/api/tata')]); error.textContent = ''; }
+    let page, tata, backup;
+    try { [page, tata, backup] = await Promise.all([api('GET', `/api/home?${new URLSearchParams({ from, to })}`), api('GET', '/api/tata'), api('GET', '/api/backups')]); error.textContent = ''; }
     catch (e) { error.textContent = e.message; datesButton.replaceChildren('Choose dates'); return; }
     tataBox.replaceChildren(...(tata.silent ? [el('section', { className: 'card' }, el('h2', {}, 'No Tata readings'), el('p', { className: 'pad' },
       `${tata.last_answer ? `Since ${dateTime(tata.last_answer)}.` : ''} ${tata.error ?? ''} `, el('a', { href: '/settings' }, 'Open Settings')))] : []));
+    const wrong = backupTrouble(backup);
+    backupBox.replaceChildren(...(wrong ? [el('section', { className: 'card' }, el('h2', {}, wrong), el('p', { className: 'pad' }, el('a', { href: '/settings#backup' }, 'Open Settings')))] : []));
     excel.href = `/api/report?${new URLSearchParams({ from, to })}`;
     datesButton.replaceChildren(el('b', {}, name), ' ', el('small', {}, range({ from: page.from, to })));
 
@@ -119,5 +122,5 @@ export async function homePage() {
   }
 
   await refresh();
-  return [error, notice, done, tataBox, datesButton, boxes, profitCard, checkCard, reports];
+  return [error, notice, done, tataBox, backupBox, datesButton, boxes, profitCard, checkCard, reports];
 }

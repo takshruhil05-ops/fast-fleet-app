@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { chromium, type Browser, type Page } from 'playwright';
 import { startApp } from './helpers.ts';
+import type { Store } from '../lib/backups.ts';
 import type { Tata } from '../lib/tata.ts';
 
 const SIZES = {
@@ -21,9 +22,9 @@ type Screen = {
   look: (name: string) => Promise<void>;
 };
 
-export function screenTest(name: string, run: (screen: Screen) => Promise<void>) {
+export function screenTest(name: string, run: (screen: Screen) => Promise<void>, store?: Store) {
   for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) test(`${name} (${size})`, async t => {
-    const { url, tata } = await startApp(t);
+    const { url, tata } = await startApp(t, { store });
     const context = await (await (browser ??= chromium.launch())).newContext({ ...SIZES[size], timezoneId: 'America/New_York' });
     t.after(() => context.close());
     context.setDefaultTimeout(5000);

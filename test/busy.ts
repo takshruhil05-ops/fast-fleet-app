@@ -5,9 +5,9 @@ import { refund, statement, toll, topUp } from './statement.ts';
 
 const LOAD = { from: 'Town A', to: 'Town B', source: 'FR8', feeKept: 'on' };
 
-export async function busy(t: TestContext) {
+export async function busy(t: TestContext, options?: Parameters<typeof loggedIn>[1]) {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2025-12-15T04:00:00Z') });
-  const owner = await loggedIn(t), add = (path: string, body: object) => ok(owner.post(`/api/${path}`, body));
+  const owner = await loggedIn(t, options), add = (path: string, body: object) => ok(owner.post(`/api/${path}`, body));
   for (const n of [1, 2, 3]) {
     await add('trucks', { name: `Truck ${n}`, registration: `HR00T000${n}`, fuel: 'CNG', fullTank: '100', bhatta: '1500', salary: n === 3 ? '' : '15500' });
     await add('drivers', { name: `Driver ${n}`, truckId: String(n) });

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=24 <27"
   },
   "scripts": {
     "start": "node server.ts",
@@ -11,10 +11,13 @@
     "test": "tsc && node --test test/*.test.ts"
   },
   "dependencies": {
-    "@electric-sql/pglite": "^0.6.4"
+    "@electric-sql/pglite": "^0.6.4",
+    "aws4fetch": "^1.0.20",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "playwright": "^1.66.1",
     "typescript": "^7.1.2"
   }

@@ -10,7 +10,7 @@ The older fuel app in `../fuel-app` keeps running on port 4310. The two share no
 To try the Tata screens and Needs review with made-up trucks, double-click `try-tata.command`. It opens http://127.0.0.1:4330/try already logged in, saves nothing, and never contacts the real Tata.
 
 ## Data
-Everything is in `data/`, which never goes into git (`data/db-photos`, if it is there, is left from when the app kept photos). Nothing is backed up yet, so do not rely on it for real records until hosting and backups are built. There is no "forgot password" screen yet.
+Everything is in `data/`, which never goes into git (`data/db-photos`, if it is there, is left from when the app kept photos). A backup is made each night into `data/backups`, but that is on this same Mac, so do not rely on it for real records until the app is on the server. There is no "forgot password" screen yet.
 
 ## For builders
 - `npm test` checks types and runs every test. A new machine first needs `npm ci` and `npx playwright install chromium --only-shell`.
@@ -67,7 +67,12 @@ Everything is in `data/`, which never goes into git (`data/db-photos`, if it is 
 - `processed_at` on a toll is empty for tolls uploaded before it was kept; the time the truck passed is used then.
 - The test on the real statement reads it from `../Source files`, and is skipped where that folder is missing.
 - The tables named `old_…` hold trial diary lines and a photo from before the owner simplified expenses. Nothing reads them.
+- `lib/db.ts` opens either database: PGlite in a folder on the Mac, or PostgreSQL through `lib/postgres.ts` on the server. Both take one change at a time, so no code has to think of two people saving at once. A lock lets only one copy of the app use a server's database; a new version waits for the old one to stop.
+- Test against a real PostgreSQL before changing SQL that matters: `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres npm test`. Each test makes a database of its own there and leaves it, so use a server you can throw away. `test/postgres.test.ts` runs only then.
+- `lib/copies.ts` writes every table into one file and restores it into an empty database of either kind. It finds the tables by itself, so a new one is included; `LEFT_OUT` names those that are not. The file holds the numbers given out so far, because the change history points at ids that must not be used again, and one month's profit to compare with.
+- `lib/backups.ts` decides when to make a backup (from 2 am, then hourly after a failure), keeps 30 daily and 12 monthly ones, and tests one in a database of its own. `backup_run` is written straight, because nobody edits it. Home shows a notice when a backup failed, none was made for 36 hours, or no test went well for six months.
+- `lib/carry.ts` brings over the fuel app's readings; `carry-readings.ts` and `restore.ts` are commands, explained in `HOSTING.md`.
 - `lib/read.ts` reads typed amounts, dates and times. Money is in paise; times are saved in UTC and typed in Indian time.
 - `lib/people.ts` says what each kind of login may do. Every web request names the permission it needs.
 
-Settings: `PORT`, `FAST_FLEET_DATA` (database folder), `FAST_FLEET_SETUP=1` (lets the first visitor create the owner login; only for this Mac), `FAST_FLEET_ERASE=1` (allows erasing deleted records for good), and `TATA_HOST`, `TATA_CLIENT_ID` and `TATA_CLIENT_SECRET` for a server. Without those three, the Tata details are typed in Settings and kept in this Mac's Keychain.
+Settings for a server are in `HOSTING.md`. Others: `PORT`, `FAST_FLEET_DATA` (database folder; its backups go beside it), `FAST_FLEET_SETUP=1` (lets the first visitor create the owner login; only for this Mac), `FAST_FLEET_ERASE=1` (allows erasing deleted records for good), and `TATA_HOST`, `TATA_CLIENT_ID` and `TATA_CLIENT_SECRET` for a server. Without those three, the Tata details are typed in Settings and kept in this Mac's Keychain.

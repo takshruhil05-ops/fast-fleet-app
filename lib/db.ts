@@ -1,8 +1,15 @@
 import { mkdirSync } from 'node:fs';
-import { PGlite, types, type Transaction } from '@electric-sql/pglite';
+import { PGlite, types } from '@electric-sql/pglite';
+import { connect } from './postgres.ts';
 
-export type Db = PGlite;
-export type Queryable = PGlite | Transaction;
+/** What the app needs from a database. On this Mac it is a folder, and on the server a PostgreSQL of its own. */
+export type Queryable = {
+  query<T = Record<string, unknown>>(sql: string, values?: unknown[]): Promise<{ rows: T[] }>;
+  /** Runs several statements at once, without values. */
+  exec(sql: string): Promise<unknown>;
+};
+/** Changes made in `transaction` are all saved or none, and one waits for the other. */
+export type Db = Queryable & { transaction<T>(run: (tx: Queryable) => Promise<T>): Promise<T>; close(): Promise<void> };
 
 // One entry per change to the tables. Never edit an entry that has been used: add a new one below it.
 const STEPS = [
@@ -441,21 +448,55 @@ const STEPS = [
      paid_on date NOT NULL
    );
    CREATE INDEX old_payment_of ON old_payment (old_money_id);`,
-  `ALTER TABLE toll ADD COLUMN processed_at timestamptz; -- when the bank took the money; empty for tolls saved before this was kept`
+  `ALTER TABLE toll ADD COLUMN processed_at timestamptz; -- when the bank took the money; empty for tolls saved before this was kept`,
+  `CREATE TABLE backup_run ( -- each backup made, and each test of one. It is not in the backups themselves
+     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     kind text NOT NULL CHECK (kind IN ('copy', 'test')),
+     at timestamptz NOT NULL,
+     error text, -- empty when it went well
+     profit integer, profit_from date, profit_to date -- what a test compared
+   );`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.
 const parsers = { [types.TIMESTAMPTZ]: (value: string) => new Date(value).toISOString(), [types.DATE]: (value: string) => value };
 
-/** Opens the database in a folder, or a temporary one in memory, and brings its tables up to date. */
-export async function openDb(folder?: string): Promise<Db> {
+/** Where the records are: a folder on this computer, or the address of a PostgreSQL with the certificate it is known by. Without either, a temporary database in memory. */
+export type Place = { folder?: string; url?: string; ca?: string; /** Refuse instead of waiting when the app has this database open. */ now?: boolean };
+
+/** Opens the database as it is. Most code wants `openDb`. */
+export async function openPlace({ folder, url, ca, now }: Place = {}): Promise<Db> {
+  if (url) return connect(url, { ca, now });
   if (folder) mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const db = await PGlite.create({ ...(folder && { dataDir: folder }), parsers });
+  return PGlite.create({ ...(folder && { dataDir: folder }), parsers });
+}
+/** How many steps the tables of this version have. */
+export const LAST_STEP = STEPS.length;
+/** Brings the tables up to date, or up to an earlier step to receive a copy made then. */
+export async function bringUpTo(db: Db, step = LAST_STEP) {
   await db.exec('CREATE TABLE IF NOT EXISTS step (number integer PRIMARY KEY)');
   const done = (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM step')).rows[0]!.n;
-  for (let i = done; i < STEPS.length; i++) await db.transaction(async tx => {
+  for (let i = done; i < step; i++) await db.transaction(async tx => {
     await tx.exec(STEPS[i]!);
     await tx.query('INSERT INTO step VALUES ($1)', [i + 1]);
   });
+}
+/** Opens the database and brings its tables up to date. */
+export async function openDb(place?: Place) {
+  const db = await openPlace(place);
+  try { await bringUpTo(db); } catch (e) { await db.close(); throw e; }
   return db;
+}
+
+/** An empty database apart from the records, gone once it is closed. It is in memory, or beside `db` on its server: the one in memory needs more of it than a small server has. */
+export async function openTestDb(db: Db, { url, ca }: Place = {}): Promise<Db> {
+  if (!url) return openPlace();
+  const address = new URL(url), name = `${address.pathname.slice(1)}_backup_test`, drop = () => db.exec(`DROP DATABASE IF EXISTS "${name}"`);
+  address.pathname = name;
+  await drop(); // one that a stopped test left behind
+  await db.exec(`CREATE DATABASE "${name}"`);
+  try {
+    const made = await openPlace({ url: address.href, ca, now: true });
+    return { ...made, close: async () => { await made.close(); await drop(); } };
+  } catch (e) { await drop(); throw e; }
 }

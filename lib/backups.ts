@@ -1,0 +1,98 @@
+// The nightly backup: when to make one, which to keep, testing that one can be restored, and what the owner is told.
+import { Bad } from './bad.ts';
+import { makeCopy, profitOf, restoreCopy } from './copies.ts';
+import { openTestDb, type Db, type Place } from './db.ts';
+import { dayInIndia } from './expense-rules.js';
+
+export type Store = {
+  /** On the same computer as the records, so it does not survive losing it. */
+  local?: boolean;
+  put: (name: string, bytes: Buffer) => Promise<void>; get: (name: string) => Promise<Buffer>; list: () => Promise<string[]>; remove: (name: string) => Promise<void>;
+};
+type Run = { at: string; error: string | null; profit: number | null; profit_from: string | null; profit_to: string | null };
+
+const HOUR = 3_600_000, DAY = 24 * HOUR, KEEP = { daily: 30, monthly: 12 }, STARTS_AT = 2 * HOUR, LATE_AFTER = 36 * HOUR, TEST_EVERY = 182 * DAY;
+/** The night a moment belongs to: a new one begins at 2 in the morning in India. */
+const nightOf = (at: number) => dayInIndia(at - STARTS_AT);
+
+export class Backups {
+  #db: Db;
+  #store: Store | undefined;
+  #turn: Promise<unknown> = Promise.resolve();
+  #timer: NodeJS.Timeout | undefined;
+  #began = Date.now();
+  #place: Place | undefined;
+  /** `place` is where `db` is. Without a `store`, the owner is told that backups are not set up. */
+  constructor({ db, place, store }: { db: Db; place?: Place; store?: Store }) { this.#db = db; this.#place = place; this.#store = store; }
+
+  start() { if (this.#store) { const tick = () => void this.tick(); this.#timer = setInterval(tick, 10 * 60_000); tick(); } }
+  async stop() { clearInterval(this.#timer); await this.#turn; }
+
+  /** Makes tonight's backup if there is none yet. After a failure it waits an hour. */
+  async tick() {
+    try {
+      const { good, last } = await this.#runs('copy'), now = Date.now();
+      if (good && nightOf(Date.parse(good.at)) >= nightOf(now)) return;
+      if (last?.error && now - Date.parse(last.at) < HOUR) return;
+      await this.copy();
+    } catch (e) { if (!(e instanceof Bad)) console.error(e); }
+  }
+
+  async #runs(kind: 'copy' | 'test') {
+    const newest = async (where: string) => (await this.#db.query<Run>(`SELECT at, error, profit, profit_from, profit_to FROM backup_run WHERE kind = $1 ${where} ORDER BY id DESC LIMIT 1`, [kind])).rows[0] ?? null;
+    return { last: await newest(''), good: await newest('AND error IS NULL') };
+  }
+
+  /** One at a time. Whatever happens is noted, and an error is told in words for the owner. */
+  #run(kind: 'copy' | 'test', failed: string, work: (store: Store) => Promise<{ from: string; to: string; profit: number } | void>) {
+    const store = this.#store;
+    if (!store) throw new Bad('Backup is not set up.');
+    const done = this.#turn.then(async () => {
+      let error: string | null = null, figure;
+      try { figure = await work(store); }
+      catch (e) { if (!(e instanceof Bad)) console.error(e); error = e instanceof Bad ? e.message : failed; }
+      await this.#db.query('INSERT INTO backup_run (kind, at, error, profit, profit_from, profit_to) VALUES ($1, $2, $3, $4, $5, $6)',
+        [kind, new Date().toISOString(), error, figure?.profit ?? null, figure?.from ?? null, figure?.to ?? null]);
+      if (error) throw new Bad(error);
+      return { ok: true };
+    });
+    this.#turn = done.catch(() => {});
+    return done;
+  }
+
+  async copy() {
+    return this.#run('copy', 'The backup could not be made.', async store => {
+      const bytes = await makeCopy(this.#db), day = dayInIndia(Date.now()), names = [`daily/${day}.gz`, `monthly/${day.slice(0, 7)}.gz`] as const, there = await store.list();
+      // The first one of a month is also that month's.
+      for (const name of there.includes(names[1]) ? [names[0]] : names) {
+        await store.put(name, bytes);
+        if (!bytes.equals(await store.get(name))) throw new Bad('The backup storage did not keep the backup.');
+      }
+      for (const kind of ['daily', 'monthly'] as const) for (const old of (await store.list()).filter(n => n.startsWith(`${kind}/`)).sort().slice(0, -KEEP[kind])) await store.remove(old);
+    });
+  }
+
+  /** Restores the latest backup into a database of its own and compares one month's profit with what the app had. */
+  async test() {
+    return this.#run('test', 'The backup could not be restored.', async store => {
+      const latest = (await store.list()).filter(n => n.startsWith('daily/')).sort().at(-1);
+      if (!latest) throw new Bad('There is no backup yet.');
+      const copy = await store.get(latest), db = await openTestDb(this.#db, this.#place);
+      try {
+        const figure = await restoreCopy(db, copy);
+        if (await profitOf(db, figure) !== figure.profit) throw new Bad('The profit in the backup is different.');
+        return figure;
+      } finally { await db.close(); }
+    });
+  }
+
+  async status() {
+    if (!this.#store) return { missing: true };
+    const copies = await this.#runs('copy'), tests = await this.#runs('test'), now = Date.now();
+    const silent = now - Math.max(this.#began, copies.good ? Date.parse(copies.good.at) : 0) > LATE_AFTER;
+    return {
+      missing: false, local: this.#store.local ?? false, last_copy: copies.good?.at ?? null, failed: Boolean(copies.last?.error) || silent, error: copies.last?.error ?? null,
+      last_test: tests.last, test_due: Boolean(copies.good) && (!tests.good || Boolean(tests.last?.error) || now - Date.parse(tests.good.at) > TEST_EVERY)
+    };
+  }
+}

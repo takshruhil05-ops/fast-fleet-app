@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Ask, Bad } from './bad.ts';
 import { AskClosed } from './closed-trips.ts';
 import { binPage, deleteRecord, eraseRecord, restoreRecord } from './bin.ts';
+import type { Backups } from './backups.ts';
 import { cashPage } from './cash.ts';
 import type { Db } from './db.ts';
 import { changeSalary, driverBalances, saveDriverMoney } from './drivers.ts';
@@ -35,7 +36,7 @@ const PAGES: Record<string, File> = { '/': PAGE, '/trips': PAGE, '/fuel': PAGE, 
 const FILES: Record<string, File> = {
   ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
   '/paper-rules.js': ['../lib/paper-rules.js', 'text/javascript'], '/papers.js': ['papers.js', 'text/javascript'],
-  '/opening.js': ['opening.js', 'text/javascript'], '/old-money.js': ['old-money.js', 'text/javascript'],
+  '/backup.js': ['backup.js', 'text/javascript'], '/opening.js': ['opening.js', 'text/javascript'], '/old-money.js': ['old-money.js', 'text/javascript'],
   '/limit-rules.js': ['../lib/limit-rules.js', 'text/javascript'], '/review.js': ['review.js', 'text/javascript'],
   '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript'],
   '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript'],
@@ -63,8 +64,10 @@ const readToken = (req: IncomingMessage) =>
 const onThisComputer = (req: IncomingMessage) => /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '');
 
 /** `allowSetup` lets the first visitor create the owner login. Leave it off anywhere others can reach.
+ * `hosted` is for a server behind DigitalOcean's own, which takes the encrypted connections and says who is asking.
  * `allowErase` lets deleted records be erased for good. Leave it off until the accountant says how long records must be kept. */
-export function createApp({ db, allowSetup = false, allowErase = false, tata = new Tata({ db }) }: { db: Db; allowSetup?: boolean; allowErase?: boolean; tata?: Tata }) {
+export function createApp({ db, allowSetup = false, allowErase = false, hosted = false, tata = new Tata({ db }), backups }: { db: Db; allowSetup?: boolean; allowErase?: boolean; hosted?: boolean; tata?: Tata; backups?: Backups }) {
+  const needBackups = () => { if (!backups) throw new Bad('Backup is not set up.'); return backups; };
   const people = new People(db);
   const routes: Route[] = [
     { method: 'GET', path: /^\/api\/settings$/, needs: 'settings', run: () => settings(db) },
@@ -144,20 +147,24 @@ export function createApp({ db, allowSetup = false, allowErase = false, tata = n
     { method: 'POST', path: /^\/api\/bin\/(\d{1,9})\/erase$/, needs: 'settings', run: ({ person, id, input }) => eraseRecord(db, person, id, input, allowErase) },
     { method: 'GET', path: /^\/api\/tata$/, needs: 'fuel', run: () => tata.status() },
     { method: 'POST', path: /^\/api\/tata\/connect$/, needs: 'settings', run: ({ input }) => tata.connect(input) },
-    { method: 'POST', path: /^\/api\/tata\/disconnect$/, needs: 'settings', run: () => tata.disconnect() }
+    { method: 'POST', path: /^\/api\/tata\/disconnect$/, needs: 'settings', run: () => tata.disconnect() },
+    { method: 'GET', path: /^\/api\/backups$/, needs: 'settings', run: async () => backups ? backups.status() : null },
+    { method: 'POST', path: /^\/api\/backups\/copy$/, needs: 'settings', run: () => needBackups().copy() },
+    { method: 'POST', path: /^\/api\/backups\/test$/, needs: 'settings', run: () => needBackups().test() }
   ];
 
   return http.createServer(async (req, res) => {
     const send = (status: number, body: string | Buffer, type: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, {
         'Content-Type': type === EXCEL ? type : `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'", ...headers
+        'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'", ...(hosted && { 'Strict-Transport-Security': 'max-age=31536000' }), ...headers
       });
       res.end(body);
     };
     const json = (status: number, data: unknown, headers?: Record<string, string>) => send(status, JSON.stringify(data), 'application/json', headers);
     const file = async ([name, type]: File) => send(200, await readFile(new URL(name, PUBLIC)), type);
-    const cookie = (token: string, seconds: number) => ({ 'Set-Cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}` });
+    const cookie = (token: string, seconds: number) => ({ 'Set-Cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${hosted ? '; Secure' : ''}` });
+    const from = () => String((hosted && req.headers['do-connecting-ip']) || req.socket.remoteAddress);
     const loggedIn = (token: string) => json(200, { ok: true }, cookie(token, SESSION_DAYS * 86400));
 
     try {
@@ -169,7 +176,7 @@ export function createApp({ db, allowSetup = false, allowErase = false, tata = n
       if (method === 'GET' && Object.hasOwn(LOGIN_FILES, path)) return await file(LOGIN_FILES[path]!);
       const setup = async () => allowSetup && onThisComputer(req) && !await people.anyone();
       if (method === 'GET' && path === '/api/login') return json(200, { setup: await setup() });
-      if (method === 'POST' && path === '/api/login') return loggedIn(await people.login(await readInput(req), req.socket.remoteAddress ?? ''));
+      if (method === 'POST' && path === '/api/login') return loggedIn(await people.login(await readInput(req), from()));
       if (method === 'POST' && path === '/api/setup') {
         if (!await setup()) throw new Bad('A login cannot be created here.');
         return loggedIn(await people.createOwner(await readInput(req)));

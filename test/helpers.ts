@@ -1,20 +1,39 @@
 // Starts the whole app on a free port with an empty temporary database.
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { TestContext } from 'node:test';
 import { createApp } from '../lib/app.ts';
-import { openDb } from '../lib/db.ts';
+import { Backups, type Store } from '../lib/backups.ts';
+import { openDb, openPlace, type Db, type Place, type Queryable } from '../lib/db.ts';
 import { Tata, type Options } from '../lib/tata.ts';
 
 export const OWNER = { username: 'owner', password: 'made-up pass' };
 
-export async function startApp(t: TestContext, { allowSetup = true, allowErase, tata: more }: { allowSetup?: boolean; allowErase?: boolean; tata?: Omit<Options, 'db'> } = {}) {
-  const db = await openDb(), tata = new Tata({ db, ...more });
-  const server = createApp({ db, allowSetup, allowErase, tata });
+/** An empty database: in memory, or on the PostgreSQL server at TEST_DATABASE_URL, to test against what the hosted app uses. */
+export async function emptyDb(): Promise<Place> {
+  const server = process.env.TEST_DATABASE_URL;
+  if (!server) return {};
+  const admin = await openPlace({ url: server }), name = `test_${randomUUID().replaceAll('-', '')}`;
+  await admin.exec(`CREATE DATABASE ${name}`);
+  await admin.close();
+  return { url: new URL(`/${name}`, server).href };
+}
+
+/** A test that sets the date also sets it for the change history. A database in memory follows the test by itself; a server has its own clock. */
+async function followClock(db: Db) {
+  if (!process.env.TEST_DATABASE_URL) return db;
+  await db.exec(`CREATE FUNCTION test_now() RETURNS timestamptz LANGUAGE sql AS $$ SELECT current_setting('test.now')::timestamptz $$; ALTER TABLE change ALTER COLUMN at SET DEFAULT test_now()`);
+  return { ...db, transaction: <T>(run: (tx: Queryable) => Promise<T>) => db.transaction(async tx => { await tx.query("SELECT set_config('test.now', $1, true)", [new Date().toISOString()]); return run(tx); }) };
+}
+
+export async function startApp(t: TestContext, { allowSetup = true, allowErase, hosted, tata: more, store, db: ready }: { allowSetup?: boolean; allowErase?: boolean; hosted?: boolean; tata?: Omit<Options, 'db'>; store?: Store; db?: Db } = {}) {
+  const place = ready ? {} : await emptyDb(), db = ready ?? await followClock(await openDb(place)), tata = new Tata({ db, ...more });
+  const server = createApp({ db, allowSetup, allowErase, hosted, tata, backups: store && new Backups({ db, place, store }) });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(async () => { server.closeAllConnections(); server.close(); await tata.stop(); await db.close(); });
+  t.after(async () => { server.closeAllConnections(); server.close(); await tata.stop(); if (!ready) await db.close(); });
   const url = `http://localhost:${(server.address() as AddressInfo).port}`;
   return { url, db, tata, visitor: () => new Visitor(url) };
 }

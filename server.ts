@@ -1,16 +1,17 @@
 import { once } from 'node:events';
 import http from 'node:http';
-import { fileURLToPath } from 'node:url';
 import { createApp } from './lib/app.ts';
+import { Backups } from './lib/backups.ts';
 import { openDb } from './lib/db.ts';
 import { keychain } from './lib/keychain.ts';
+import { backupStore, hosted, recordsPlace } from './lib/places.ts';
 import { Tata } from './lib/tata.ts';
 
 const port = Number(process.env.PORT) || 4320;
-const folder = process.env.FAST_FLEET_DATA || fileURLToPath(new URL('data/db', import.meta.url));
+const place = recordsPlace();
 
 // The port guards the usual database folder, so a copy on another port needs a folder of its own.
-if (port !== 4320 && !process.env.FAST_FLEET_DATA) {
+if (place.folder && port !== 4320 && !process.env.FAST_FLEET_DATA) {
   console.error('To use another port, also set FAST_FLEET_DATA to a separate folder.');
   process.exit(1);
 }
@@ -20,21 +21,24 @@ holder.on('error', (e: NodeJS.ErrnoException) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${port} is in use. Fast Fleet may already be running: http://localhost:${port}` : e.message);
   process.exit(1);
 });
-holder.listen(port, '127.0.0.1');
+holder.listen(port, hosted ? '0.0.0.0' : '127.0.0.1');
 await once(holder, 'listening');
 
-const db = await openDb(folder);
+const db = await openDb(place);
 const { TATA_HOST: host, TATA_CLIENT_ID: clientId, TATA_CLIENT_SECRET: clientSecret } = process.env;
 const tata = new Tata({ db, ...(host && clientId && clientSecret ? { fixed: { host, clientId, clientSecret } } : process.platform === 'darwin' && { vault: keychain() }) });
-const app = createApp({ db, allowSetup: process.env.FAST_FLEET_SETUP === '1', allowErase: process.env.FAST_FLEET_ERASE === '1', tata });
+const backups = new Backups({ db, place, store: backupStore() });
+const app = createApp({ db, hosted, backups, allowSetup: !hosted && process.env.FAST_FLEET_SETUP === '1', allowErase: process.env.FAST_FLEET_ERASE === '1', tata });
 holder.removeAllListeners('request').on('request', (req, res) => app.emit('request', req, res));
-console.log(`Fast Fleet is running: http://localhost:${port}`);
+console.log(hosted ? 'Fast Fleet is running.' : `Fast Fleet is running: http://localhost:${port}`);
 void tata.start();
+backups.start();
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, async () => {
   holder.close();
   holder.closeAllConnections();
   await tata.stop();
+  await backups.stop();
   await db.close();
   process.exit(0);
 });

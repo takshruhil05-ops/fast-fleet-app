@@ -81,3 +81,15 @@ test('another website cannot make changes through the owner\'s browser', async t
   assert.equal((await owner.send('POST', '/api/logout', {}, { 'x-fast-fleet': '' })).status, 403);
   assert.equal((await owner.get('/')).status, 200);
 });
+
+test('on the server, the login only travels encrypted, and one guesser does not lock out the owner', async t => {
+  const app = await startApp(t, { hosted: true }), owner = app.visitor();
+  const made = await owner.post('/api/setup', OWNER);
+  assert.match(made.headers.get('set-cookie')!, /; Secure/);
+  assert.match(made.headers.get('strict-transport-security')!, /max-age=\d{8}/);
+  // Everyone reaches the app through the same machine, which says who is asking.
+  const guess = (address: string, password: string) => app.visitor().send('POST', '/api/login', { ...OWNER, password }, { 'do-connecting-ip': address });
+  for (let i = 0; i < 10; i++) await guess('192.0.2.1', 'wrong');
+  assert.match((await guess('192.0.2.1', OWNER.password)).json.error, /Too many/);
+  assert.equal((await guess('192.0.2.2', OWNER.password)).status, 200);
+});
