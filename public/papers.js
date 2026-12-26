@@ -1,5 +1,5 @@
 import { RED_DAYS, REMIND_DAYS } from './paper-rules.js';
-import { dayField, el, folder, historyOf, moneyField, moreFields, openForm, reasonField, row, selectField, shortDay, textField, tickField, underForm, warn } from './page.js';
+import { dayField, el, folder, historyOf, moneyField, moreFields, openForm, reasonField, row, selectField, shortDay, textField, tickField, today, underForm, warn } from './page.js';
 
 /** The truck papers on the Settings page. `store` saves an entry and reloads the page. */
 export function papersCard(store) {
@@ -39,7 +39,7 @@ export function papersCard(store) {
   function renew(p) {
     openForm({
       title: `Renew ${p.name}, ${truckName(p.truck_id)}`,
-      fields: [dayField('New expiry date', 'expiresOn', '', { max: '' }), moneyField('Cost (optional)', 'cost', '')],
+      fields: [dayField('New expiry date', 'expiresOn', '', { max: '' }), moneyField('Cost (optional)', 'cost', ''), dayField('Renewed on', 'renewedOn', today())],
       save: values => store('POST', `/api/papers/${p.id}/renew`, { ...values, version: p.version }, `${p.name} renewed.`)
     });
   }

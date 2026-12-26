@@ -45,6 +45,7 @@ screenTest('the owner is reminded of a paper, renews it with its cost, and turns
   await form.getByText('Enter the new expiry date.').waitFor();
   await form.getByLabel('New expiry date').fill(inDays(364));
   await form.getByLabel('Cost (optional)').fill('60000');
+  assert.equal(await form.getByLabel('Renewed on').inputValue(), inDays(0));
   await look('papers-renew');
   await button('Save').click();
   await page.getByText('Insurance renewed.').waitFor();

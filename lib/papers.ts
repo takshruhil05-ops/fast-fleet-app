@@ -1,8 +1,9 @@
 // Each truck's papers that expire, such as insurance and permits: checks what was typed, then saves it, and says what needs renewing.
 import { Ask, Bad } from './bad.ts';
-import type { Kind } from './cost-rules.js';
+import { KINDS, type Kind } from './cost-rules.js';
 import { addRenewalCost } from './costs.ts';
 import type { Db, Queryable } from './db.ts';
+import { daysSince } from './expense-rules.js';
 import { coverFrom, PAPERS, paperState, RED_DAYS, REMIND_DAYS, type PaperKind } from './paper-rules.js';
 import type { Person } from './people.ts';
 import { readDay, readId, readMoney, readReason, text, today, type Input } from './read.ts';
@@ -55,21 +56,21 @@ export const savePaper = (db: Db, person: Person, input: Input, id?: number) => 
   return save({ record: 'paper', id, values: { truck_id, kind, what, expires_on, active: Boolean(input.active), remind_days, red_days }, reason: readReason(input) });
 });
 
-/** What the cost of each paper is saved as. The others go under "Other", with their own name. */
+/** What the cost of each paper is saved as. The others go under "Other". */
 const COST_KINDS: Partial<Record<PaperKind, Kind>> = { insurance: 'insurance', permit: 'permit', tax: 'permit', fitness: 'certificates', pollution: 'certificates', plan: 'plan' };
 
-/** Gives a paper its new date. Its cost, if typed, is spread over the time it covers and taken as paid today. */
+/** Gives a paper its new date. Its cost, if typed, is spread over the time it covers and taken as paid on the day it was renewed. */
 export const renewPaper = (db: Db, person: Person, id: number, input: Input) => transact(db, person, input, async (tx, save) => {
-  const paper = (await loadPapers(tx)).find(p => p.id === id), now = today();
+  const paper = (await loadPapers(tx)).find(p => p.id === id);
   if (!paper) throw new Bad(NOT_FOUND);
   refuseOldForm(input.version, paper.version);
-  const expires_on = readDay(input.expiresOn, 'it expires', { future: true }), amount = readMoney(input.cost, 'the cost');
+  const renewed_on = readDay(input.renewedOn, 'it was renewed') ?? today(), expires_on = readDay(input.expiresOn, 'it expires', { future: true }), amount = readMoney(input.cost, 'the cost');
   if (!expires_on) throw new Bad('Enter the new expiry date.');
   if (paper.expires_on && expires_on <= paper.expires_on) throw new Bad('The new date must be after the old one.');
-  if (expires_on < now) throw new Bad('That date is already over.');
+  if (expires_on < today()) throw new Bad('That date is already over.');
   if (amount) {
-    const kind = COST_KINDS[paper.kind] ?? 'other', starts_on = coverFrom(paper.expires_on, now);
-    await addRenewalCost(tx, save, input, { truck_id: paper.truck_id, kind, what: kind === 'other' ? paper.name : null, every: 'period', amount, starts_on, ends_on: expires_on, paid_on: starts_on === now ? null : now });
+    const kind = COST_KINDS[paper.kind] ?? 'other', starts_on = coverFrom(paper.expires_on, renewed_on);
+    await addRenewalCost(tx, save, input, { truck_id: paper.truck_id, kind, what: paper.name === KINDS[kind] ? null : paper.name, every: 'period', amount, starts_on, ends_on: expires_on, paid_on: starts_on === renewed_on ? null : renewed_on });
   }
   return save({ record: 'paper', id, values: { expires_on }, reason: 'Renewed' });
 });
@@ -81,9 +82,8 @@ export async function askAboutPapers(q: Queryable, input: Input, truckId: number
   if (expired.length) throw new Ask(`${new Intl.ListFormat('en-GB').format(expired)} expired. ${question}`, 'papersOk', ['No, go back', 'Yes, go on']);
 }
 
-const DAY = 86_400_000;
 function sayExpiry(name: string, expires_on: string) {
-  const days = Math.round((Date.parse(expires_on) - Date.parse(today())) / DAY), on = sayWhen(expires_on);
+  const days = -daysSince(expires_on), on = sayWhen(expires_on);
   if (days < 0) return `${name} expired on ${on}, ${-days} day${days === -1 ? '' : 's'} ago.`;
   return days ? `${name} expires on ${on}, ${days === 1 ? 'tomorrow' : `in ${days} days`}.` : `${name} expires today.`;
 }

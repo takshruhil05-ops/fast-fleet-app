@@ -19,7 +19,7 @@ test('no date, or turned off, means no reminder', () => {
   assert.equal(paperState({ ...paper, active: false }, '2026-02-10'), null);
 });
 
-test('a renewal covers from the day after the old date, or from today once that has passed', () => {
+test('a renewal covers from the day after the old date, or from the day it was renewed if that is later', () => {
   assert.equal(coverFrom('2026-01-31', '2026-01-20'), '2026-02-01');
   assert.equal(coverFrom('2026-01-31', '2026-03-05'), '2026-03-05');
   assert.equal(coverFrom(null, '2026-03-05'), '2026-03-05');

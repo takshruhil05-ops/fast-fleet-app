@@ -1,4 +1,4 @@
-// What a person should look at in the saved records, and the trips it keeps from closing. The rest of Needs review, about the trips themselves, is in `home.ts`.
+// What a person should look at in the saved records, and the trips it keeps from closing. The rest of Needs review, about the trips themselves and the papers, is in `home.ts` and `papers.ts`.
 import type { Db, Queryable } from './db.ts';
 import { expenseItems, loadTripList } from './expenses.ts';
 import { tollItems } from './fastag.ts';

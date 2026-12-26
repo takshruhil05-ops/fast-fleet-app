@@ -130,6 +130,26 @@ test('a cost that is saved already is not added twice, but the paper is still re
   assert.deepEqual([(await paper(owner)).expires_on, (await costs(owner)).length], ['2027-01-31', 1]);
 });
 
+test('a renewal typed in late counts from the day it was renewed', async t => {
+  const owner = await fleet(t, '2026-02-20'), dates = async () => { const c = (await costs(owner)).at(-1); return [c.starts_on, c.paid_on]; };
+  const renewed = async (kind: string, renewedOn: string) => { const { id } = await ok(owner.post('/api/papers', { ...PAPER, kind })); return owner.post(`/api/papers/${id}/renew`, { expiresOn: '2027-01-31', cost: '60000', renewedOn }); };
+  await ok(renewed('insurance', '2026-01-28')); // in time, so nothing is left uncovered
+  assert.deepEqual(await dates(), ['2026-02-01', '2026-01-28']);
+  await ok(renewed('permit', '2026-02-10')); // ten days too late
+  assert.deepEqual(await dates(), ['2026-02-10', null]);
+  await refused(renewed('plan', '2026-02-21'), /in the future/);
+});
+
+test('two papers at the same price are two costs, and editing one keeps its name', async t => {
+  const owner = await fleet(t, '2026-01-20'), renewal = { expiresOn: '2027-01-31', cost: '700' };
+  for (const kind of ['fitness', 'pollution']) { const { id } = await ok(owner.post('/api/papers', { ...PAPER, kind })); await ok(owner.post(`/api/papers/${id}/renew`, renewal)); }
+  const [fitness] = await costs(owner), form = { belongs: '1', kind: 'certificates', every: 'period', startsOn: '2026-02-01', endsOn: '2027-01-31' };
+  await ok(owner.put(`/api/costs/${fitness.id}`, { ...form, amount: '800' }));
+  assert.deepEqual((await costs(owner)).map(c => [c.name, c.amount]), [['Fitness certificate', 80000], ['Pollution certificate', 70000]]);
+  // One typed in by hand does not say which paper it is for, so it is asked about.
+  await asked(owner.post('/api/costs', { ...form, amount: '700' }), /Pollution certificate of ₹700 is already saved/);
+});
+
 test('each kind of paper adds its cost under a name the owner knows', async t => {
   const owner = await fleet(t, '2026-03-05'), names: string[] = [];
   for (const [kind, what] of [['permit'], ['fitness'], ['pollution'], ['cylinder'], ['tax'], ['plan'], ['other', 'Driver\'s licence']]) {
@@ -139,7 +159,7 @@ test('each kind of paper adds its cost under a name the owner knows', async t =>
     names.push(cost.name);
     assert.deepEqual([cost.starts_on, cost.paid_on], ['2026-03-05', null]); // it had lapsed, so it covers from today
   }
-  assert.deepEqual(names, ['Permit and road tax', 'Fitness and pollution', 'Fitness and pollution', 'CNG cylinder test', 'Permit and road tax', 'Fleet Edge plan', 'Driver\'s licence']);
+  assert.deepEqual(names, ['Permit', 'Fitness certificate', 'Pollution certificate', 'CNG cylinder test', 'Road tax', 'Fleet Edge plan', 'Driver\'s licence']);
 });
 
 test('starting a trip with an expired paper warns, and can go on', async t => {
