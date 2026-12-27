@@ -86,13 +86,13 @@ export async function checkItem(db: Db, person: Person, input: Input) {
   });
 }
 
-/** The earlier dates that a period is compared with: the same days of the month before, or the 7 days before 7 days. Any other period has none. */
-function datesBefore({ from, to }: Dates): Dates | null {
-  if (from === firstDayOf(from) && to <= lastDayOf(from)) {
+/** The earlier dates that a period is compared with: the same days of the month before for this month, or the 7 days before the last 7. Any other period has none. */
+function datesBefore({ from, to }: Dates, compare: unknown): Dates | null {
+  if (compare === 'month') {
     const last = addDays(from, -1), same = `${last.slice(0, 8)}${to.slice(8)}`;
     return { from: firstDayOf(last), to: to === lastDayOf(to) || same > last ? last : same };
   }
-  return addDays(from, 6) === to ? { from: addDays(from, -7), to: addDays(from, -1) } : null;
+  return compare === 'week' ? { from: addDays(from, -7), to: addDays(from, -1) } : null;
 }
 
 /** Everything about the chosen dates: the Home page, and the records it was worked out from. The cash list and the Excel file use the same, so their figures cannot differ. */
@@ -128,7 +128,7 @@ export async function gatherHome(db: Db, input: Input) {
   // The month the records began in is never full: trips that were under way are not in it.
   const began = trips.length ? dayInIndia(trips.at(-1)!.started_at) : null, full = began && (began === firstDayOf(began) ? lastDayOf(began) : firstFullMonth(began).to);
   // Only dates that the records hold in full can be compared.
-  const earlier = from === asked ? datesBefore(dates) : null, first = start ?? began;
+  const earlier = from === asked ? datesBefore(dates, input.compare) : null, first = start ?? began;
   let before = null;
   if (earlier && first && earlier.from >= first) {
     const own = endedWithin(trips, earlier), paid = { ...facts, salaries: await salariesBetween(db, earlier.from, earlier.to) };

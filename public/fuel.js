@@ -109,13 +109,13 @@ export function fuelForms(store) {
     });
   }
 
-  /** Opens what a link from To review is about. Returns whether there was anything. */
+  /** Opens what a link from To review is about. Returns its truck. */
   function openLink(link) {
     const refill = refills.find(r => String(r.id) === link.get('refill')), start = truckOf(Number(link.get('start'))), billed = truckOf(Number(link.get('bill')));
     if (refill) editRefill(refill);
     else if (start) editStart(start, link.get('fuel') ?? undefined);
     else if (billed) editRefill(null, found.find(f => f.truck_id === billed.id && f.at === link.get('at')) ?? { truck_id: billed.id, at: link.get('at') });
-    return Boolean(refill ?? start ?? billed);
+    return refill?.truck_id ?? start?.id ?? billed?.id;
   }
   return { load, truckOf, fuelNow, canGo, editRefill, editStart, showRefills, showBalance, openLink, driversOf: id => drivers.filter(d => d.truck_id === id).map(d => d.name).join(', ') || 'No driver', refillsOf: id => refills.filter(r => r.truck_id === id) };
 }

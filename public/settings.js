@@ -1,7 +1,7 @@
 import { backupView } from './backup.js';
 import { LIMITS } from './limit-rules.js';
 import { openingForms } from './opening.js';
-import { api, changesOf, dateTime, dayName, el, historyOf, line, linkLine, moneyField, openDetails, openForm, pill, rows, rupees, saver, textField, tickField, typedOrZero, underForm, units, warn } from './page.js';
+import { api, changesOf, dateTime, dayName, el, historyOf, line, linkLine, moneyField, openDetails, openForm, pill, reasonField, rows, rupees, saver, textField, tickField, typedOrZero, underForm, units, warn } from './page.js';
 import { paperForms } from './papers.js';
 
 const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${units(fuel)}`;
@@ -77,7 +77,7 @@ export async function settingsPage() {
     save: () => send('POST', '/api/tata/disconnect', {}, 'Tata is disconnected.')
   });
   const store = (kind, record, values) => send(record ? 'PUT' : 'POST', `/api/${kind}s${record ? `/${record.id}` : ''}`, values, 'Saved.');
-  const reason = record => record && textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
+  const reason = record => record && reasonField();
 
   const payWas = paise => paise == null ? 'not set' : rupees(paise);
   function editTruck(truck) {
@@ -119,7 +119,7 @@ export async function settingsPage() {
   function editLimit(name) {
     const [label, unit] = LIMITS[name];
     openForm({
-      title: 'Review limit', fields: [textField(`${label} (${unit})`, name, String(limits[name]), { inputMode: 'numeric', maxLength: 4 }), textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 })],
+      title: 'Review limit', fields: [textField(`${label} (${unit})`, name, String(limits[name]), { inputMode: 'numeric', maxLength: 4 }), reasonField()],
       save: values => send('PUT', '/api/limits', { ...values, version }, 'Limit saved.')
     });
   }

@@ -70,6 +70,7 @@ screenTest('the owner enters monthly costs, then sees the profit, the expenses a
   await look('home-reports');
   await page.getByRole('button', { name: 'Why cash differs' }).click();
   // No bank money but the hosting of 600: the freight is still due, the driver is owed, the repair has no known payer and the insurance was paid in December.
+  for (const heading of ['Less cash than profit', 'More cash than profit']) await form.getByRole('heading', { name: heading }).waitFor();
   for (const text of [/^Profit ₹19,780/, /Freight still due on 31 Jan.2026 −₹30,880/, /Drivers are owed more \+₹1,500/, /Not known who paid \+₹4,000/, /paid on other dates \+₹5,000/, /^Cash added to the bank −₹600/]) await card(text).waitFor();
   await look('home-cash');
   await form.getByRole('button', { name: 'Close' }).click();
@@ -91,6 +92,15 @@ screenTest('the owner enters monthly costs, then sees the profit, the expenses a
   await form.getByRole('button', { name: /Town A to Town B/ }).click();
   await card(/Diary total Missing/).waitFor();
   await look('trip-money');
+
+  // Other dates chosen on Past trips change this profit too.
+  await form.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'All trips' }).click();
+  await page.getByRole('button', { name: /^Past trips/ }).click();
+  await chooseDates(page, '2026-01-01', '2026-01-03');
+  await page.getByRole('button', { name: 'One truck' }).click();
+  await page.getByText('profit from 1 to 3 Jan').waitFor();
+  assert.equal(await page.getByText('₹20,280').count(), 0);
 
   await page.goto(url);
   await page.getByRole('link', { name: /Still due/ }).click();

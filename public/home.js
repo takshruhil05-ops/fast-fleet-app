@@ -9,7 +9,7 @@ const FULL = 146; // the height of the longest bar
 const short = paise => { const n = paise / 100; return n >= 1e5 ? `${+(n / 1e5).toFixed(2)}L` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : String(+n.toFixed(1)); };
 
 export async function homePage() {
-  const top = el('div', { className: 'top' }), content = el('div'), { notice, store } = saver(refresh);
+  const top = el('div', { className: 'top' }), content = el('div'), { notice, store, reload } = saver(refresh);
   datesFromLink(new URLSearchParams(location.search));
   if (location.search) history.replaceState(null, '', '/');
 
@@ -62,6 +62,7 @@ export async function homePage() {
 
   const alarm = (text, more, section) => el('div', { role: 'alert' }, el('span', { className: 'warn' }, text, more && el('small', {}, more)), el('a', { className: 'pill go', href: `/settings#${section}` }, 'Open Settings'));
 
+  const reasons = (title, steps) => steps.length ? [el('h3', {}, title), cards(steps.map(s => [s.name, `${s.amount < 0 ? '−' : '+'}${whole(Math.abs(s.amount))}`]), 'own')] : [];
   /** The steps from the profit to the money added to the bank. */
   async function showCash() {
     const dates = chosenDates();
@@ -69,14 +70,14 @@ export async function homePage() {
     try { cash = await api('GET', `/api/cash?${new URLSearchParams({ from: dates.from, to: dates.to })}`); } catch (e) { notice.textContent = e.message; return; }
     openWide('Why cash differs', el('h3', {}, saidDates(dates)),
       cards([resultCard(cash.profit), ['Cash added to the bank', cash.total, `In ${rupees(cash.money_in)}, out ${rupees(cash.money_out)}`], cash.held_by_drivers !== 0 && ['Cash held by drivers', cash.held_by_drivers]], 'lead'),
-      cash.steps.length > 0 && el('h3', {}, 'What makes the difference'), cash.steps.length > 0 && cards(cash.steps.map(s => [s.name, `${s.amount < 0 ? '−' : '+'}${whole(Math.abs(s.amount))}`]), 'own'));
+      ...reasons('Less cash than profit', cash.steps.filter(s => s.amount < 0)), ...reasons('More cash than profit', cash.steps.filter(s => s.amount > 0)));
   }
 
   async function refresh() {
-    const { from, to } = chosenDates(), dates = new URLSearchParams({ from, to });
-    const reports = menu('Reports', [['Why cash differs', showCash], ['Download Excel', `/api/report?${dates}`]]), heading = el('h1', {}, datesMenu(async () => { try { await refresh(); notice.textContent = ''; } catch (e) { notice.textContent = e.message; } }, true));
+    const { key, from, to } = chosenDates(), dates = new URLSearchParams({ from, to });
+    const reports = menu('Reports', [['Why cash differs', showCash], ['Download Excel', `/api/report?${dates}`]]), heading = el('h1', {}, datesMenu(reload, true));
     top.replaceChildren(heading, reports);
-    const [page, tata, backup] = await Promise.all([api('GET', `/api/home?${dates}`), api('GET', '/api/tata'), api('GET', '/api/backups')]), wrong = backupTrouble(backup), now = to === today() ? '' : ' today';
+    const [page, tata, backup] = await Promise.all([api('GET', `/api/home?${dates}&compare=${key ?? ''}`), api('GET', '/api/tata'), api('GET', '/api/backups')]), wrong = backupTrouble(backup), now = to === today() ? '' : ' today';
     content.replaceChildren(
       el('div', { className: 'gaps' }, ...[tata.silent && alarm(tata.last_answer ? `No truck data since ${dateTime(tata.last_answer)}` : 'No truck data', tata.error, 'tata'), wrong && alarm(wrong, '', 'backup')].filter(Boolean)),
       el('div', { className: 'hero' }, profitBox(page), chart(page)),

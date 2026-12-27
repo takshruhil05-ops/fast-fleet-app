@@ -24,20 +24,22 @@ export type Item = {
   refill_id: number | null; toll_ids: number[];
 };
 type Moment = string | number;
-type Draft = Pick<Item, 'kind' | 'group' | 'text' | 'truck_id'> & Partial<Pick<Item, 'name' | 'much' | 'stops' | 'trip_ids' | 'can_check' | 'red' | 'expired' | 'refill_id' | 'toll_ids'>> & {
+type Kind = keyof typeof NAMES;
+type Draft = { kind: Kind } & Pick<Item, 'group' | 'text' | 'truck_id'> & Partial<Pick<Item, 'name' | 'much' | 'stops' | 'trip_ids' | 'can_check' | 'red' | 'expired' | 'refill_id' | 'toll_ids'>> & {
   key: Moment[]; figures?: Moment[]; from: Moment; to?: Moment;
   /** Left empty when only the order needs a time. */
   when?: ''; fix?: [label: string, href: string];
 };
 
 /** The short name of each kind, unless the item brings its own. */
-const NAMES: Record<string, string> = {
+const NAMES = {
   loss: 'Fuel gone', fast: 'Fuel used fast', rise: 'Fuel rose', silence: 'No Tata data', silent: 'No Tata data', short: 'Fuel does not add up', start: 'Starting fuel', 'start-fuel': 'Starting fuel',
   found: 'Refill without bill', bill: 'Bill and fuel differ', gapOk: 'Pump and payment differ', priceOk: 'Fuel price', tankOk: 'More than full tank', odometerOk: 'Odometer', odometer: 'Odometer',
   'mileage-trip': 'Extra fuel used', 'mileage-refill': 'Extra fuel used', payer: 'Who paid?',
   freight: 'Unusual freight', over: 'Too much received', 'long-trip': 'Long trip', overdue: 'Freight overdue', 'old-freight': 'Freight overdue', proof: 'Delivery proof', diary: 'Diary total', bhatta: 'Driver bhatta',
   still: 'Not moving', salary: 'Driver salary', 'no-driver': 'Driver not chosen', statement: 'FASTag statement',
-  unclear: 'Unknown FASTag entry', 'toll-change': 'Toll near trip change', 'toll-none': 'Toll without trip', 'toll-moved': 'Trip dates changed', 'same-toll': 'Toll charged twice', tag: 'Unknown tag', 'same-expense': 'Entered twice'
+  unclear: 'Unknown FASTag entry', 'toll-change': 'Toll near trip change', 'toll-none': 'Toll without trip', 'toll-moved': 'Trip dates changed', 'same-toll': 'Toll charged twice', tag: 'Unknown tag', 'same-expense': 'Entered twice',
+  paper: '' // brings its own
 };
 const isDay = (at: Moment) => typeof at === 'string' && at.length === 10;
 const iso = (at: Moment) => new Date(isDay(at) ? `${at}T00:00+05:30` : at).toISOString();
@@ -49,7 +51,7 @@ export function sayWhen(from: Moment, to: Moment = from) {
 }
 
 export const reviewItem = ({ kind, key, figures = [], from, to = from, when, fix, ...rest }: Draft): Item => ({
-  stops: false, trip_ids: null, much: '', name: NAMES[kind] ?? '', can_check: true, red: false, expired: false, refill_id: null, toll_ids: [], ...rest, kind,
+  stops: false, trip_ids: null, much: '', name: NAMES[kind], can_check: true, red: false, expired: false, refill_id: null, toll_ids: [], ...rest, kind,
   id: [kind, ...key].join(' '), figures: figures.join(' '), at: iso(from), until: iso(to), when: when ?? sayWhen(from, to), fix: fix ? { label: fix[0], href: fix[1] } : null
 });
 

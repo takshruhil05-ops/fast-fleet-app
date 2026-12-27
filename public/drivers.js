@@ -64,5 +64,5 @@ export function driverForms(store, openExpense) {
   }
 
   const waiting = () => nobody.length + drivers.filter(d => d.salary_missing || d.bhatta_missing).length;
-  return { load, waiting, list, sendMoney: () => sendMoney() };
+  return { load, waiting, list, /** `truckId` chooses its driver. */ sendMoney: truckId => sendMoney(truckId && drivers.find(d => d.truck_id === truckId)) };
 }

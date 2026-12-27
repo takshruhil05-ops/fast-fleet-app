@@ -170,19 +170,22 @@ test('the profit is split into freight and seven kinds of expense, which add up 
   assert.equal((await home(owner, '2026-01-01', '2026-01-31')).split.trip, 300_00);
 });
 
-test('a month is compared with the same days of the month before, and 7 days with the 7 before them', async t => {
-  const owner = await january(t), before = async (from?: string, to?: string) => (await home(owner, from, to)).before;
-  const same = await before();
+test('this month is compared with the same days of the month before, and the last 7 days with the 7 before them', async t => {
+  const owner = await january(t), before = async (compare: string, from: string, to: string) => (await ok(owner.get(`/api/home?${new URLSearchParams({ from, to, compare })}`))).before;
+  const same = await before('month', '2026-02-01', '2026-02-04');
   assert.deepEqual([same.from, same.to], ['2026-01-01', '2026-01-04']);
   assert.equal(same.split.freight, 18204_00);
   assert.equal(same.profit, (await home(owner, '2026-01-01', '2026-01-04')).profit);
   await goTo(t, owner, '2026-03-02T06:00:00Z');
-  // A whole month is compared with a whole month, however long each is.
-  assert.deepEqual((({ from, to }) => [from, to])(await before('2026-02-01', '2026-02-28')), ['2026-01-01', '2026-01-31']);
-  assert.deepEqual((({ from, to }) => [from, to])(await before('2026-02-10', '2026-02-16')), ['2026-02-03', '2026-02-09']);
-  assert.equal(await before('2026-02-10', '2026-02-20'), null);
+  // On its last day, a month is compared with a whole month, however long each is.
+  const days = async (...asked: Parameters<typeof before>) => { const { from, to } = await before(...asked); return [from, to]; };
+  assert.deepEqual(await days('month', '2026-02-01', '2026-02-28'), ['2026-01-01', '2026-01-31']);
+  assert.deepEqual(await days('week', '2026-02-10', '2026-02-16'), ['2026-02-03', '2026-02-09']);
+  assert.deepEqual(await days('week', '2026-02-01', '2026-02-07'), ['2026-01-25', '2026-01-31']); // not taken for the start of a month
+  // Last month and dates of the owner's own are not compared.
+  for (const other of ['last', '']) assert.equal(await before(other, '2026-02-01', '2026-02-28'), null);
   // The first trip began on 29 December, so December was never recorded in full.
-  assert.equal(await before('2026-01-01', '2026-01-31'), null);
+  assert.equal(await before('month', '2026-01-01', '2026-01-31'), null);
 });
 
 test('money due says how much of it is overdue', async t => {

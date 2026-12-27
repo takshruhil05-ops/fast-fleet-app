@@ -9,7 +9,7 @@ const KINDS = { trip: 'Trip', truck: 'Truck', monthly: 'Monthly', other: 'Other'
 const PLACES = { trip: ['costs', 'trip'], truck: ['costs', 'truck'], monthly: ['costs', 'monthly'], other: ['costs', 'other'], drivers: ['people'], bills: ['people'], fastag: ['fastag'] };
 
 export async function expensesPage() {
-  const top = el('div', { className: 'top' }), bar = el('div', { className: 'bar' }), content = el('div'), { notice, store } = saver(refresh), forms = allForms(store);
+  const top = el('div', { className: 'top' }), bar = el('div', { className: 'bar' }), content = el('div'), { notice, store, reload } = saver(refresh), forms = allForms(store);
   const { bills, costs, drivers, fastag } = forms;
   let tab = 'costs', kind = 'trip', data;
   function readPlace() { const [part, name] = PLACES[location.hash.slice(1)] ?? ['costs', 'trip']; tab = part; kind = name ?? kind; }
@@ -54,12 +54,12 @@ export async function expensesPage() {
   };
   const BUTTONS = {
     costs: () => [pill('Monthly cost', () => costs.edit()), pill('Diary total', () => bills.editDiary()), pill('Add expense', () => bills.editExpense(undefined, { group: kind === 'monthly' ? undefined : kind }), 'go')],
-    people: () => [pill('Money to driver', drivers.sendMoney, 'go')], fastag: () => [pill('Upload statement', fastag.upload, 'go')]
+    people: () => [pill('Money to driver', () => drivers.sendMoney(), 'go')], fastag: () => [pill('Upload statement', fastag.upload, 'go')]
   };
   function draw() {
     const waiting = { people: drivers.waiting(), fastag: fastag.waiting() };
     top.replaceChildren(el('h1', {}, 'Expenses'), ...BUTTONS[tab]());
-    bar.replaceChildren(...[pickOne(Object.entries(TABS).map(([name, text]) => [name, text, badge(waiting[name])]), tab, name => go({ costs: kind, people: 'drivers', fastag: 'fastag' }[name]), 'Expenses'), tab === 'costs' && datesMenu(refresh)].filter(Boolean));
+    bar.replaceChildren(...[pickOne(Object.entries(TABS).map(([name, text]) => [name, text, badge(waiting[name])]), tab, name => go({ costs: kind, people: 'drivers', fastag: 'fastag' }[name]), 'Expenses'), tab === 'costs' && datesMenu(reload)].filter(Boolean));
     content.replaceChildren(VIEWS[tab]());
   }
 

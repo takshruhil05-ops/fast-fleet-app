@@ -76,8 +76,15 @@ screenTest('a trip is started, unloaded and paid, and what is still due is right
   await save.click();
   await page.locator('.am', { hasText: /Will never come ₹80 Rounded off/ }).waitFor();
   assert.equal(await page.getByText('Still due', { exact: true }).count(), 0);
+  // A payment that comes on top of a settled trip can still be entered.
   await page.getByRole('button', { name: 'More' }).click();
   await look('trips-more');
+  await page.getByRole('button', { name: 'Freight received' }).click();
+  await form.getByLabel('Amount received').fill('500');
+  await save.click();
+  await form.getByText(/more than is due/).waitFor();
+  await form.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('button', { name: 'History' }).click();
   await form.getByText('Written off: ₹0 → ₹80').waitFor();
   await form.getByText(/Ended: still running → /).waitFor();
@@ -216,4 +223,36 @@ screenTest('a trip shows its profit line by line, names what is missing, and is 
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('button', { name: 'History' }).click();
   await form.getByText('Trip profit: ₹17,460 → ₹17,360').waitFor();
+});
+
+screenTest('what a trip is missing is put right from its truck, and Add starts from the trip that is open', async ({ page, url, look }) => {
+  const send = await openTrips(page, url);
+  await send('/api/trips', { ...LOAD, truckId: '2' });
+  await send('/api/unloading', { truckId: '2', endedAt: '2026-01-07T18:30', bhatta: '0' });
+  await send('/api/expenses', { countsIn: 'truck', truckId: '2', what: 'Clutch repair', amount: '4000', paidBy: 'business', spentOn: '2026-01-06' });
+  await page.goto(url + '/trips?truck=2');
+  const form = page.getByRole('dialog'), more = page.getByRole('button', { name: 'More' }), close = form.getByRole('button', { name: 'Close' });
+  await more.click();
+  await look('trip-jobs');
+  for (const job of ['Upload statement', 'Enter starting fuel', 'Mark idle']) await page.locator('.way .menu').getByRole('button', { name: job }).waitFor();
+  await page.locator('.way .menu').getByRole('button', { name: 'Enter diary total' }).click();
+  await form.getByLabel('Total from the diary').fill('900');
+  await form.locator('[name=driverId]').selectOption({ index: 1 });
+  await form.getByRole('button', { name: 'Save' }).click();
+  await page.getByText('Diary total saved: Town A to Town B.').waitFor();
+
+  // A cost beside an unloaded trip is that trip's; the truck's own cost during it only shows there.
+  await page.getByRole('button', { name: 'Trip money' }).click();
+  await form.locator('.am', { hasText: 'Clutch repair ₹4,000' }).waitFor();
+  await form.getByText('Truck costs, not in this trip').waitFor();
+  await close.click();
+  const add = async (name: string) => { await page.getByRole('button', { name: 'Add', exact: true }).click(); await form.getByRole('button', { name }).click(); };
+  await add('Expense');
+  assert.equal(await form.getByLabel('Trip', { exact: true }).first().isChecked(), true);
+  await close.click();
+  await add('Refill');
+  assert.equal(await form.getByLabel('Truck 2').isChecked(), true);
+  await close.click();
+  await add('Freight received');
+  assert.equal(await form.getByLabel('Amount received').inputValue(), '30880');
 });

@@ -220,9 +220,9 @@ export function say(message) {
   said.textContent = message;
   hush = setTimeout(() => { said.textContent = ''; }, 6000);
 }
-/** The page now open. The Add window saves through its `store`. */
-export const page = { store: null };
-/** The message at the top of a page, and `store`, which saves an entry and then reloads the page with `refresh`. The message can be made from the answer. */
+/** The page now open. The Add window saves through its `store`, and starts from `here`: the truck and trip on the screen, and what a new expense there is for. */
+export const page = { store: null, here: {} };
+/** The message at the top of a page, `store`, which saves an entry and then reloads the page with `refresh`, and `reload`, which only reloads it. The message of `store` can be made from the answer. */
 export function saver(refresh) {
   const notice = el('p', { className: 'error', role: 'alert' });
   async function store(method, path, values, message) {
@@ -230,8 +230,9 @@ export function saver(refresh) {
     // The entry is saved by now, so a failed reload must not look like a failed save: that would invite a second entry.
     try { await refresh(); notice.textContent = ''; say(typeof message === 'function' ? message(result) : message); } catch { notice.textContent = 'Saved. Reload the page to see it.'; }
   }
+  async function reload() { try { await refresh(); notice.textContent = ''; } catch (e) { notice.textContent = e.message; } }
   page.store = store;
-  return { notice, store };
+  return { notice, store, reload };
 }
 
 /** Every change to the record at `path`, newest first. `show` turns a saved field into its label and readable value, given the whole record as it was then. */

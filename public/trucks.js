@@ -1,7 +1,7 @@
-import { equalShare } from './cost-rules.js';
+import { truckSpending } from './cost-rules.js';
 import { dayInIndia, daysSince } from './expense-rules.js';
 import { allForms } from './forms.js';
-import { amountOf, api, cards, count, dateTime, dayName, drawn, el, kilometres, line, LOW, menu, mileageOf, monthOf, openWide, pickOne, pill, resultCard, route, rows, rupees, saver, span, today, truckPicture, units, warn, whole } from './page.js';
+import { amountOf, api, cards, count, dateTime, dayName, drawn, el, kilometres, line, LOW, menu, mileageOf, monthOf, openWide, page as current, pickOne, pill, resultCard, route, rows, rupees, saver, span, today, truckPicture, units, warn, whole } from './page.js';
 import { chosenDates, datesMenu, saidDates, within } from './period.js';
 import { MISSING, SMALL_REST } from './trip-money.js';
 
@@ -39,7 +39,7 @@ export async function trucksPage() {
   }
 
   // Parts of a trip
-  const tripDays = t => [dayInIndia(t.started_at), t.ended_at ? dayInIndia(t.ended_at) : today()], nights = t => Math.max(1, Math.round((Date.parse(tripDays(t)[1]) - Date.parse(tripDays(t)[0])) / 86_400_000));
+  const tripDays = t => [dayInIndia(t.started_at), t.ended_at ? dayInIndia(t.ended_at) : today()], daysOf = t => Math.max(1, Math.round((Date.parse(tripDays(t)[1]) - Date.parse(tripDays(t)[0])) / 86_400_000));
   /** The distance of the last finished trip between the same two places, either way. */
   const usualKm = t => { const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase(); return pastOf().find(p => p.stage !== 'cancelled' && p.fuel_km && ((same(p.from_place, t.from_place) && same(p.to_place, t.to_place)) || (same(p.from_place, t.to_place) && same(p.to_place, t.from_place))))?.fuel_km; };
   /** The line of the trip, with the truck where it is now. Without a distance there is no truck on it. */
@@ -49,29 +49,31 @@ export async function trucksPage() {
   }
   const covered = t => t.fuel_km == null ? null : t.stage !== 'running' ? [kilometres(Math.round(t.fuel_km)), 'driven'] : [kilometres(Math.round(t.fuel_km)), usualKm(t) ? `of about ${kilometres(Math.round(usualKm(t)))}` : 'covered'];
 
-  /** Why a trip is not complete, with the button that puts it right. */
-  function gapBox(t) {
-    const FIX = {
+  /** The button that puts right what a trip is missing: its text, and what it opens. */
+  const fixOf = (t, name) => ({
       diary: ['Enter diary total', () => bills.editDiary(undefined, t)], tolls: ['Upload statement', fastag.upload], bhatta: ['Edit trip', () => tripForm.editTrip(t)], proof: ['Mark as sent', () => tripForm.proof(t, today())],
       fuel: ['before', 'odometer'].includes(t.fuel_state) ? ['Edit trip', () => tripForm.editTrip(t)] : ['Enter starting fuel', () => fuelForm.editStart(fuelForm.truckOf(t.truck_id))], review: ['Open Home', () => { location.href = '/'; }]
-    };
+  })[name];
+  /** Why a trip is not complete, with those buttons. */
+  function gapBox(t) {
     const WORDS = {
       tolls: `FASTag statement missing for ${span(...[t.started_at, t.tolls_until].map(at => dayInIndia(at)))}`, proof: 'Delivery proof not sent', review: t.to_review.join(' '),
       fuel: { before: 'Fuel not known: began before the starting fuel', odometer: 'Fuel not known: odometer missing or too low' }[t.fuel_state] ?? 'Fuel not known: starting fuel missing'
     };
     const waits = t.missing.includes('wait') && el('div', { className: 'calm' }, el('span', {}, `Late tolls can come until ${dateTime(t.tolls_until)}`));
-    return el('div', { className: 'gaps' }, ...gapsOf(t).map((name, i) => el('div', {}, el('span', { className: 'warn' }, WORDS[name] ?? MISSING[name]), pill(...FIX[name], i ? '' : 'go'))), waits);
+    return el('div', { className: 'gaps' }, ...gapsOf(t).map((name, i) => el('div', {}, el('span', { className: 'warn' }, WORDS[name] ?? MISSING[name]), pill(...fixOf(t, name), i ? '' : 'go'))), waits);
   }
   const dueWords = t => t.due_on ? isLate(t) ? `${count(daysSince(t.due_on), 'day')} overdue` : `Due ${dayName(t.due_on)}` : t.stage === 'cancelled' ? 'No due date' : t.proof_sent ? 'Delivery proof not approved' : 'Delivery proof not sent';
+  const expenseCard = e => [e.what, e.amount, dayName(e.spent_on), '', () => bills.details(bills.find(e.id))];
   /** All the money of a trip as cards. A card that opens something is a button. */
   function tripMoney(t) {
     const running = t.stage === 'running', cancelled = t.stage === 'cancelled', byDriver = t.receipts.filter(r => r.received_by === 'driver').reduce((sum, r) => sum + r.amount, 0), received = t.receipts.reduce((sum, r) => sum + r.amount, 0);
-    const own = t.expenses.filter(e => e.counts_in === 'trip'), fuel = tripForm.fuelOf(t.truck_id), known = t.fuel_milli !== null && !(running && !t.fuel_milli);
+    const own = t.expenses.filter(e => e.counts_in === 'trip'), ofTruck = t.expenses.filter(e => e.counts_in !== 'trip'), fuel = tripForm.fuelOf(t.truck_id), known = t.fuel_milli !== null && !(running && !t.fuel_milli);
     const costs = [
       known ? ['Fuel', t.fuel_cost, `${amountOf(Math.round(t.fuel_milli / 100) * 100, fuel)}${t.estimated ? ', estimated' : ''}`] : !running && ['Fuel', 'Not known', null, 'warn'],
       ['Tolls', t.tolls, t.toll_count ? count(t.toll_count, 'toll') : t.missing.includes('tolls') || running ? 'None uploaded yet' : null],
       !running && !cancelled && t.missing.includes('diary') && ['Diary total', 'Missing', null, 'warn', () => bills.editDiary(undefined, t)],
-      ...own.map(e => [e.what, e.amount, dayName(e.spent_on), '', () => bills.details(bills.find(e.id))]),
+      ...own.map(expenseCard),
       t.bhatta !== null ? ['Driver bhatta', t.bhatta] : !running && !cancelled && ['Driver bhatta', 'Missing', null, 'warn', () => tripForm.editTrip(t)],
       t.fee > 0 && ['Platform fee', t.fee, t.fee_kept ? null : 'Paid separately'], t.written_off > 0 && ['Will never come', t.written_off, t.write_off_reason]
     ];
@@ -81,12 +83,15 @@ export async function trucksPage() {
         t.due > 0 ? [running ? 'To come' : 'Still due', t.due, running ? null : isLate(t) ? warn(dueWords(t)) : dueWords(t)] : t.due < 0 && [received ? 'Extra received' : 'We owe', -t.due, null, 'warn'],
         running ? ['Costs so far', t.spent] : resultCard(t.profit, undefined, t.missing.length && !isOver(t) ? 'So far' : null)], 'lead'),
       el('h3', {}, 'Costs'), cards(costs),
+      ofTruck.length > 0 && el('h3', {}, 'Truck costs, not in this trip'), ofTruck.length > 0 && cards(ofTruck.map(expenseCard)),
       !cancelled && Boolean(t.gst || t.tds) && el('h3', {}, 'Tax'), !cancelled && Boolean(t.gst || t.tds) && cards([t.gst > 0 && ['GST', t.gst], t.tds > 0 && ['TDS', t.tds]])
     ].filter(Boolean);
   }
   const moneyWindow = t => openWide('Trip money', el('p', { className: 'quiet' }, `${route(t)}, ${span(...tripDays(t))}`), ...tripMoney(t));
-  const tripMenu = (t, withMoney) => menu('More', [
-    withMoney && ['Trip money', () => moneyWindow(t)], ['Extra or deduction', () => tripForm.editLine(t)], !isOver(t) && t.stage !== 'running' && ['Delivery proof', () => tripForm.proof(t)],
+  /** `alone` is a trip shown without its money and what it is missing, so More has both. */
+  const tripMenu = (t, alone) => menu('More', [
+    alone && ['Trip money', () => moneyWindow(t)], ...(alone ? gapsOf(t).filter(name => !['proof', 'bhatta'].includes(name)).map(name => fixOf(t, name)) : []), t.due <= 0 && ['Freight received', () => tripForm.receiveFreight(t)],
+    alone && t.stage !== 'running' && idleJob(trucks.find(k => k.id === t.truck_id)), ['Extra or deduction', () => tripForm.editLine(t)], !isOver(t) && t.stage !== 'running' && ['Delivery proof', () => tripForm.proof(t)],
     t.stage !== 'running' && t.due > 0 && t.due <= SMALL_REST && ['Will never come', () => tripForm.writeOff(t)], ['Edit trip', () => tripForm.editTrip(t)], ['History', () => tripForm.tripHistory(t)],
     t.stage === 'running' && ['Cancel trip', () => tripForm.cancelTrip(t), 'warn']
   ]);
@@ -96,7 +101,9 @@ export async function trucksPage() {
   // Where a truck without a load is
   const whereIs = truck => { const last = tripForm.lastOf(truck.id); return last ? last.cancel_place ?? last.to_place : null; };
   const isIdle = truck => Boolean(truck.idle && !truck.idle.ended_at), stateOf = truck => tripForm.runningOn(truck.id) ? `To ${tripForm.runningOn(truck.id).to_place}` : isIdle(truck) ? 'Idle' : whereIs(truck) ? `At ${whereIs(truck)}` : 'No trips yet';
-  const idleButton = truck => pill(isIdle(truck) ? 'End idle' : truck.idle ? 'Edit idle time' : 'Mark idle', () => tripForm.markIdle({ id: truck.id, ending: isIdle(truck) }));
+  const idleJob = truck => [isIdle(truck) ? 'End idle' : truck.idle ? 'Edit idle time' : 'Mark idle', () => tripForm.markIdle({ id: truck.id, ending: isIdle(truck) })];
+  /** What a new expense beside a trip is for. A closed trip takes no more costs, so there it is the truck. */
+  const expenseFor = t => t.stage === 'closed' ? { truck_id: t.truck_id } : { trip_id: t.id };
 
   // One truck
   function truckCard(truck, chosen) {
@@ -128,7 +135,7 @@ export async function trucksPage() {
     return el('section', { className: 'box way' }, el('header', {}, el('span', { className: 'is' }, STATE[t.stage]), tripMenu(t, true)), el('h2', {}, route(t)),
       ...gapsOf(t).map(name => el('p', { className: 'warn' }, BRIEF[name])), road(t),
       el('div', { className: 'fromto' }, el('span', {}, t.from_place, el('small', {}, dayName(t.started_at))), el('span', { className: 'r' }, t.cancel_place ?? t.to_place, t.ended_at && el('small', {}, dayName(t.ended_at)))),
-      trio([covered(t), !running && [count(nights(t), 'day'), 'on the road']]), pill('Trip money', () => moneyWindow(t)));
+      trio([covered(t), !running && [count(daysOf(t), 'day'), 'on the road']]), pill('Trip money', () => moneyWindow(t)));
   }
   const trio = list => el('div', { className: 'trio' }, ...list.filter(Boolean).map(([big, small]) => el('span', {}, el('b', {}, big), small)));
   const noTrips = truck => el('section', { className: 'box way' }, el('h2', {}, 'No trips yet'), el('div', { className: 'does' }, pill('New trip', () => tripForm.editTrip(undefined, truck.id), 'go')));
@@ -142,7 +149,7 @@ export async function trucksPage() {
       el('div', { className: 'does' }, pill('Refill history', () => fuelForm.showRefills(truck)), own.start && pill('Fuel balance', () => fuelForm.showBalance(truck)))];
   }
   function costsTab(truck) {
-    const index = trucks.findIndex(t => t.id === truck.id), inMonth = expenses.filter(e => e.amount && thisMonth(e.spent_on)), own = inMonth.filter(e => e.counts_in === 'truck' && e.truck_id === truck.id), shared = equalShare(inMonth.filter(e => e.counts_in === 'other').reduce((sum, e) => sum + e.amount, 0), index, trucks.length);
+    const index = trucks.findIndex(t => t.id === truck.id), { own, shared } = truckSpending(expenses.filter(e => e.amount && thisMonth(e.spent_on)), truck.id, index, trucks.length);
     return [own.length || shared ? cards([...own.map(e => [e.what, e.amount, dayName(e.spent_on), '', () => bills.details(e)]), shared > 0 && ['Shared by all trucks', shared]], 'own') : el('p', { className: 'quiet' }, `None in ${month()}.`)];
   }
   /** The dates chosen on Home count here too. The profit needs the whole of Home, so it is worked out only when somebody looks. */
@@ -172,9 +179,11 @@ export async function trucksPage() {
     const truck = trucks.find(t => t.id === show.truck) ?? trucks[0];
     if (!truck) return el('p', { className: 'quiet' }, 'Add your trucks in Settings first.');
     const running = tripForm.runningOn(truck.id), t = running ?? tripForm.lastOf(truck.id), next = running ? pill('Unloading complete', () => tripForm.unloading(truck.id), 'go') : t && (closeButton(t) || (t.due <= 0 && pill('New trip', () => tripForm.editTrip(undefined, truck.id), 'go')));
+    const expense = show.tab === 'costs' || !t ? { truck_id: truck.id } : expenseFor(t);
+    current.here = { truck: truck.id, trip: t, expense };
     const tab = el('section', { className: 'box more-info' }, pickOne(Object.entries(TABS).map(([name, [text]]) => [name, text]), show.tab, name => go({ tab: name }), 'About this truck'), ...TABS[show.tab][1](truck).filter(Boolean));
     return el('div', { className: 'one' }, el('section', { className: 'box picks' }, el('h2', {}, 'Your trucks'), el('div', {}, ...trucks.map(k => truckCard(k, k === truck)))), bigTruck(truck), t ? tripBox(t) : noTrips(truck),
-      el('div', { className: 'do' }, ...[addRefill(truck.id), pill('Add expense', () => bills.editExpense(undefined, show.tab === 'costs' || !running ? { truck_id: truck.id } : { trip_id: running.id })), t && received(t, running ? '' : 'go'), next].filter(Boolean)), tab);
+      el('div', { className: 'do' }, ...[addRefill(truck.id), pill('Add expense', () => bills.editExpense(undefined, expense)), t && received(t, running ? '' : 'go'), next].filter(Boolean)), tab);
   }
 
   // All trips
@@ -186,7 +195,7 @@ export async function trucksPage() {
   }
   const who = (truckId, driver) => el('button', { type: 'button', className: 'who', onclick: () => go({ view: 'one', truck: truckId, trip: null }) }, nameOf(truckId), el('small', {}, driver === 'none' ? 'No driver' : driver));
   const restCard = truck => el('section', { className: 'box rt rest' }, el('header', {}, who(truck.id, driverOf(truck)), el('span', { className: 'is' }, isIdle(truck) ? 'Idle' : 'No load')),
-    el('h2', {}, whereIs(truck) ?? 'No trips yet', whereIs(truck) && el('small', {}, `since ${dayName(tripForm.lastOf(truck.id).ended_at)}`), truck.suggest_idle && !truck.idle && warn('Not moving. Idle?')), el('div', { className: 'do' }, idleButton(truck), pill('New trip', () => tripForm.editTrip(undefined, truck.id), 'go')));
+    el('h2', {}, whereIs(truck) ?? 'No trips yet', whereIs(truck) && el('small', {}, `since ${dayName(tripForm.lastOf(truck.id).ended_at)}`), truck.suggest_idle && !truck.idle && warn('Not moving. Idle?')), el('div', { className: 'do' }, pill(...idleJob(truck)), pill('New trip', () => tripForm.editTrip(undefined, truck.id), 'go')));
   function runningTrips() {
     const running = trips.filter(t => t.stage === 'running').sort((a, b) => a.truck_id - b.truck_id), resting = trucks.filter(t => !tripForm.runningOn(t.id));
     return trucks.length ? el('div', { className: 'runs' }, ...running.map(runCard), ...resting.map(restCard)) : el('p', { className: 'quiet' }, 'Add your trucks in Settings first.');
@@ -201,9 +210,9 @@ export async function trucksPage() {
   function pastBox(t) {
     const truck = tripForm.driverName(t.driver_id), km = covered(t);
     return el('section', { className: 'box pt' }, el('header', {}, who(t.truck_id, truck), el('span', { className: 'is' }, STATE[t.stage]), tripMenu(t)), el('h2', {}, route(t)),
-      el('p', {}, [span(...tripDays(t)), count(nights(t), 'day'), km?.[0], t.cancel_place && `cancelled at ${t.cancel_place}`, t.stops && `stops: ${t.stops}`].filter(Boolean).join(', ')), gapBox(t), ...tripMoney(t),
+      el('p', {}, [span(...tripDays(t)), count(daysOf(t), 'day'), km?.[0], t.cancel_place && `cancelled at ${t.cancel_place}`, t.stops && `stops: ${t.stops}`].filter(Boolean).join(', ')), gapBox(t), ...tripMoney(t),
       t.estimated && el('p', { className: 'quiet' }, `Fuel cost may change ${tripForm.changesWhen(t)}.`),
-      el('div', { className: 'do' }, ...[pill('Add expense', () => bills.editExpense(undefined, { trip_id: t.id })), received(t, gapsOf(t).length ? '' : 'go'), closeButton(t)].filter(Boolean)));
+      el('div', { className: 'do' }, ...[pill('Add expense', () => bills.editExpense(undefined, expenseFor(t))), received(t, gapsOf(t).length ? '' : 'go'), closeButton(t)].filter(Boolean)));
   }
   const ofTruck = t => !show.only || t.truck_id === Number(show.only);
   function siftedBy(name) {
@@ -213,6 +222,7 @@ export async function trucksPage() {
   const oldDue = () => show.only ? [] : old.filter(m => m.left > 0);
   function pastTrips() {
     const list = siftedBy(show.sift), t = pastOf().find(x => x.id === show.trip) ?? list[0], loads = show.sift === 'due' ? oldDue() : [];
+    if (t) current.here = { truck: t.truck_id, trip: t, expense: expenseFor(t) };
     const all = [...loads.map(oldRow), ...list.map(x => pastRow(x, x === t))], rest = all.splice(30), more = pill('Show all', () => more.replaceWith(...rest));
     return el('div', { className: 'past' }, el('section', { className: 'rvs' },
       el('div', { className: 'sift', role: 'group', ariaLabel: 'Which trips' }, ...Object.entries(SIFTS).map(([name, [text]]) => el('button', { type: 'button', ariaPressed: String(name === show.sift), onclick: () => go({ sift: name, trip: null }) }, text, el('span', {}, String(siftedBy(name).length + (name === 'due' ? oldDue().length : 0)))))),
@@ -221,12 +231,13 @@ export async function trucksPage() {
   function allTrips() {
     const only = el('select', { ariaLabel: 'Truck', onchange: () => go({ only: only.value, trip: null }) }, el('option', { value: '' }, 'All trucks'), ...trucks.map(k => el('option', { value: k.id, selected: show.only === String(k.id) }, k.name)));
     const sides = pickOne([['run', 'Running trips', trips.filter(t => t.stage === 'running').length], ['past', 'Past trips', pastOf().filter(t => within(dayInIndia(t.ended_at), chosenDates())).length]], show.side, side => go({ side, trip: null }), 'Trips');
-    return [el('div', { className: 'bar' }, sides, ...(show.side === 'past' ? [datesMenu(() => go({ trip: null })), only] : [])), show.side === 'past' ? pastTrips() : runningTrips()];
+    return [el('div', { className: 'bar' }, sides, ...(show.side === 'past' ? [datesMenu(() => { home = null; go({ trip: null }); }), only] : [])), show.side === 'past' ? pastTrips() : runningTrips()];
   }
 
   function draw() {
     const scrolled = content.querySelector('.list')?.scrollTop;
     keepAddress();
+    current.here = {};
     content.replaceChildren(el('div', { className: 'top' }, el('h1', {}, 'Trucks'), pickOne([['one', 'One truck'], ['all', 'All trips']], show.view, view => go({ view, trip: null }), 'Show'), pill('New trip', () => {
       const truck = show.view === 'one' && (show.truck ?? trucks[0]?.id);
       tripForm.editTrip(undefined, truck && !tripForm.runningOn(truck) ? truck : undefined);
@@ -244,6 +255,6 @@ export async function trucksPage() {
   if (wanted) go(wanted.stage === 'running' ? { view: 'one', truck: wanted.truck_id } : { view: 'all', side: 'past', trip: wanted.id });
   else if (load) { go({ view: 'all', side: 'past', sift: 'due' }); tripForm.oldFreight.details(load); }
   else if (still) tripForm.markIdle({ id: still.id });
-  else fuelForm.openLink(link);
+  else { const truck = fuelForm.openLink(link); if (truck) go({ truck }); }
   return [notice, content];
 }

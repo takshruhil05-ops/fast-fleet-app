@@ -121,3 +121,12 @@ screenTest('a truck without odometers says why its trips have no fuel figure', a
   await page.getByText('Fuel not known: odometer missing or too low').waitFor();
   await look('trip-no-odometer');
 });
+
+screenTest('a link to a refill, also an old one to the Fuel page, opens on its own truck', async ({ page, url }) => {
+  const { send, form } = await openFuel(page, url);
+  await send('POST', '/api/refills', { truckId: '2', quantity: '20', pump: '1800', filledAt: '2026-01-06T10:00' });
+  await page.goto(url + '/fuel?refill=1');
+  await form.getByRole('heading', { name: 'Edit refill' }).waitFor();
+  await form.getByRole('button', { name: 'Close' }).click();
+  assert.equal(await page.getByRole('button', { name: /^Truck 2/ }).getAttribute('aria-pressed'), 'true');
+});

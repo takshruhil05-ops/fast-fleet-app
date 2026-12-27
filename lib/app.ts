@@ -196,6 +196,8 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
         if (method === 'GET' && Object.hasOwn(PAGES, path)) return send(302, '', 'text/plain', { Location: '/login' });
         return json(401, { error: 'Log in first.' });
       }
+      // The Fuel page became part of Trucks. Old links to it still work.
+      if (method === 'GET' && path === '/fuel') return send(302, '', 'text/plain', { Location: `/trips?${searchParams}` });
       if (method === 'GET' && Object.hasOwn(FILES, path)) return await file(FILES[path]!);
       if (method === 'POST' && path === '/api/logout') { await people.signOut(token); return json(200, { ok: true }, cookie('', 0)); }
       for (const route of routes) {

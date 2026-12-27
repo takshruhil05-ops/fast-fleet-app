@@ -148,7 +148,7 @@ export const priceOf = (amount: number, milli: number) => amount / milli * 1000;
 
 export type Odometer = { at: string; km: number };
 /** Something about an entry that may be a mistake. `key` answers "save it anyway". */
-export type Check = { key: string; figures: number[]; text: string };
+export type Check = { key: 'gapOk' | 'priceOk' | 'tankOk' | 'odometerOk'; figures: number[]; text: string };
 const km = (value: number) => `${value.toLocaleString('en-IN')} km`;
 export const sayDay = (at: string) => new Date(at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -156,7 +156,7 @@ export const sayDay = (at: string) => new Date(at).toLocaleDateString('en-IN', {
 export function odometerCheck(others: Odometer[], at: string, reading: number | null): Check | null {
   if (reading === null) return null;
   const before = others.filter(o => o.at <= at).sort((a, b) => b.km - a.km)[0], after = others.filter(o => o.at > at).sort((a, b) => a.km - b.km)[0];
-  const say = (word: string, o: Odometer) => ({ key: 'odometerOk', figures: [reading, o.km], text: `Odometer ${km(reading)} is ${word} than ${km(o.km)} on ${sayDay(o.at)}.` });
+  const say = (word: string, o: Odometer): Check => ({ key: 'odometerOk', figures: [reading, o.km], text: `Odometer ${km(reading)} is ${word} than ${km(o.km)} on ${sayDay(o.at)}.` });
   if (before && reading < before.km) return say('lower', before);
   return after && reading > after.km ? say('higher', after) : null;
 }

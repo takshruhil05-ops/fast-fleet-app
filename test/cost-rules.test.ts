@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { costBetween, equalShare, monthShare, paymentsBetween, perMonth } from '../lib/cost-rules.js';
+import { costBetween, equalShare, monthShare, paymentsBetween, perMonth, truckSpending } from '../lib/cost-rules.js';
 
 const rs = (rupees: number) => Math.round(rupees * 100);
 const yearly = (rupees: number) => ({ every: 'period', amount: rs(rupees), starts_on: '2026-01-01', ends_on: '2026-12-31' }) as const;
@@ -70,4 +70,10 @@ test('a cost leaves the bank in full on the day it is paid, not day by day', () 
   // Rent for a month that is paid early in the next one.
   assert.deepEqual(paid({ ...loan, starts_on: '2026-01-01', ends_on: null, paid_on: '2026-02-05' }, ...JANUARY), []);
   assert.deepEqual(paid({ ...loan, starts_on: '2026-01-01', ends_on: null, paid_on: '2026-02-05' }, '2026-02-01', '2026-03-31'), [['2026-02-05', 28000], ['2026-03-05', 28000]]);
+});
+
+test('a truck spends its own expenses and an equal part of the shared ones, never a trip expense', () => {
+  const e = (counts_in: 'trip' | 'truck' | 'other', truck_id: number | null, rupees: number) => ({ counts_in, truck_id, amount: rs(rupees) });
+  const spending = truckSpending([e('truck', 1, 4000), e('truck', 2, 700), e('trip', 1, 300), e('other', null, 900)], 1, 0, 2);
+  assert.deepEqual([spending.own.map(x => x.amount), spending.shared], [[rs(4000)], rs(450)]);
 });
