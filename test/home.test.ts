@@ -158,3 +158,43 @@ test('Home is marked as being checked until the first full month is over', async
   await goTo(t, owner, '2026-03-01T06:00:00Z');
   assert.equal(await checking(), false);
 });
+
+const split = ({ freight, ...rest }: any) => [freight, rest.fuel, rest.tolls, rest.trip, rest.loans, rest.salaries, rest.repairs, rest.other].map((n: number) => n / 100);
+test('the profit is split into freight and seven kinds of expense, which add up to it', async t => {
+  const owner = await january(t), page = await home(owner, '2026-01-01', '2026-01-31');
+  // Freight of four trips with 744 of fuel each. Then idle fuel 372, idle toll 128, and insurance 5,000, permit 1,000 and hosting 3,850 under Other.
+  assert.deepEqual(split(page.split), [68000 + 4 * 744, 4 * 744 + 372, 128, 0, 28000, 15000, 4000, 9850]);
+  assert.equal(page.split.freight - ['fuel', 'tolls', 'trip', 'loans', 'salaries', 'repairs', 'other'].reduce((all, k) => all + page.split[k], 0), page.profit);
+  assert.equal(truck(page).freight, 70976_00);
+  await ok(owner.post('/api/expenses', { countsIn: 'trip', tripId: '1', what: 'Parking', amount: '300', paidBy: 'business', spentOn: '2026-01-02' }));
+  assert.equal((await home(owner, '2026-01-01', '2026-01-31')).split.trip, 300_00);
+});
+
+test('a month is compared with the same days of the month before, and 7 days with the 7 before them', async t => {
+  const owner = await january(t), before = async (from?: string, to?: string) => (await home(owner, from, to)).before;
+  const same = await before();
+  assert.deepEqual([same.from, same.to], ['2026-01-01', '2026-01-04']);
+  assert.equal(same.split.freight, 18204_00);
+  assert.equal(same.profit, (await home(owner, '2026-01-01', '2026-01-04')).profit);
+  await goTo(t, owner, '2026-03-02T06:00:00Z');
+  // A whole month is compared with a whole month, however long each is.
+  assert.deepEqual((({ from, to }) => [from, to])(await before('2026-02-01', '2026-02-28')), ['2026-01-01', '2026-01-31']);
+  assert.deepEqual((({ from, to }) => [from, to])(await before('2026-02-10', '2026-02-16')), ['2026-02-03', '2026-02-09']);
+  assert.equal(await before('2026-02-10', '2026-02-20'), null);
+  // The first trip began on 29 December, so December was never recorded in full.
+  assert.equal(await before('2026-01-01', '2026-01-31'), null);
+});
+
+test('money due says how much of it is overdue', async t => {
+  const owner = await january(t);
+  await ok(owner.put('/api/trips/1', { ...LOAD, freight: '18204', startedAt: '2025-12-29T08:00', endedAt: '2026-01-03T18:00', odometer: '1064', dueTerms: '2026-01-20' }));
+  const page = await home(owner);
+  assert.equal(page.overdue, 18204_00);
+  assert.ok(page.due > page.overdue);
+});
+
+test('monthly costs and salaries of the chosen dates are given with the expenses', async t => {
+  const owner = await fleet(t, '2026-02-04T06:00:00Z'), { within } = await ok(owner.get('/api/expenses?from=2026-01-01&to=2026-01-31'));
+  assert.deepEqual([within.from, within.to, within.costs], ['2026-01-01', '2026-01-31', { 1: 5000_00, 2: 1000_00, 3: 28000_00, 4: 3850_00 }]);
+  assert.deepEqual(within.salaries.map((s: any) => [s.truck_id, s.driver, s.amount]), [[1, 'Driver A', 15000_00]]);
+});

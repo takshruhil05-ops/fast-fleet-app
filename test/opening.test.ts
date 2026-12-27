@@ -215,7 +215,7 @@ test('a wrong starting fuel is put right there, and the first trips keep theirs'
   await ok(owner.post('/api/unloading', { truckId: '1', endedAt: '2026-01-06T18:00', odometer: '1320', bhatta: '0' }));
   await ok(owner.post('/api/refills', { truckId: '1', quantity: '60', pump: '5580', full: 'on', odometer: '1320', filledAt: '2026-01-06T20:00' }));
   const item = (await review(owner)).find(i => /Starting fuel/.test(i.text))!;
-  assert.deepEqual([item.text, item.fix.href], ['Starting fuel looks like 70 kg, not 54 kg.', '/fuel?start=1&fuel=70']);
+  assert.deepEqual([item.text, item.fix.href], ['Starting fuel looks like 70 kg, not 54 kg.', '/trips?start=1&fuel=70']);
   const fuel = async () => { const [x] = await trips(owner); return [x.fuel_milli, x.fuel_cost]; };
   assert.deepEqual(await fuel(), [40_000, 3720_00]);
   await ok(owner.put('/api/trucks/1/fuel-start', { ...START, quantity: '70' }));

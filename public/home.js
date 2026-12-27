@@ -1,126 +1,88 @@
-import { addDays, firstDayOf, lastDayOf } from './cost-rules.js';
-import { api, closeDialog, count, dateTime, dayField, el, firstFew, folder, openDetails, route, row, rupees, saver, shortDay, today, warn } from './page.js';
 import { backupTrouble } from './backup.js';
-import { reviewRow } from './review.js';
-import { MISSING } from './trip-money.js';
+import { api, cards, count, dateTime, drawn, el, icon, menu, openWide, resultCard, rupees, saver, span, today, whole } from './page.js';
+import { chosenDates, datesFromLink, datesMenu, saidDates } from './period.js';
+import { reviewList } from './review.js';
 
-const inRupees = paise => rupees(Math.round(paise / 100) * 100);
-/** The date choices. The usual one, this month, needs nothing in the address. */
-const DATES = {
-  month: ['This month', () => [firstDayOf(today()), today()]],
-  last: ['Last month', () => { const end = addDays(firstDayOf(today()), -1); return [firstDayOf(end), end]; }],
-  week: ['Last 7 days', () => [addDays(today(), -6), today()]]
-};
-const GROUPS = { 1: 'Possible loss', 2: 'Profit may be wrong', 3: 'Money to collect', 4: 'Tidy up', 5: 'Renewals' };
+/** The kinds of expense, as /api/home names them. Fuel and tolls come first, and the others by size, with Other last. */
+const KINDS = { fuel: 'Fuel', tolls: 'Tolls', trip: 'Trip costs', loans: 'Loans', salaries: 'Salaries', repairs: 'Repairs', other: 'Other' };
+const FULL = 146; // the height of the longest bar
+const short = paise => { const n = paise / 100; return n >= 1e5 ? `${+(n / 1e5).toFixed(2)}L` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : String(+n.toFixed(1)); };
 
 export async function homePage() {
-  const tataBox = el('div'), backupBox = el('div'), datesButton = el('button', { className: 'dates', onclick: chooseDates }), boxes = el('div', { className: 'boxes' }), profitCard = el('section', { className: 'card' }), checkCard = el('section', { className: 'card' });
-  const error = el('p', { className: 'error', role: 'alert' }), { notice, done, store } = saver(refresh);
+  const top = el('div', { className: 'top' }), content = el('div'), { notice, store } = saver(refresh);
+  datesFromLink(new URLSearchParams(location.search));
+  if (location.search) history.replaceState(null, '', '/');
 
-  function chosen() {
-    const query = new URLSearchParams(location.search), from = query.get('from'), to = query.get('to');
-    if (from && to) return { name: 'Chosen dates', from, to };
-    const key = Object.hasOwn(DATES, query.get('dates') ?? '') ? query.get('dates') : 'month', [name, range] = DATES[key], [start, end] = range();
-    return { key, name, from: start, to: end };
+  function stateOf(page) {
+    const state = page.first_month ? 'First month, incomplete' : page.checking ? 'Still being checked' : page.final ? 'Final' : 'Provisional';
+    return `${state}${page.estimated && !page.first_month && !page.checking ? ', estimated' : ''}, ${count(page.trips_done, 'trip')} done`;
   }
-  /** Shows other dates, and keeps them in the address so that reloading or going back shows the same. */
-  async function show(query) {
-    history.replaceState(null, '', query ? `/?${query}` : '/');
-    closeDialog();
-    await refresh();
+  /** A percent only means something between two profits. */
+  function change({ profit, before }) {
+    if (!before || profit < 0 || before.profit <= 0) return null;
+    const percent = (profit / before.profit - 1) * 100, up = percent >= 0;
+    return el('span', { className: 'since' }, el('span', { className: up ? 'rise' : 'rise fall' }, `${up ? '+' : '−'}${Math.abs(percent).toFixed(1)}%`, icon(up ? 'up' : 'fall')), `vs ${span(before.from, before.to)}`);
   }
-  function chooseDates() {
-    const now = chosen(), wrong = el('p', { className: 'error', role: 'alert' });
-    const own = el('form', { className: 'pad fields', noValidate: true, onsubmit: event => {
-      event.preventDefault();
-      const { from, to } = Object.fromEntries(new FormData(own));
-      wrong.textContent = !from || !to ? 'Enter both dates.' : to < from ? 'The To date cannot be before the From date.' : to > today() ? 'The To date is in the future.' : '';
-      if (!wrong.textContent) show(new URLSearchParams({ from, to }));
-    } }, el('div', { className: 'two' }, dayField('From', 'from', now.from), dayField('To', 'to', now.to)), wrong, el('button', { className: 'go' }, 'Show these dates'));
-    openDetails('Choose dates', el('div', { className: 'pad fields' }, ...Object.entries(DATES).map(([key, [name]]) =>
-      el('button', { ariaPressed: String(now.key === key), onclick: () => show(key === 'month' ? '' : `dates=${key}`) }, name))), own);
-  }
+  const spentOf = split => Object.keys(KINDS).map(key => [KINDS[key], split[key], key]);
+  const profitDetails = page => openWide(page.profit < 0 ? 'Loss' : 'Profit', ...[page, page.before].filter(Boolean).map((x, i) => el('section', {},
+    el('h3', {}, span(x.from, x.to)), cards([i ? [x.profit < 0 ? 'Loss' : 'Profit', Math.abs(x.profit), null, x.profit < 0 ? 'loss' : 'was'] : resultCard(x.profit), ['Freight', x.split.freight]], 'lead'), cards(spentOf(x.split).map(([name, amount]) => [name, amount])))));
+  const profitBox = page => el('section', { className: 'gain' },
+    el('header', {}, el('h2', {}, page.profit < 0 ? 'Loss' : 'Profit'), el('p', {}, stateOf(page))),
+    el('div', { className: 'sumup' }, el('b', { className: Math.abs(page.profit) >= 1e8 ? 'huge long' : 'huge' }, page.profit < 0 ? '−' : '', el('span', {}, '₹'), whole(Math.abs(page.profit)).slice(1)), change(page)),
+    el('button', { type: 'button', className: 'see', onclick: () => profitDetails(page) }, 'See details', icon('right')));
 
-  const range = ({ from, to }) => from === to ? shortDay(from) : `${shortDay(from)} to ${shortDay(to)}`;
-  const line = (label, amount, small, total) => el('div', { className: total ? 'line total' : 'line' }, el('span', {}, label, small && el('small', {}, small)), el('span', {}, rupees(amount)));
-  /** Income − expenses = profit for one trip. What makes up the expenses is folded. */
-  function tripFold(fold, t) {
-    const cancelled = t.stage === 'cancelled', state = [t.stage === 'delivered' && 'Not closed', cancelled && 'Cancelled', t.estimated && 'estimated'].filter(Boolean).join(', ');
-    const item = (label, amount, small) => amount ? line(label, -amount, small) : null;
-    const spent = [
-      item('Platform fee', t.fee), item('Fuel', t.fuel_cost), item('Tolls', t.tolls), ...t.expenses.filter(e => e.counts_in === 'trip').map(e => item(e.what, e.amount)),
-      item('Driver bhatta', t.bhatta), item('Written off', t.written_off, t.write_off_reason)
-    ].filter(Boolean);
-    return fold(`trip-${t.id}`, route(t), `${cancelled ? 'Ended' : 'Unloaded'} ${shortDay(t.ended_at)}${state ? `. ${state}` : ''}`, rupees(t.profit), [
-      line(cancelled ? 'Compensation' : 'Income', t.earned), fold(`spent-${t.id}`, 'Expenses', null, rupees(t.profit - t.earned), spent), line(cancelled ? 'Result' : 'Trip profit', t.profit, null, true),
-      t.changed && el('p', { className: 'pad mute' }, `Changed on ${shortDay(t.changed.on)}. Was ${rupees(t.changed.was)}.`),
-      t.stage !== 'closed' && t.missing.length ? el('ul', { className: 'mute' }, ...t.missing.map(name => el('li', {}, MISSING[name]))) : null,
-      el('div', { className: 'pad' }, el('a', { className: 'button', href: `/trips?trip=${t.id}` }, 'Open trip'))
-    ].filter(Boolean));
+  function chart({ split, before }) {
+    const [fuel, tolls, ...rest] = spentOf(split), other = rest.pop(), bars = [fuel, tolls, ...rest.sort((a, b) => b[1] - a[1]), other];
+    const most = Math.max(...bars.map(b => b[1]), 100), height = b => Math.max(6, b[1] / most * FULL), power = 10 ** Math.floor(Math.log10(most)), step = [0.2, 0.5, 1, 2, 5].map(x => x * power).find(x => most / x <= 4);
+    const cols = el('div', { className: 'cols' }), marks = [];
+    for (let v = 0; v <= most; v += step) marks.push(v);
+    cols.append(...marks.map(v => { const mark = drawn(el('span', { className: 'axis' }, short(v)), { y: `${v / most * FULL}px` }); mark.setAttribute('aria-hidden', 'true'); return mark; }));
+    const columns = bars.map(([name, amount, key], i) => {
+      const more = before && amount - before.split[key], near = height(bars[i + 1] ?? bars[i - 1]);
+      const column = el('button', { type: 'button', className: `col ${amount / most > 0.55 ? 'tall' : ''} ${i === bars.length - 1 ? 'end' : ''}` }, el('span', { className: 'amt' }, whole(amount)), el('i'), el('span', { className: 'nm' }, name),
+        before && el('span', { className: 'tip' }, el('b', {}, more ? `${whole(Math.abs(more))} ${more > 0 ? 'more' : 'less'}` : 'Same'), `${more ? 'than' : 'as'} ${span(before.from, before.to)}`));
+      return drawn(column, { h: `${height(bars[i])}px`, clear: `${Math.max(height(bars[i]), near)}px` });
+    });
+    const pick = (column, open) => { for (const c of columns) { c.classList.toggle('on', c === column); c.ariaPressed = String(c === column); } cols.classList.toggle('show', open); };
+    for (const column of columns) { column.onmouseenter = column.onfocus = column.onclick = () => pick(column, true); column.onmouseleave = column.onblur = () => cols.classList.remove('show'); }
+    pick(columns[0], false);
+    cols.append(...columns);
+    return el('section', { className: 'spend' }, el('header', {}, el('div', {}, el('h2', {}, 'Expenses'), el('b', {}, whole(bars.reduce((sum, b) => sum + b[1], 0)))), el('a', { className: 'pill', href: '/expenses' }, 'See all')), cols);
   }
-  const costLine = (l, trucks) => ({
-    idle: () => line('Idle: fuel and tolls', -l.amount, `Fuel ${rupees(l.fuel)}, tolls ${rupees(l.tolls)}`), expense: () => line(l.what, -l.amount, shortDay(l.on)), cost: () => line(l.what, -l.amount),
-    salary: () => line('Driver salary', -l.amount, l.what), shared: () => line('Shared costs', -l.amount, `${rupees(l.split)} split by ${count(trucks, 'truck')}`)
-  })[l.kind]();
-  function details(k, page) {
-    const fold = folder(el('div')), { key, name } = chosen();
-    openDetails(`${k.name}, ${key ? name.toLowerCase() : range(page)}`,
-      fold('trips', 'Trip profit', count(k.trips.length, 'trip'), rupees(k.trip_profit), k.trips.map(t => tripFold(fold, t))),
-      fold('costs', 'Expenses', null, rupees(k.profit - k.trip_profit), [...k.lines.map(l => costLine(l, page.trucks.length)),
-        k.month && k.month.full !== k.month.so_far && el('p', { className: 'pad mute' }, `Monthly costs so far ${inRupees(k.month.so_far)} of ${inRupees(k.month.full)}.`)].filter(Boolean)),
-      line('Truck profit', k.profit, null, true),
-      k.salary_missing ? el('p', { className: 'pad' }, warn('Driver salary not set in Settings')) : null);
-  }
-  /** The steps from the profit to the money added to the bank. */
-  async function showCash() {
-    let cash;
-    const { key, name, from, to } = chosen();
-    try { cash = await api('GET', `/api/cash?${new URLSearchParams({ from, to })}`); } catch (e) { error.textContent = e.message; return; }
-    openDetails(`Why cash differs, ${key ? name.toLowerCase() : range(cash)}`,
-      line(cash.profit < 0 ? 'Loss' : 'Profit', cash.profit), ...cash.steps.map(s => line(s.name, s.amount)),
-      line('Cash added to the bank', cash.total, `In ${rupees(cash.money_in)}, out ${rupees(cash.money_out)}`, true),
-      cash.held_by_drivers ? line('Cash held by drivers', cash.held_by_drivers) : null);
-  }
-  const excel = el('a', { className: 'button', download: '' }, 'Download Excel'), reports = el('div', { className: 'two' }, el('button', { onclick: showCash }, 'Why cash differs'), excel);
 
   function whereIs({ last, idle }) {
-    if (last?.stage === 'running') return `On trip: ${route(last)}`;
-    if (idle && !idle.ended_at) return `Idle since ${shortDay(idle.started_at)}`;
-    return last ? `At ${last.to_place} since ${shortDay(last.ended_at)}` : 'No trips yet';
+    if (last?.stage === 'running') return 'Running';
+    if (idle && !idle.ended_at) return 'Idle';
+    return last ? `At ${last.to_place}` : 'No trips yet';
+  }
+  const truckCards = page => el('section', { className: page.trucks.length === 5 ? 'fleet five' : 'fleet' }, el('header', {}, el('h2', {}, 'Trucks'), el('p', {}, `Revenue, ${span(page.from, page.to)}`)),
+    el('div', {}, ...(page.trucks.length ? page.trucks.map(k => el('a', { className: 'tc', href: `/trips?truck=${k.id}` }, el('span', { className: 'nm' }, el('i', {}, icon('truck')), k.name, icon('right')), el('b', {}, whole(k.freight)),
+      el('span', { className: 'ft' }, el('span', {}, `${count(k.trips.filter(t => t.stage !== 'cancelled').length, 'trip')} done`), el('span', { className: k.last?.stage === 'running' ? 'run' : '' }, whereIs(k)))))
+      : [el('p', { className: 'quiet' }, 'Add your trucks in Settings first.')])));
+
+  const alarm = (text, more, section) => el('div', { role: 'alert' }, el('span', { className: 'warn' }, text, more && el('small', {}, more)), el('a', { className: 'pill go', href: `/settings#${section}` }, 'Open Settings'));
+
+  /** The steps from the profit to the money added to the bank. */
+  async function showCash() {
+    const dates = chosenDates();
+    let cash;
+    try { cash = await api('GET', `/api/cash?${new URLSearchParams({ from: dates.from, to: dates.to })}`); } catch (e) { notice.textContent = e.message; return; }
+    openWide('Why cash differs', el('h3', {}, saidDates(dates)),
+      cards([resultCard(cash.profit), ['Cash added to the bank', cash.total, `In ${rupees(cash.money_in)}, out ${rupees(cash.money_out)}`], cash.held_by_drivers !== 0 && ['Cash held by drivers', cash.held_by_drivers]], 'lead'),
+      cash.steps.length > 0 && el('h3', {}, 'What makes the difference'), cash.steps.length > 0 && cards(cash.steps.map(s => [s.name, `${s.amount < 0 ? '−' : '+'}${whole(Math.abs(s.amount))}`]), 'own'));
   }
 
   async function refresh() {
-    const { name, from, to } = chosen();
-    let page, tata, backup;
-    try { [page, tata, backup] = await Promise.all([api('GET', `/api/home?${new URLSearchParams({ from, to })}`), api('GET', '/api/tata'), api('GET', '/api/backups')]); error.textContent = ''; }
-    catch (e) { error.textContent = e.message; datesButton.replaceChildren('Choose dates'); return; }
-    tataBox.replaceChildren(...(tata.silent ? [el('section', { className: 'card' }, el('h2', {}, 'No Tata readings'), el('p', { className: 'pad' },
-      `${tata.last_answer ? `Since ${dateTime(tata.last_answer)}.` : ''} ${tata.error ?? ''} `, el('a', { href: '/settings' }, 'Open Settings')))] : []));
-    const wrong = backupTrouble(backup);
-    backupBox.replaceChildren(...(wrong ? [el('section', { className: 'card' }, el('h2', {}, wrong), el('p', { className: 'pad' }, el('a', { href: '/settings#backup' }, 'Open Settings')))] : []));
-    excel.href = `/api/report?${new URLSearchParams({ from, to })}`;
-    datesButton.replaceChildren(el('b', {}, name), ' ', el('small', {}, range({ from: page.from, to })));
-
-    const waiting = page.review.length, now = to === page.today ? '' : ' today';
-    const folds = [folder(profitCard), folder(checkCard)];
-    const state = `${page.final ? 'Final' : 'Provisional'}${page.estimated ? ', estimated' : ''}`;
-    profitCard.replaceChildren(folds[0]('profit', 'Profit per truck', el('small', {}, state), String(page.trucks.length), page.trucks.map(k =>
-      row(k.name, [whereIs(k), k.last && count(k.trips.length, 'trip')], el('span', { className: k.profit < 0 ? 'loss' : '' }, inRupees(k.profit)), () => details(k, page))), 5, 'Add your trucks in Settings first.'));
-    checkCard.replaceChildren(folds[1]('review', 'Needs review', null, String(waiting), [
-      ...(waiting ? [] : [el('p', { className: 'pad mute' }, 'Nothing to check.')]),
-      ...[...Map.groupBy(page.review, i => i.group)].flatMap(([group, items]) => [el('h3', {}, `${GROUPS[group]} (${items.length})`), ...firstFew(items.map(i => reviewRow(i, store)), 5)]),
-      ...(page.checked.length ? [folds[1]('checked', 'Already checked', null, String(page.checked.length), page.checked.map(c =>
-        el('div', { className: 'line' }, el('span', {}, `${c.title}. ${c.words}`, el('small', {}, `Checked ${shortDay(c.checked_at)}${c.note ? `. ${c.note}` : ''}`)))), 5)] : [])
-    ], Infinity));
-
-    const box = (tag, colour, label, figure, props, small) => el(tag, { className: `box ${colour}`, ...props }, el('span', {}, label), ' ', el('b', {}, figure), small && el('small', {}, small));
-    const open = card => ({ onclick: () => { card.querySelector('details').open = true; card.scrollIntoView({ block: 'nearest' }); } });
-    boxes.replaceChildren(
-      box('button', page.profit < 0 ? 'main red' : 'main green', page.profit < 0 ? 'Loss' : 'Profit', inRupees(page.profit), open(profitCard), page.first_month ? 'First month, incomplete' : page.checking && 'Still being checked'),
-      box('a', 'blue', 'Trips done', String(page.trips_done), { href: '/trips' }), box('a', 'amber', `Still due${now}`, inRupees(page.due), { href: '/trips#due' }),
-      box('button', 'red', `To review${now}`, String(waiting), open(checkCard)));
+    const { from, to } = chosenDates(), dates = new URLSearchParams({ from, to });
+    const reports = menu('Reports', [['Why cash differs', showCash], ['Download Excel', `/api/report?${dates}`]]), heading = el('h1', {}, datesMenu(async () => { try { await refresh(); notice.textContent = ''; } catch (e) { notice.textContent = e.message; } }, true));
+    top.replaceChildren(heading, reports);
+    const [page, tata, backup] = await Promise.all([api('GET', `/api/home?${dates}`), api('GET', '/api/tata'), api('GET', '/api/backups')]), wrong = backupTrouble(backup), now = to === today() ? '' : ' today';
+    content.replaceChildren(
+      el('div', { className: 'gaps' }, ...[tata.silent && alarm(tata.last_answer ? `No truck data since ${dateTime(tata.last_answer)}` : 'No truck data', tata.error, 'tata'), wrong && alarm(wrong, '', 'backup')].filter(Boolean)),
+      el('div', { className: 'hero' }, profitBox(page), chart(page)),
+      el('div', { className: 'home' }, truckCards(page), el('div', { className: 'look' }, reviewList(page.review, page.checked, now, store),
+        el('a', { className: 'due', href: '/trips?sift=due' }, `Still due${now}`, ' ', el('b', {}, whole(page.due)), el('small', { className: page.overdue ? 'warn' : '' }, page.overdue ? `${whole(page.overdue)} overdue` : 'Nothing overdue')))));
   }
-
   await refresh();
-  return [error, notice, done, tataBox, backupBox, datesButton, boxes, profitCard, checkCard, reports];
+  return [top, notice, content];
 }

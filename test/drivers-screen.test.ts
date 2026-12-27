@@ -50,10 +50,10 @@ screenTest('the owner sets driver pay, unloads a trip, sends money and sees ever
   await form.getByLabel('Amount sent').fill('14000');
   await save.click();
   await page.getByText('Money to driver changed.').waitFor();
-
   await page.getByRole('button', { name: /Driver A.*₹3,416/ }).click();
   await form.getByRole('button', { name: /Bhatta/ }).click();
-  await form.getByRole('button', { name: 'Edit trip' }).click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('button', { name: 'Edit trip' }).click();
   await form.getByLabel('Driver bhatta').fill('1600');
   await save.click();
   await page.getByText('Trip changed').waitFor();

@@ -1,7 +1,9 @@
 // Trip, truck and other expenses, and the payments made for them: checks what was typed, then saves it.
 import { Ask, Bad } from './bad.ts';
+import { costBetween, firstDayOf } from './cost-rules.js';
 import { loadCosts } from './costs.ts';
 import type { Db, Queryable } from './db.ts';
+import { driverBalances, salariesBetween } from './drivers.ts';
 import { dayInIndia, leftToPay, leftWithout, sum, tripOn } from './expense-rules.js';
 import { loadLimits } from './limits.ts';
 import { loadOldMoney } from './old-money.ts';
@@ -9,6 +11,7 @@ import type { Person } from './people.ts';
 import { needMoney, readDay, readId, readMoney, readReason, rupees, text, today, type Input } from './read.ts';
 import { latestChanges, refuseOldForm, transact, type Save } from './records.ts';
 import { reviewItem } from './review-items.ts';
+import { startDay } from './start-date.ts';
 
 const PAID_BY = ['business', 'driver', 'unknown'] as const, GROUPS = ['trip', 'truck', 'other'] as const;
 export type PaidBy = typeof PAID_BY[number];
@@ -43,7 +46,14 @@ async function oneExpense(q: Queryable, id: number) {
 export const loadTripList = async (q: Queryable) =>
   (await q.query<Trip>('SELECT id, truck_id, driver_id, from_place, to_place, started_at, ended_at FROM trip ORDER BY started_at DESC, id DESC')).rows;
 
-export const expensesPage = async (db: Db) => ({
+/** What the monthly costs and salaries come to between two dates, never before the records began. */
+async function spreadBetween(db: Db, input: Input) {
+  const now = today(), start = await startDay(db), asked = readDay(input.from, 'to start from') ?? firstDayOf(now), from = start && start > asked ? start : asked, to = readDay(input.to, 'to end on') ?? now;
+  await driverBalances(db); // it saves the salaries of finished months first
+  return { from, to, costs: Object.fromEntries((await loadCosts(db)).map(c => [c.id, costBetween(c, from, to)])), salaries: await salariesBetween(db, from, to) };
+}
+export const expensesPage = async (db: Db, input: Input) => ({
+  within: await spreadBetween(db, input),
   expenses: await loadExpenses(db), costs: await loadCosts(db), trips: await loadTripList(db),
   trucks: (await db.query('SELECT id, name, salary FROM truck ORDER BY id')).rows,
   drivers: (await db.query('SELECT id, name, truck_id FROM driver ORDER BY name, id')).rows,
@@ -77,9 +87,9 @@ export async function expenseItems(q: Queryable) {
     const about = { truck_id: e.truck_id, from: e.spent_on, fix: ['Open expense', `/expenses?expense=${e.id}`] as [string, string] }, name = `${e.what}, ${rupees(e.amount)}`;
     const same = expenses.slice(0, i).findLast(o => e.diary ? o.diary && o.trip_id === e.trip_id : looksSame(o, e, sameDays)), unknown = sum(e.payments.filter(p => p.paid_by === 'unknown'));
     return [
-      ...(same ? [reviewItem({ ...about, kind: 'same-expense', key: [same.id, e.id], figures: [same.amount, e.amount, same.spent_on, e.spent_on], group: 2, stops: true, trip_ids: [...new Set([same.trip_id, e.trip_id])].filter(id => id !== null),
+      ...(same ? [reviewItem({ ...about, kind: 'same-expense', much: rupees(e.amount), key: [same.id, e.id], figures: [same.amount, e.amount, same.spent_on, e.spent_on], group: 2, stops: true, trip_ids: [...new Set([same.trip_id, e.trip_id])].filter(id => id !== null),
         text: e.diary ? `Two diary totals for one trip: ${rupees(same.amount)} and ${rupees(e.amount)}.` : `Entered twice? ${name}, and ${same.what} on ${sayDay(same.spent_on)}.` })] : []),
-      ...(unknown ? [reviewItem({ ...about, kind: 'payer', key: ['expense', e.id], figures: [unknown], group: 4, text: `${name}: not known who paid.` })] : [])
+      ...(unknown ? [reviewItem({ ...about, kind: 'payer', much: rupees(unknown), key: ['expense', e.id], figures: [unknown], group: 4, text: `${name}: not known who paid.` })] : [])
     ];
   });
 }

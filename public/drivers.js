@@ -1,48 +1,43 @@
+// Driver balances: what each driver holds or is owed, and the money sent to them.
 import { aroundSending, daysIn } from './driver-rules.js';
-import { api, box, count, dayField, deleteButton, el, historyOf, moneyField, openDetails, openForm, paiseIn, reasonField, row, rupees, selectField, shortDay, today, typedOrZero, underForm, warn } from './page.js';
+import { box, cards, count, dayField, deleteButton, el, from, historyOf, line, moneyField, openDetails, openForm, paiseIn, pill, reasonField, rows, rupees, selectField, shortDay, today, typedOrZero, underForm, warn, whole } from './page.js';
 
 const KIND = { opening: 'Starting balance', salary: 'Salary', bhatta: 'Bhatta', refill: 'Fuel paid by driver', sent: 'Money sent', freight: 'Freight collected' };
 
-/** The driver part of the Expenses page. `store` saves an entry and reloads the page; `openExpense` shows one expense. */
-export function driversCard(store, openExpense) {
-  const list = el('div');
+/** `store` saves an entry and reloads the page. `load` takes the answer of /api/driver-balances; `openExpense` shows one expense. */
+export function driverForms(store, openExpense) {
   let drivers = [], nobody = [];
+  const load = data => { ({ drivers, nobody } = data); };
   const owed = balance => balance < 0 ? 'Driver owes you' : 'Owed to driver';
   const titleOf = d => d.truck ? `${d.name}, ${d.truck}` : d.name;
 
-  async function refresh() {
-    ({ drivers, nobody } = await api('GET', '/api/driver-balances'));
-    // A driver who has left stays in the list only while there is something to see.
-    const shown = drivers.filter(d => d.truck_id !== null || d.lines.length);
-    list.replaceChildren(
-      ...shown.map(d => row(d.name, [d.truck ?? 'No truck now', d.salary_missing && warn('Salary not set in Settings'), d.bhatta_missing > 0 && warn(`Bhatta not entered on ${count(d.bhatta_missing, 'trip')}`)],
-        el('span', {}, rupees(Math.abs(d.balance)), el('small', {}, owed(d.balance))), () => details(d))),
-      ...(nobody.length ? [row('No driver', [warn('Choose the driver on these trips')], String(nobody.length), () => openDetails('No driver', ...nobody.map(l => lineOf(l))))] : []));
-    if (!shown.length && !nobody.length) list.append(el('p', { className: 'pad mute' }, 'Add your drivers in Settings first.'));
-  }
+  /** One row for each driver. A driver who has left stays only while there is something to see. */
+  const list = () => [
+    ...drivers.filter(d => d.truck_id !== null || d.lines.length).map(d => line(d.name, [d.truck ?? 'No truck now', d.salary_missing && warn('Salary not set in Settings'), d.bhatta_missing > 0 && warn(`Bhatta not entered on ${count(d.bhatta_missing, 'trip')}`)],
+      d.balance ? el('span', {}, whole(Math.abs(d.balance)), el('small', {}, owed(d.balance))) : 'Settled', () => details(d))),
+    ...(nobody.length ? [line('No driver', [warn('Choose the driver on these trips')], String(nobody.length), () => openDetails('No driver', rows(nobody.map(l => lineOf(l)))))] : [])
+  ];
 
-  /** One line of a balance. Tapping it opens the record it comes from, or the Fuel page for a refill. */
+  /** One line of a balance. Tapping it opens the record it comes from. */
   function lineOf(l, driver) {
-    const openTrip = () => { location.href = `/trips?trip=${l.trip_id}`; }, part = l.days && l.days < daysIn(l.on) && `${l.days} of ${daysIn(l.on)} days`;
+    const go = address => () => { location.href = address; }, part = l.days && l.days < daysIn(l.on) && `${l.days} of ${daysIn(l.on)} days`;
     const open = {
-      salary: () => editSalary(l, driver), sent: () => sendMoney(driver, l), expense: () => openExpense(l.id),
-      bhatta: openTrip, freight: openTrip, refill: () => { location.href = '/fuel'; },
-      old: () => { location.href = l.kind === 'freight' ? `/trips?old=${l.id}` : `/expenses?old=${l.id}#bills`; },
-      opening: () => { location.href = '/settings'; }
+      salary: () => from(() => details(driver), () => editSalary(l, driver)), sent: () => from(() => details(driver), () => sendMoney(driver, l)), expense: () => openExpense(l.id),
+      bhatta: go(`/trips?trip=${l.trip_id}`), freight: go(`/trips?trip=${l.trip_id}`), refill: go(`/trips?refill=${l.id}`),
+      old: go(l.kind === 'freight' ? `/trips?old=${l.id}` : `/expenses?old=${l.id}#bills`), opening: go('/settings#start')
     }[l.old ? 'old' : l.kind];
-    return el('button', { className: 'line', onclick: open }, el('span', {}, l.what ?? KIND[l.kind], el('small', {}, [shortDay(l.on), l.route ?? l.truck, part].filter(Boolean).join(', '))),
-      el('span', { className: 'fuel-sum' }, rupees(l.kind === 'opening' ? l.balance : l.change), driver && l.kind !== 'opening' && el('small', {}, `Balance ${rupees(l.balance)}`)));
+    return line(l.what ?? KIND[l.kind], [shortDay(l.on), l.route ?? l.truck, part].filter(Boolean).join(', '),
+      el('span', {}, rupees(l.kind === 'opening' ? l.balance : l.change), driver && l.kind !== 'opening' && el('small', {}, `Balance ${rupees(l.balance)}`)), open);
   }
   function details(d) {
     openDetails(titleOf(d),
-      el('div', { className: 'line total' }, el('span', {}, owed(d.balance)), el('span', {}, rupees(Math.abs(d.balance)))),
-      el('div', { className: 'pad' }, el('button', { className: 'go full', onclick: () => sendMoney(d) }, 'Money to driver')),
-      ...(d.lines.length ? d.lines.toReversed().map(l => lineOf(l, d)) : [el('p', { className: 'pad mute' }, 'Nothing here yet.')]));
+      cards([[owed(d.balance), Math.abs(d.balance)]], 'lead'), el('div', { className: 'does' }, pill('Money to driver', () => sendMoney(d), 'go')),
+      rows(d.lines.toReversed().map(l => lineOf(l, d)), 'Nothing here yet.', 20));
   }
 
   function sendMoney(driver, sent) {
     const pick = selectField('Driver', 'driverId', [['', 'Choose'], ...drivers.map(d => [d.id, titleOf(d)])], driver?.id);
-    const amount = moneyField('Amount sent', 'amount', typedOrZero(sent?.amount)), info = el('p', { className: 'mute' });
+    const amount = moneyField('Amount sent', 'amount', typedOrZero(sent?.amount)), info = el('p');
     const update = () => {
       const chosen = drivers.find(d => d.id === Number(box(pick, 'driverId').value));
       const { before, after } = aroundSending(chosen?.balance ?? 0, paiseIn(box(amount, 'amount')), sent && chosen?.id === driver.id ? sent.amount : 0);
@@ -69,5 +64,5 @@ export function driversCard(store, openExpense) {
   }
 
   const waiting = () => nobody.length + drivers.filter(d => d.salary_missing || d.bhatta_missing).length;
-  return { refresh, waiting, sendMoney: () => sendMoney(), card: el('section', { className: 'card wide' }, el('h2', {}, 'Driver balances'), list) };
+  return { load, waiting, list, sendMoney: () => sendMoney() };
 }

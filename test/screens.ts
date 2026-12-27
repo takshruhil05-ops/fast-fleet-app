@@ -22,6 +22,16 @@ type Screen = {
   look: (name: string) => Promise<void>;
 };
 
+/** Chooses the dates that Home, Past trips and Costs show. */
+export async function chooseDates(page: Page, from: string, to: string) {
+  const form = page.getByRole('dialog');
+  await page.getByRole('button', { name: /change dates/ }).click();
+  await page.getByRole('button', { name: 'From and To', exact: true }).click();
+  await form.getByLabel('From').fill(from);
+  await form.getByLabel('To').fill(to);
+  await form.getByRole('button', { name: 'Show' }).click();
+}
+
 export function screenTest(name: string, run: (screen: Screen) => Promise<void>, store?: Store) {
   for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) test(`${name} (${size})`, async t => {
     const { url, tata } = await startApp(t, { store });
@@ -35,8 +45,8 @@ export function screenTest(name: string, run: (screen: Screen) => Promise<void>,
     await run({
       page, url, tata, size,
       look: async shot => {
-        const over = await page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth');
-        assert.equal(over, 0, `${shot} runs off the side of the screen`);
+        const over = await page.evaluate('[document.documentElement, ...document.querySelectorAll("main, dialog[open]")].filter(e => e.scrollWidth > e.clientWidth).map(e => e.tagName)');
+        assert.deepEqual(over, [], `${shot} runs off the side of the screen`);
         await page.screenshot({ path: `${FOLDER}${shot}-${size}.png` });
       }
     });

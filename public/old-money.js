@@ -1,4 +1,4 @@
-import { choiceField, dayField, deleteButton, el, historyOf, moneyField, openDetails, openForm, reasonField, rupees, selectField, shortDay, textField, today, typed, underForm } from './page.js';
+import { box, cards, choiceField, dayField, deleteButton, el, historyOf, moneyField, openDetails, openForm, pill, reasonField, rupees, selectField, shortDay, textField, today, typed, underForm } from './page.js';
 import { SOURCES } from './trip-money.js';
 
 const WORDS = {
@@ -11,18 +11,16 @@ export function oldMoney(store, drivers) {
   const driverName = id => id == null ? 'none' : drivers().find(d => d.id === id)?.name ?? 'an unknown driver';
 
   function details(m) {
-    const words = WORDS[m.kind], line = (label, amount, small, total) => el('div', { className: total ? 'line total' : 'line' }, el('span', {}, label, small && el('small', {}, small)), el('span', {}, rupees(amount)));
+    const words = WORDS[m.kind];
     openDetails(m.name,
-      el('p', { className: 'pad mute' }, [words.title, m.source !== m.name && m.source, m.due_on && `due ${shortDay(m.due_on)}`].filter(Boolean).join(', ')),
-      line('Unpaid at the start', m.amount),
-      ...m.payments.map(p => el('button', { className: 'line', onclick: () => pay(m, p) }, el('span', {}, m.kind === 'freight' ? 'Received' : 'Paid', el('small', {}, `${p.driver_id === null ? words.through[0][1] : driverName(p.driver_id)}, ${shortDay(p.paid_on)}`)),
-        el('span', {}, rupees(-p.amount), ' ', el('span', { className: 'edit' }, 'Edit')))),
-      m.written_off ? line('Will never come', -m.written_off, m.write_off_reason) : null,
-      line(m.kind === 'freight' ? 'Still due' : 'Left to pay', m.left, null, true),
-      el('div', { className: 'pad acts' },
-        m.left > 0 && el('button', { className: 'go', onclick: () => pay(m) }, words.paid),
-        m.left > 0 && m.kind === 'freight' && el('button', { onclick: () => writeOff(m) }, 'Will never come'),
-        el('button', { onclick: () => edit(m) }, 'Edit')));
+      el('p', { className: 'quiet' }, [words.title, m.source !== m.name && m.source, m.due_on && `due ${shortDay(m.due_on)}`].filter(Boolean).join(', ')),
+      cards([[m.kind === 'freight' ? 'Still due' : 'Left to pay', m.left], ['Unpaid at the start', m.amount], m.written_off > 0 && ['Will never come', m.written_off, m.write_off_reason]], 'lead'),
+      m.payments.length > 0 && el('h3', {}, m.kind === 'freight' ? 'Received' : 'Paid'),
+      m.payments.length > 0 && cards(m.payments.map(p => [p.driver_id === null ? words.through[0][1] : driverName(p.driver_id), p.amount, shortDay(p.paid_on), '', () => pay(m, p)])),
+      el('div', { className: 'does' },
+        m.left > 0 && pill(words.paid, () => pay(m), 'go'),
+        m.left > 0 && m.kind === 'freight' && pill('Will never come', () => writeOff(m)),
+        pill('Edit', () => edit(m))));
   }
 
   /** Without `m`, adds one of this kind. */
@@ -47,7 +45,7 @@ export function oldMoney(store, drivers) {
   function pay(m, payment) {
     const words = WORDS[m.kind], by = choiceField(words.by, 'by', words.through, payment?.driver_id ? 'driver' : 'bank');
     const driver = selectField('Which driver?', 'driverId', [['', 'Choose'], ...drivers().map(d => [d.id, d.name])], payment?.driver_id);
-    const update = () => { driver.hidden = by.querySelector(':checked').value !== 'driver'; };
+    const update = () => { driver.hidden = box(by, 'by').value !== 'driver'; };
     by.addEventListener('input', update);
     update();
     openForm({

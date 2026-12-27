@@ -236,14 +236,14 @@ export async function tollItems(q: Queryable) {
   const open = (await q.query<Toll & { cost: number }>(`SELECT *, ${COST} AS cost FROM toll WHERE kind = 'unclear' OR (${PLACE_OPEN}) ORDER BY at, id`)).rows;
   for (const t of open.filter(t => t.kind === 'unclear')) {
     const trip_ids = only([matchToll(t.at, tripsOfTruck(t.truck_id)).tripId]);
-    items.push(reviewItem({ kind: 'unclear', key: [t.id], group: 2, stops: trip_ids.length > 0, trip_ids, truck_id: t.truck_id, from: t.at, text: `${t.wording}, ${rupees(t.amount)}: what is this?`, can_check: false, fix: ['Say what it is', `/expenses?toll=${t.id}#fastag`] }));
+    items.push(reviewItem({ kind: 'unclear', much: rupees(t.amount), key: [t.id], group: 2, stops: trip_ids.length > 0, trip_ids, truck_id: t.truck_id, from: t.at, text: `${t.wording}, ${rupees(t.amount)}: what is this?`, can_check: false, fix: ['Say what it is', `/expenses?toll=${t.id}#fastag`] }));
   }
   for (const [truckId, own] of Map.groupBy(open.filter(t => t.kind !== 'unclear'), t => t.truck_id)) {
     const trips = tripsOfTruck(truckId);
     for (const tolls of together(own, trips)) {
       const [first] = tolls as [Toll], ids = tolls.map(t => t.id), check = first.to_check!, total = tolls.reduce((sum, t) => sum + (t as Toll & { cost: number }).cost, 0);
       const trip_ids = only([first.trip_id, first.auto_trip_id, ...(check === 'change' ? tripsAround(first.at, trips, tollMinutes) : [])]);
-      items.push(reviewItem({ kind: `toll-${check}`, key: [first.id], figures: [...ids, first.trip_id ?? '-', first.auto_trip_id ?? '-'], group: 2, stops: trip_ids.length > 0, trip_ids, toll_ids: ids, truck_id: truckId, from: first.at, to: tolls.at(-1)!.at,
+      items.push(reviewItem({ kind: `toll-${check}`, much: rupees(total), key: [first.id], figures: [...ids, first.trip_id ?? '-', first.auto_trip_id ?? '-'], group: 2, stops: trip_ids.length > 0, trip_ids, toll_ids: ids, truck_id: truckId, from: first.at, to: tolls.at(-1)!.at,
         text: `${tolls.length === 1 ? `Toll of ${rupees(total)}` : `${tolls.length} tolls, ${rupees(total)}`}: ${CHECK[check]}.`, fix: ['Choose the trip', `/expenses?toll=${first.id}#fastag`] }));
     }
   }
@@ -251,11 +251,11 @@ export async function tollItems(q: Queryable) {
     `SELECT * FROM (SELECT id, at, plaza, amount, truck_id, trip_id, lag(at) OVER same AS same_at, lag(trip_id) OVER same AS same_trip FROM toll
        WHERE kind = 'toll' AND plaza IS NOT NULL AND truck_id IS NOT NULL WINDOW same AS (PARTITION BY fastag_id, plaza, amount ORDER BY at, id)) t
      WHERE at - same_at <= make_interval(mins => $1)`, [sameTollMinutes])).rows;
-  for (const t of twice) items.push(reviewItem({ kind: 'same-toll', key: [t.id], figures: [t.amount, t.same_at], group: 2, stops: true, trip_ids: only([t.trip_id, t.same_trip]), truck_id: t.truck_id, from: t.same_at, to: t.at,
+  for (const t of twice) items.push(reviewItem({ kind: 'same-toll', much: rupees(t.amount), key: [t.id], figures: [t.amount, t.same_at], group: 2, stops: true, trip_ids: only([t.trip_id, t.same_trip]), truck_id: t.truck_id, from: t.same_at, to: t.at,
     text: `Charged twice? ${rupees(t.amount)} at ${t.plaza}.`, fix: ['Open toll', `/expenses?toll=${t.id}#fastag`] }));
   const tags = (await q.query<{ id: number; vehicle: string; tag: string; count: number; at: string }>(
     `SELECT f.id, f.vehicle, f.tag, count(t.id)::int AS count, min(t.at) AS at FROM fastag f JOIN toll t ON t.fastag_id = f.id WHERE f.truck_id IS NULL AND NOT f.outside AND NOT f.removed AND ${COUNTS} GROUP BY f.id ORDER BY f.id`)).rows;
-  for (const f of tags) items.push(reviewItem({ kind: 'tag', key: [f.id], figures: [f.count], group: 2, truck_id: null, from: f.at, text: `${f.count} toll${f.count === 1 ? '' : 's'} from an unknown tag, ${f.vehicle || `ending ${f.tag.slice(-6)}`}.`, fix: ['Say whose it is', `/expenses?tag=${f.id}#fastag`] }));
+  for (const f of tags) items.push(reviewItem({ kind: 'tag', much: `${f.count} toll${f.count === 1 ? '' : 's'}`, key: [f.id], figures: [f.count], group: 2, truck_id: null, from: f.at, text: `${f.count} toll${f.count === 1 ? '' : 's'} from an unknown tag, ${f.vehicle || `ending ${f.tag.slice(-6)}`}.`, fix: ['Say whose it is', `/expenses?tag=${f.id}#fastag`] }));
   return items;
 }
 

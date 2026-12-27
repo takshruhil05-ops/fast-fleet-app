@@ -48,7 +48,7 @@ test('a pump and payment that differ keep the trip open, until the note is writt
   const owner = await fleet(t);
   await ok(owner.post('/api/refills', { ...BILL, paid: '2750', gapOk: true }));
   const item = await find(owner, 'gapOk');
-  assert.deepEqual([item.group, item.title, item.when, item.text, item.fix.href], [1, 'Truck 1', '6 Jan, 10:20 am', 'Pump ₹2,700, paid ₹2,750. Possible cause: tip or wrong entry.', '/fuel?refill=1']);
+  assert.deepEqual([item.group, item.title, item.when, item.text, item.fix.href], [1, 'Truck 1', '6 Jan, 10:20 am', 'Pump ₹2,700, paid ₹2,750. Possible cause: tip or wrong entry.', '/trips?refill=1']);
   assert.deepEqual((await trip(owner)).to_review, ['Pump ₹2,700, paid ₹2,750. Possible cause: tip or wrong entry.']);
   await refused(owner.post('/api/trips/1/close'), /Pump ₹2,700, paid ₹2,750/);
 
@@ -66,6 +66,14 @@ test('a pump and payment that differ keep the trip open, until the note is writt
   await refused(check(owner, item, 'Same as before'), /has changed/);
   await ok(owner.put('/api/refills/1', { ...BILL, paid: '2710' }));
   assert.deepEqual(await kinds(owner), []);
+});
+
+test('each item has a short name and one figure', async t => {
+  const owner = await fleet(t), of = (list: any[]) => list.map(i => [i.name, i.much]);
+  await ok(owner.post('/api/refills', { ...BILL, paid: '2750', gapOk: true, odometer: '' }));
+  await ok(owner.post('/api/expenses', { countsIn: 'other', what: 'Rent', amount: '500', paidBy: 'unknown', spentOn: '2026-01-02' }));
+  await ok(owner.post('/api/trucks', { name: 'Truck 2', registration: 'HR00T0002', fuel: 'Diesel' }));
+  assert.deepEqual(of(await items(owner)), [['Pump and payment differ', '₹50'], ['Odometer', 'Missing'], ['Starting fuel', 'Missing'], ['Who paid?', '₹500']]);
 });
 
 test('groups come in their order, and the oldest first in each', async t => {
@@ -151,6 +159,7 @@ test('freight, proof, diary and statement are listed only once they are late', a
   assert.deepEqual(await kinds(owner), ['proof', 'still']);
   await goTo(t, owner, '2026-01-13T06:00:00Z');
   assert.deepEqual((await items(owner)).map(i => [i.group, i.kind]), [[3, 'proof'], [3, 'overdue'], [4, 'statement'], [4, 'still']]);
+  assert.deepEqual([(await find(owner, 'overdue')).name, (await find(owner, 'overdue')).much], ['Freight overdue', '₹20,000']);
   assert.equal((await find(owner, 'overdue')).text, 'Town A to Town B: ₹20,000 overdue.');
   await goTo(t, owner, '2026-01-14T06:00:00Z');
   assert.equal((await find(owner, 'diary')).fix.href, '/expenses?diary=1');
@@ -177,7 +186,7 @@ test('missing starting fuel is listed for each truck, and holds up its first tri
   await ok(owner.post('/api/trucks', { name: 'Truck 2', registration: 'HR00T0002', fuel: 'Diesel' }));
   await ok(owner.post('/api/trips', { ...LOAD, truckId: '2' }));
   const item = await find(owner, 'start');
-  assert.deepEqual([item.title, item.group, item.stops, item.trip_ids, item.fix.href], ['Truck 2', 2, true, [2], '/fuel?start=2']);
+  assert.deepEqual([item.title, item.group, item.stops, item.trip_ids, item.fix.href], ['Truck 2', 2, true, [2], '/trips?start=2']);
 });
 
 test('fuel gone from a parked truck stops closing, names the amount and times, and stays cleared', async t => {
@@ -186,6 +195,7 @@ test('fuel gone from a parked truck stops closing, names the amount and times, a
   await ok(owner.post('/api/unloading', ENDED));
   const item = await find(owner, 'loss');
   assert.deepEqual([item.group, item.when, item.text, item.fix], [1, '6 Jan, 10:10 am to 10:30 am', '18 kg fuel gone while parked. Possible cause: theft, engine left running or cylinder valve opened.', null]);
+  assert.deepEqual([item.name, item.much], ['Fuel gone', '18 kg']);
   assert.ok((await trip(owner)).to_review.includes(item.text));
   await ok(check(owner, item, 'Repair at the workshop'));
   await send(...parked('2026-01-08T09:00', 40, 1140));
@@ -233,7 +243,7 @@ test('a refill Tata found waits for its bill, and a bill for more than went in i
   await send(...parked('2026-01-05T08:00', 80, 1000), ...parked('2026-01-06T10:00', 30, 1360), ...parked('2026-01-06T10:20', 90, 1360), ...parked('2026-01-06T12:00', 90, 1360));
   const item = await find(owner, 'found');
   assert.deepEqual([item.group, item.stops, item.text, item.when], [2, true, '54 kg refill found.', '6 Jan, 10:20 am']);
-  assert.match(item.fix.href, /^\/fuel\?bill=1&at=2026-01-06T04%3A50/);
+  assert.match(item.fix.href, /^\/trips\?bill=1&at=2026-01-06T04%3A50/);
   await ok(owner.post('/api/refills', { ...BILL, odometer: '', quantity: '80', pump: '7200' }));
   const billed = await find(owner, 'bill');
   assert.deepEqual([billed.group, billed.stops, await find(owner, 'found')], [1, true, undefined]);

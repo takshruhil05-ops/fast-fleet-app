@@ -8,9 +8,9 @@ screenTest('the owner makes a backup, tests it, and Home tells when one fails', 
   box.broken = false;
   await page.request.post(`${url}/api/setup`, { data: OWNER, headers: { 'x-fast-fleet': '1' } });
   await page.request.post(`${url}/api/trucks`, { data: { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG' }, headers: { 'x-fast-fleet': '1' } });
-  const card = page.locator('#backup'), home = async () => { await page.goto(url); await page.getByText('Profit per truck').waitFor(); };
-  await page.goto(`${url}/settings`);
-  await card.getByText('No backup yet.').waitFor();
+  const card = page.locator('main'), home = async () => { await page.goto(url); await page.getByRole('heading', { name: 'Trucks' }).waitFor(); };
+  await page.goto(`${url}/settings#backup`);
+  await card.getByText('Last backup None yet').waitFor();
   await card.getByRole('button', { name: 'Back up now' }).click();
   await page.getByText('Backed up.').waitFor();
   await home();
@@ -18,14 +18,13 @@ screenTest('the owner makes a backup, tests it, and Home tells when one fails', 
   await look('home-backup');
   await page.getByRole('link', { name: 'Open Settings' }).click();
   await card.getByRole('button', { name: 'Test the backup' }).click();
-  await card.getByText(/^Tested .*\. It works\.$/).waitFor();
-  await card.scrollIntoViewIfNeeded();
+  await card.getByText('It works').waitFor();
   await look('settings-backup');
   await home();
   if (await page.getByRole('link', { name: 'Open Settings' }).count()) throw new Error('Home still asks for something.');
 
   box.broken = true;
-  await page.goto(`${url}/settings`);
+  await page.goto(`${url}/settings#backup`);
   await card.getByRole('button', { name: 'Back up now' }).click();
   await card.getByText('The backup could not be made.').waitFor();
   await home();

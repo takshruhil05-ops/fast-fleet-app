@@ -16,48 +16,53 @@ screenTest('the owner checks what needs review, puts a record right, and changes
 
   await page.goto(url);
   const form = page.getByRole('dialog');
-  await page.locator('summary', { hasText: 'Needs review' }).click();
-  await page.getByRole('heading', { name: /Possible loss \(1\)/ }).waitFor();
+  const all = () => page.getByRole('button', { name: 'View all' }).click();
+  await page.getByRole('heading', { name: 'To review' }).waitFor();
+  assert.equal(await page.locator('.rvs .rv').count(), 3); // the most serious ones only
+  await all();
+  await form.getByRole('heading', { name: 'Possible loss' }).waitFor();
   await look('review-list');
 
   // A possible loss cannot be cleared without saying what it was.
-  await page.getByRole('button', { name: /Pump ₹2,700, paid ₹2,750/ }).click();
+  await form.getByRole('button', { name: /Pump and payment differ.*Truck 1.*₹50/ }).click();
+  await form.getByText(/Pump ₹2,700, paid ₹2,750/).waitFor();
   await look('review-item');
   await form.getByRole('button', { name: 'Checked, it\'s fine' }).click();
   await form.getByText(/what you found/).waitFor();
   await form.getByLabel('What did you find?').fill('Tip to the pump boy');
   await form.getByRole('button', { name: 'Checked, it\'s fine' }).click();
   await page.getByText('Marked as checked.').waitFor();
-  assert.equal(await page.getByRole('heading', { name: /Possible loss/ }).count(), 0);
-  await page.locator('summary', { hasText: 'Already checked' }).click();
-  await page.getByText(/Tip to the pump boy/).waitFor();
+  await all();
+  await form.getByText(/Tip to the pump boy/).scrollIntoViewIfNeeded();
+  assert.equal(await form.getByRole('heading', { name: 'Possible loss' }).count(), 0);
   await look('review-checked');
 
   // Filling in the odometer clears the refill without it.
-  await page.getByRole('button', { name: /7 Jan, 9:00 am/ }).click();
+  await form.getByRole('button', { name: /Odometer missing/ }).click();
+  await form.getByText('7 Jan, 9:00 am').waitFor();
   await form.getByRole('link', { name: 'Open refill' }).click();
   await form.getByLabel('Odometer in km').fill('1200');
   await form.getByRole('button', { name: 'Save' }).click();
   await form.waitFor({ state: 'hidden' });
   await page.getByRole('link', { name: 'Home' }).click();
-  await page.locator('summary', { hasText: 'Needs review' }).click();
-  await page.getByRole('button', { name: /Rent/ }).waitFor();
-  assert.equal(await page.getByRole('button', { name: /7 Jan, 9:00 am/ }).count(), 0);
+  await all();
+  await form.getByRole('button', { name: /Rent/ }).waitFor();
+  assert.equal(await form.getByRole('button', { name: /Odometer missing/ }).count(), 0);
 
   // A stopped truck is marked idle from its item.
-  await page.getByRole('button', { name: /Truck 1/ }).last().click();
+  await form.getByRole('button', { name: /Not moving.*Truck 1/ }).click();
   await form.getByRole('link', { name: 'Mark idle' }).click();
   await form.getByRole('button', { name: 'Save' }).waitFor();
   await look('review-idle');
   await form.getByRole('button', { name: 'Close' }).click();
 
-  await page.goto(`${url}/settings`);
-  await page.getByRole('button', { name: 'Change limits' }).click();
+  await page.goto(`${url}/settings#limits`);
   await look('review-limits');
+  await page.getByRole('button', { name: /Pump and payment differ/ }).click();
   await form.getByLabel(/Pump and payment/).fill('50');
   await form.getByRole('button', { name: 'Save' }).click();
-  await page.getByText('Limits saved.').waitFor();
-  await page.getByRole('button', { name: 'Change limits' }).click();
-  await form.getByText('Change history').click();
+  await page.getByText('Limit saved.').waitFor();
+  await page.getByRole('button', { name: /Pump and payment differ.*₹50/ }).waitFor();
+  await page.getByRole('button', { name: 'Change history' }).click();
   await form.getByText(/₹?10.* → .*50/).waitFor();
 });

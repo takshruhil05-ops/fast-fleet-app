@@ -168,6 +168,18 @@ test('the date money is due follows the delivery proof', async t => {
   assert.equal((await trips(owner))[0].due_on, '2026-01-20');
 });
 
+test('the delivery proof is saved on its own, once the trip has ended', async t => {
+  const owner = await fleet(t);
+  await ok(owner.post('/api/trips', LOAD));
+  await refused(owner.put('/api/trips/1/proof', { proofSent: '2026-01-08' }), /not ended/);
+  await ok(owner.post('/api/unloading', { truckId: '1', endedAt: ENDED, bhatta: '500' }));
+  await refused(owner.put('/api/trips/1/proof', { proofSent: '2026-01-09', proofApproved: '2026-01-08' }), /approved before/);
+  await ok(owner.put('/api/trips/1/proof', { proofSent: '2026-01-08' }));
+  await ok(owner.put('/api/trips/1/proof', { proofSent: '2026-01-08', proofApproved: '2026-01-09' }));
+  const [trip] = await trips(owner);
+  assert.deepEqual([trip.proof_sent, trip.due_on, trip.bhatta, trip.freight], ['2026-01-08', '2026-01-12', 500_00, 32000_00]);
+});
+
 test('a wrong trip or receipt entry is refused with a plain reason, and nothing is saved', async t => {
   const owner = await fleet(t);
   for (const [change, message] of [

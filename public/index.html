@@ -9,14 +9,9 @@
 <script type="module" src="/app.js"></script>
 </head>
 <body>
-<header><h1></h1><a href="/settings">Settings</a></header>
+<nav class="side" aria-label="Main"></nav>
 <main></main>
-<nav aria-label="Main">
-  <a href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3z"/></svg>Home</a>
-  <a href="/trips"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h12v10H2zM14 10h4l4 3v3h-8z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>Trips</a>
-  <a href="/fuel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V4h9v17zM3 21h11M6.5 7h4v4h-4zM13 12h3v5a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg>Fuel</a>
-  <a href="/expenses"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6"/></svg>Expenses</a>
-</nav>
 <dialog aria-labelledby="form-title"></dialog>
+<p id="say" role="status"></p>
 </body>
 </html>

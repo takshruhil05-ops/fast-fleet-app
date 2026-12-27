@@ -18,15 +18,17 @@ async function openFastag(page: Page, url: string) {
   await page.goto(url + '/expenses#fastag');
   const form = page.getByRole('dialog'), save = form.getByRole('button', { name: 'Save' });
   const upload = async (name: string, text: string) => {
-    await page.getByRole('button', { name: 'Upload FASTag statement' }).click();
-    await form.getByLabel('Statement file').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+    await page.getByRole('button', { name: 'Upload statement' }).click();
+    await form.getByLabel(/Statement file/).setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
     await save.click();
   };
-  return { form, save, upload, fold: (name: string | RegExp) => page.locator('summary', { hasText: name }) };
+  // Each list opens in a window. After an entry the window it came from is back.
+  const open = async (name: RegExp) => { if (await form.isVisible()) await form.getByRole('button', { name: 'Close' }).click(); await page.getByRole('button', { name }).click(); };
+  return { form, save, upload, open };
 }
 
 screenTest('a statement is uploaded, and everything to check is settled', async ({ page, url, look }) => {
-  const { form, save, upload, fold } = await openFastag(page, url);
+  const { form, save, upload, open } = await openFastag(page, url);
   await upload('wrong.csv', 'hello');
   await form.getByText('This is not the FASTag statement.').waitFor();
   await look('fastag-upload');
@@ -34,14 +36,15 @@ screenTest('a statement is uploaded, and everything to check is settled', async 
   await upload('week.csv', WEEK);
   await page.getByText('Statement uploaded: 5 new tolls, 1 new top-up, 1 row to look at.').waitFor();
 
-  assert.equal(await page.locator('section', { has: page.getByRole('heading', { name: 'FASTag' }) }).locator('summary').count(), 3);
-  await fold(/^Tags/).click();
+  await page.locator('.am', { hasText: 'Top-ups ₹3,000 Not a cost' }).waitFor();
+  await look('fastag');
+  await open(/^Tags/);
   await look('fastag-tags');
   await page.getByRole('button', { name: /HR00X0009.*Whose tag is this/ }).click();
   await form.getByLabel('Who does it belong to?').selectOption('Outside the business');
   await save.click();
   await page.getByText('Saved: HR00X0009.').waitFor();
-  await page.getByRole('button', { name: 'Add tag' }).click();
+  await form.getByRole('button', { name: 'Add tag' }).click();
   await form.getByLabel('Tag ID').fill('34AB00000001');
   await look('fastag-add-tag');
   await save.click();
@@ -53,15 +56,14 @@ screenTest('a statement is uploaded, and everything to check is settled', async 
   await look('fastag-delete-tag');
   await form.getByRole('button', { name: 'Delete tag' }).click();
   await page.getByText('Deleted: Tag ending 000001.').waitFor();
-  await fold('Deleted tags').click();
+  await open(/^Tags/);
   await look('fastag-tags-settled');
   await page.getByRole('button', { name: /Tag ending 000001.*Restore/ }).click();
   await form.getByRole('button', { name: 'Restore tag' }).click();
   await page.getByText('Restored: Tag ending 000001.').waitFor();
-  await fold(/^Tags/).click();
 
-  await fold('FASTag for trips').click();
-  await page.getByRole('link', { name: 'FASTag 3 to check' }).waitFor();
+  await page.getByRole('button', { name: 'FASTag 3 to check' }).waitFor({ state: 'attached' });
+  await open(/^FASTag for trips.*3 to check/);
   await look('fastag-trips');
   await page.getByRole('button', { name: /Toll Credit Reversal/ }).click();
   await form.getByLabel('Refund').check();
@@ -82,8 +84,7 @@ screenTest('a statement is uploaded, and everything to check is settled', async 
   await form.getByRole('button', { name: /North Plaza/ }).waitFor();
   await look('fastag-trip-tolls');
   await form.getByRole('button', { name: 'Close' }).click();
-  await fold('FASTag for trips').click();
-  await fold('FASTag for trucks').click();
+  await open(/^FASTag for trucks/);
   await look('fastag-trucks');
   await page.getByRole('button', { name: /Truck 1.*not on a trip/ }).click();
   await form.getByRole('button', { name: /South Plaza.*not on a trip/ }).first().waitFor();
@@ -96,15 +97,14 @@ screenTest('a statement is uploaded, and everything to check is settled', async 
   // The next trip begins where the last one ended, so the settled tolls are asked about again, as one question.
   await page.request.post(url + '/api/trips', { headers: { 'x-fast-fleet': '1' }, data: { truckId: '1', from: 'Town B', to: 'Town C', source: 'FR8', freight: '32000', feeKept: 'on' } });
   await page.reload();
-  await fold('FASTag for trips').click();
+  await open(/^FASTag for trips/);
   await page.getByRole('button', { name: /Trip dates changed.*2 tolls/ }).click();
   await form.getByText('Now: Truck 1\'s own cost. By time: Town B to Town C.').waitFor();
   await look('fastag-again');
   await save.click();
   await page.getByText('2 tolls saved: Town B to Town C.').waitFor();
 
-  await page.goto(url + '/trips');
-  await page.getByRole('button', { name: /Town A to Town B/ }).first().click();
-  await form.getByText('3 tolls').waitFor();
+  await page.goto(url + '/trips?trip=1');
+  await page.locator('.am', { hasText: 'Tolls ₹150 3 tolls' }).waitFor();
   await look('trip-tolls');
 });

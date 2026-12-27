@@ -7,6 +7,27 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
+const SVG = 'http://www.w3.org/2000/svg';
+const ICONS = {
+  home: 'M3 11 12 4l9 7v9h-6v-6H9v6H3z', truck: 'M2 6h12v10H2zM14 10h4l4 3v3h-8zM5 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0M15 18a2 2 0 1 0 4 0 2 2 0 0 0-4 0', bill: 'M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6',
+  settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0', plus: 'M12 5v14M5 12h14', done: 'M4 13l5 5L20 7', bank: 'M3 9l9-5 9 5zM5 9v8M10 9v8M14 9v8M19 9v8M3 20h18',
+  driver: 'M8 8a4 4 0 1 0 8 0 4 4 0 0 0-8 0M4 21c0-4 3.5-6 8-6s8 2 8 6', fuel: 'M4 21V4h9v17zM3 21h11M6.5 7h4v4h-4zM13 12h3v5a1.5 1.5 0 0 0 3 0V9l-3-3', toll: 'M7 4h11M7 9h11M7 4h3a4.5 4.5 0 0 1 0 9H7l8 7',
+  shield: 'M12 3l8 3v6c0 5-3.5 8-8 9.5C7.5 20 4 17 4 12V6zM9 12l2 2 4-4', off: 'M3 3l18 18M5 12a10 10 0 0 1 4-2.5M19 12a10 10 0 0 0-6-3M8.5 15.5a5 5 0 0 1 5-1M12 19h.01',
+  right: 'M5 12h14M13 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6', fall: 'M12 5v14M6 13l6 6 6-6', down: 'M6 9l6 6 6-6'
+};
+/** A small line drawing. It is a picture only: the words are always beside it. */
+export function icon(name, more = '') {
+  const svg = document.createElementNS(SVG, 'svg'), path = document.createElementNS(SVG, 'path');
+  svg.setAttribute('class', `i ${more}`); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+/** The truck, drawn once. */
+export const truckPicture = () => el('img', { src: '/truck.svg', alt: '' });
+/** Gives an element figures that the styles draw with, such as how full a bar is. */
+export function drawn(node, values) { for (const key in values) node.style.setProperty(`--${key}`, values[key]); return node; }
+
 /** Sends a request and returns the answer. Throws an Error whose message can be shown to the person; a question to answer first comes as `asks`, with its `key` and two `answers`; `leaveKey` is the key for the first answer when that one saves too. */
 export async function api(method, path, body) {
   let res;
@@ -21,6 +42,8 @@ export async function api(method, path, body) {
 export const dateTime = value => new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export const rupees = paise => `${paise < 0 ? '−' : ''}₹${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0 })}`;
+/** For cards and lists: whole rupees. */
+export const whole = paise => rupees(Math.round(paise / 100) * 100);
 /** An amount as it is typed in a box, blank for nothing. */
 export const typed = paise => paise ? String(paise / 100) : '';
 /** The same for a box where 0 and blank differ. */
@@ -32,6 +55,14 @@ export const paiseIn = input => Math.round(Number(input.value.replace(/[₹,\s]/
 export const localTime = value => new Date(new Date(value).getTime() + 5.5 * 3_600_000).toISOString().slice(0, 16);
 export const today = () => localTime(Date.now()).slice(0, 10);
 export const shortDay = day => day && new Date(day.length > 10 ? day : `${day}T00:00+05:30`).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' });
+/** A day without its year, unless it is another year. */
+export const dayName = day => { const said = shortDay(day); return said.endsWith(today().slice(0, 4)) ? said.slice(0, -5) : said; };
+/** "1 to 26 Dec". The month is said twice only when it changes. */
+export function span(from, to) {
+  const [a, b] = [dayName(from), dayName(to)], month = text => text.slice(text.indexOf(' '));
+  return a === b ? a : `${month(a) === month(b) ? a.slice(0, a.indexOf(' ')) : a} to ${b}`;
+}
+export const monthOf = day => new Date(`${day.slice(0, 7)}-01`).toLocaleDateString('en-IN', { timeZone: 'UTC', month: 'long' });
 export const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const route = trip => `${trip.from_place} to ${trip.to_place}`;
 
@@ -41,26 +72,37 @@ function show(content) {
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
 }
-const formTop = (title, leave = 'Close') => el('div', { className: 'form-top' }, el('h2', { id: 'form-title' }, title), el('button', { type: 'button', onclick: () => dialog.close() }, leave));
+/** Where the window being opened came from: `go` opens that again, and `after` says to do so once an entry is saved too. */
+let cameFrom = null;
+/** Opens a window from another one. Its Back button returns there. */
+export function from(go, run, after = false) {
+  cameFrom = { go, after };
+  try { return run(); } finally { cameFrom = null; }
+}
+const formTop = (title, leave = 'Close') => el('div', { className: 'form-top' }, el('h2', { id: 'form-title' }, title),
+  el('span', {}, cameFrom && el('button', { type: 'button', className: 'pill', onclick: cameFrom.go }, 'Back'), el('button', { type: 'button', className: 'pill', onclick: () => dialog.close() }, leave)));
 
 export const closeDialog = () => dialog.close();
-/** Opens a window to look at one record. */
-export const openDetails = (title, ...content) => show(el('div', {}, formTop(title), ...content));
+/** Opens a window to look at something. */
+export const openDetails = (title, ...content) => show(el('div', {}, formTop(title), ...content.filter(Boolean)));
+/** A wider window, for cards side by side. */
+export const openWide = (title, ...content) => show(el('div', { className: 'wide' }, formTop(title), ...content.filter(Boolean)));
 
 /** Opens a form in a window over the page. `save` gets the typed values; its error, if any, is shown in the form.
  * If something looks wrong but may be right, the form asks, and the second answer saves again with that question's key. A question about closed trips lists them and also needs a reason. */
 export function openForm({ title, fields, extra, save, action = 'Save', actionClass = 'go', leave }) {
-  const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: actionClass }, action), ask = el('div', { className: 'ask' });
+  const origin = cameFrom;
+  const error = el('p', { className: 'error', role: 'alert' }), button = el('button', { className: `pill ${actionClass}` }, action), ask = el('div', { className: 'ask' });
   let agreed = {}; // the questions already answered for this entry
   const form = el('form', { noValidate: true },
     formTop(title, leave),
-    el('div', { className: 'pad fields' }, ...fields.filter(Boolean), extra),
+    el('div', { className: 'fields' }, ...fields.filter(Boolean)), extra,
     el('div', { className: 'form-end' }, error, ask, button));
   async function submit() {
     error.textContent = '';
     ask.replaceChildren();
     button.disabled = true;
-    try { await save({ ...Object.fromEntries(new FormData(form)), ...agreed }); dialog.close(); }
+    try { await save({ ...Object.fromEntries(new FormData(form)), ...agreed }); if (origin?.after) origin.go(); else dialog.close(); }
     catch (e) {
       error.textContent = e.message;
       const answer = key => () => {
@@ -70,107 +112,150 @@ export function openForm({ title, fields, extra, save, action = 'Save', actionCl
         submit();
       };
       const why = e.asks?.trips && textField('Reason', 'why', e.asks.reason ?? '', { maxLength: 300 });
-      if (why) ask.append(el('div', { className: 'closed' }, ...e.asks.trips.map(t => el('div', { className: 'line' }, el('span', {}, t.route, el('small', {}, t.truck)),
-        el('span', {}, t.now === null ? `${rupees(t.was)}, deleted` : t.now === t.was ? `${rupees(t.was)}, no change` : `${rupees(t.was)} → ${rupees(t.now)}`)))), why);
-      if (e.asks) ask.append(el('button', { type: 'button', onclick: e.asks.leaveKey ? answer(e.asks.leaveKey) : e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
-        el('button', { type: 'button', onclick: answer(e.asks.key) }, e.asks.answers[1]));
+      if (why) ask.append(rows(e.asks.trips.map(t => line(t.route, t.truck, t.now === null ? `${rupees(t.was)}, deleted` : t.now === t.was ? `${rupees(t.was)}, no change` : `${rupees(t.was)} → ${rupees(t.now)}`))), why);
+      if (e.asks) ask.append(el('button', { type: 'button', className: 'pill', onclick: e.asks.leaveKey ? answer(e.asks.leaveKey) : e.asks.key === 'notSame' ? () => dialog.close() : withdraw }, e.asks.answers[0]),
+        el('button', { type: 'button', className: 'pill', onclick: answer(e.asks.key) }, e.asks.answers[1]));
     }
     button.hidden = ask.hasChildNodes();
     button.disabled = false;
+    if (error.textContent) (ask.lastElementChild ?? button).scrollIntoView({ block: 'nearest' }); // on a phone the answers are often below the screen
   }
   form.addEventListener('submit', event => { event.preventDefault(); if (!ask.hasChildNodes()) submit(); });
   // Changing the entry withdraws the question, and any answer given for the old figures.
   function withdraw() { agreed = {}; if (ask.hasChildNodes()) { ask.replaceChildren(); error.textContent = ''; button.hidden = false; } }
   form.addEventListener('input', event => { if (!ask.contains(event.target)) withdraw(); });
   show(form);
+  const first = [...form.querySelectorAll('.fields input, .fields select')].find(i => !i.closest('[hidden]') && (i.type === 'radio' ? !box(form, i.name).value : i.type !== 'checkbox' && !i.value));
+  (first ?? button).focus();
 }
 /** Deletes a saved record after one more question. Settings can restore it. `note` says what goes with it. */
-export const deleteButton = (name, path, store, note) => el('button', { type: 'button', className: 'danger', onclick: () => openForm({
+export const deleteButton = (name, path, store, note) => el('button', { type: 'button', className: 'pill danger', onclick: () => openForm({
   title: `Delete ${name}?`, action: 'Delete', actionClass: 'danger', leave: 'Keep it',
   fields: [el('p', {}, `${note ? `${note} ` : ''}You can restore it in Settings.`)],
   save: values => store('DELETE', path, values, `Deleted: ${name}.`)
 }) }, 'Delete');
 /** What stands under the boxes of a saved record: its history, and the button to delete it. */
-export const underForm = (...parts) => el('div', { className: 'fields' }, ...parts);
-/** One box in a form, by its name. */
-export const box = (parent, name) => parent.querySelector(`[name=${name}]`);
+export const underForm = (...parts) => el('div', { className: 'under' }, ...parts);
+/** One box in a form, by its name. Choices act as one box, whose value is what is chosen. */
+export function box(parent, name) {
+  const [first, ...rest] = parent.querySelectorAll(`[name=${name}]`), all = [first, ...rest];
+  return first?.type !== 'radio' ? first : {
+    get value() { return all.find(i => i.checked)?.value ?? ''; },
+    set value(value) { for (const i of all) i.checked = i.value === String(value); },
+    focus() { first.focus(); }
+  };
+}
 
 export const textField = (label, name, value = '', props = {}) =>
-  el('label', {}, label, el('input', { name, value, autocomplete: 'off', maxLength: 60, ...props }));
+  el('label', { className: props.maxLength >= 100 ? 'w' : '' }, label, el('input', { name, value, autocomplete: 'off', maxLength: 60, ...props }));
 
-export const selectField = (label, name, options, value, props = {}) => el('label', {}, label, el('select', { name, ...props },
+export const selectField = (label, name, options, value, props = {}) => el('label', { className: options.some(([, text]) => text.length > 24) ? 'w' : '' }, label, el('select', { name, ...props },
   ...options.map(([id, text]) => el('option', { value: id, selected: String(id) === String(value ?? '') }, text))));
 export const choiceField = (label, name, options, value) => el('fieldset', {}, el('legend', {}, label),
-  el('div', { className: 'choices' }, ...options.map(([id, text]) => el('label', {}, el('input', { type: 'radio', name, value: id, checked: id === value }), text))));
+  el('div', { className: 'choices' }, ...options.map(([id, text]) => el('label', {}, el('input', { type: 'radio', name, value: id, checked: String(id) === String(value ?? '') }), text))));
+/** One truck, chosen by tapping its name. */
+export const truckField = (trucks, value, label = 'Truck') => choiceField(label, 'truckId', trucks.map(t => [t.id, t.name]), value);
 export const tickField = (label, name, checked, props = {}) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', name, checked, ...props }), label);
 
 export const moneyField = (label, name, value, props) => textField(label, name, value, { inputMode: 'decimal', maxLength: 13, ...props });
 export const dayField = (label, name, value, props) => textField(label, name, value ?? '', { type: 'date', max: today(), ...props });
 export const reasonField = (label = 'Reason for the change (optional)') => textField(label, 'reason', '', { maxLength: 300 });
 /** Boxes that are filled in already or seldom needed: folded on a phone, open on a computer. */
-export const moreFields = (...fields) => el('details', { open: matchMedia('(min-width:820px)').matches }, el('summary', {}, 'More details'), el('div', { className: 'fields' }, ...fields.filter(Boolean)));
+export const moreFields = (...fields) => el('details', { open: matchMedia('(min-width:1001px)').matches }, el('summary', {}, 'More details'), el('div', { className: 'fields' }, ...fields.filter(Boolean)));
 
-/** A record in a list: its name, a few small lines, and a figure. */
-export const row = (name, lines, figure, onclick) => el('button', { className: 'row', onclick },
-  el('span', {}, el('b', {}, name), ' ', ...lines.filter(Boolean).flatMap(line => [line instanceof Node ? line : el('small', {}, line), ' '])), el('span', { className: 'figure' }, figure));
+/** Something in a list: its name with small lines under it, and a figure. With `onclick` it opens. A line can be a note of its own, such as a warning. */
+export const line = (name, small, figure, onclick) => el(onclick ? 'button' : 'div', { className: 'ln', ...(onclick && { type: 'button', onclick }) },
+  el('span', {}, name, ...[small].flat().filter(Boolean).map(part => part instanceof Node ? part : el('small', {}, part))), figure != null && el('span', {}, figure));
+/** The same, for a list that leads somewhere. */
+export const linkLine = (name, small, figure, onclick) => line(name, small, el('span', { className: 'to' }, figure ?? '', icon('down', 'v')), onclick);
+/** A list, showing its first rows and the rest on request. */
+export const rows = (list, none = 'Nothing here yet.', first = Infinity) => list.length ? el('div', { className: 'rows' }, ...firstFew(list, first)) : el('p', { className: 'quiet' }, none);
 export const warn = text => el('small', { className: 'warn' }, text);
+export const pill = (text, onclick, more = '') => el('button', { type: 'button', className: `pill ${more}`, onclick }, text);
 
-/** Figures side by side, each a small label over a large value. A part is [label, value, small note]; parts without a value are left out. */
-export const facts = (...parts) => el('span', { className: 'facts' }, ...parts.filter(p => p && p[1] != null).map(([label, value, note]) =>
-  el('span', {}, el('small', {}, label), ' ', el('b', {}, value), ' ', note && (note instanceof Node ? note : el('small', {}, note)), ' ')));
-/** A large button for one truck or running trip. */
-export const tile = (onclick, ...content) => el('button', { className: 'tile', onclick }, ...content.filter(Boolean).flatMap(part => [part, ' ']));
+/** Cards with a name and a large figure. Each is [name, figure, small note, class, onclick]; a number is an amount in paise. */
+export const cards = (list, className = '') => el('div', { className: `amounts ${className}` }, ...list.filter(Boolean).map(([name, figure, small, look, onclick]) =>
+  el(onclick ? 'button' : 'div', { className: `am ${look ?? ''}`, ...(onclick && { type: 'button', onclick }) }, el('span', {}, name), ' ',
+    el('b', { className: look === 'warn' ? 'warn' : typeof figure === 'string' && figure.length > 12 ? 'words' : '' }, typeof figure === 'number' ? whole(figure) : figure), ' ', small && (small instanceof Node ? small : el('small', {}, small)))));
+/** The card for a profit or a loss. */
+export const resultCard = (profit, names = ['Profit', 'Loss'], small) => [names[profit < 0 ? 1 : 0], Math.abs(profit), small, profit < 0 ? 'loss' : 'gold'];
 
-/** Below this percent the meter turns yellow and the distance left is shown. */
-export const LOW = 20;
-/** A truck's fuel meter, from E to F. It is a picture only: the amount is always written beside it. */
-export function fuelMeter(percent) {
-  const level = Math.min(100, Math.max(0, percent)), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const draw = (tag, props, text) => { const node = document.createElementNS(svg.namespaceURI, tag); for (const key in props) node.setAttribute(key, props[key]); if (text) node.textContent = text; svg.append(node); };
-  const arc = (className, from, to) => draw('path', { d: 'M20 100A80 80 0 0 1 180 100', pathLength: 100, class: className, 'stroke-dasharray': `${to - from} 200`, 'stroke-dashoffset': -from });
-  svg.setAttribute('viewBox', '0 0 200 126');
-  svg.setAttribute('class', level < LOW ? 'meter low' : 'meter');
-  svg.setAttribute('aria-hidden', 'true');
-  arc('track', 0, 100); arc('reserve', 0, LOW); if (level) arc('level', 0, level);
-  for (const mark of [25, 50, 75]) draw('line', { x1: 32, y1: 100, x2: 42, y2: 100, class: 'mark', transform: `rotate(${mark * 1.8} 100 100)` });
-  draw('path', { d: 'M100 95 40 100l60 5z', class: 'needle', transform: `rotate(${level * 1.8} 100 100)` });
-  draw('circle', { cx: 100, cy: 100, r: 9, class: 'needle' });
-  draw('text', { x: 20, y: 124 }, 'E'); draw('text', { x: 180, y: 124 }, 'F');
-  return svg;
+let openMenu = null;
+const closeMenu = () => { openMenu?.(); openMenu = null; };
+document.addEventListener('click', event => { if (!event.target.closest('.menu')) closeMenu(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenu(); });
+/** A button that opens a short list. Each item is [text, onclick or address, class]. */
+export function menu(label, items, { className = '', button = 'pill', name } = {}) {
+  const list = el('div', { hidden: true }), press = el('button', { type: 'button', className: button, ariaExpanded: 'false', ...(name && { ariaLabel: name }) }, label, icon('down', 'v'));
+  list.append(...items.filter(Boolean).map(([text, go, more]) => {
+    const item = typeof go === 'string' ? el('a', { href: go, download: '' }, text) : el('button', { type: 'button', className: more === 'warn' ? 'warn' : '', onclick: go }, text);
+    if (more === 'now') item.setAttribute('aria-current', 'true');
+    item.addEventListener('click', closeMenu);
+    return item;
+  }));
+  press.addEventListener('click', () => {
+    const open = list.hidden;
+    closeMenu();
+    if (!open) return;
+    list.hidden = false;
+    press.ariaExpanded = 'true';
+    openMenu = () => { list.hidden = true; press.ariaExpanded = 'false'; };
+  });
+  return el('div', { className: `menu ${className}` }, press, list);
 }
+/** One choice out of a few, side by side. Each is [value, text, count or warning]. */
+export const pickOne = (choices, chosen, onpick, label) => el('div', { className: 'sw', role: 'group', ariaLabel: label }, ...choices.map(([value, text, more]) =>
+  el('button', { type: 'button', ariaPressed: String(value === chosen), onclick: () => onpick(value) }, text, more != null && more !== false && (more instanceof Node ? more : el('span', {}, String(more))))));
+/** How many things are waiting behind a choice. */
+export const badge = waiting => waiting ? el('span', { className: 'badge', role: 'img', ariaLabel: `${waiting} to check` }, String(waiting)) : null;
 
-/** The messages at the top of a page, and `store`, which saves an entry and then reloads the page's lists with `refresh`. The message can be made from the answer. */
+/** Below this percent a truck's fuel is low, and the distance left is shown. */
+export const LOW = 20;
+
+const said = document.getElementById('say');
+let hush;
+/** Says in a few words that something was saved. */
+export function say(message) {
+  clearTimeout(hush);
+  said.textContent = message;
+  hush = setTimeout(() => { said.textContent = ''; }, 6000);
+}
+/** The page now open. The Add window saves through its `store`. */
+export const page = { store: null };
+/** The message at the top of a page, and `store`, which saves an entry and then reloads the page with `refresh`. The message can be made from the answer. */
 export function saver(refresh) {
-  const notice = el('p', { className: 'error', role: 'alert' }), done = el('p', { className: 'done', role: 'status' });
+  const notice = el('p', { className: 'error', role: 'alert' });
   async function store(method, path, values, message) {
-    done.textContent = '';
     const result = await api(method, path, values);
     // The entry is saved by now, so a failed reload must not look like a failed save: that would invite a second entry.
-    try { await refresh(); notice.textContent = ''; done.textContent = typeof message === 'function' ? message(result) : message; } catch { notice.textContent = 'Saved. Reload the page to see it.'; }
+    try { await refresh(); notice.textContent = ''; say(typeof message === 'function' ? message(result) : message); } catch { notice.textContent = 'Saved. Reload the page to see it.'; }
   }
-  return { notice, done, store };
+  page.store = store;
+  return { notice, store };
 }
 
-/** A folded list of every change to the record at `path`. `show` turns a saved field into its label and readable value, given the whole record as it was then. */
+/** Every change to the record at `path`, newest first. `show` turns a saved field into its label and readable value, given the whole record as it was then. */
+export function changesOf(path, record, show) {
+  const list = el('ul', { className: 'hist' });
+  api('GET', path + '/history').then(changes => {
+    let after = record; // newest first, so each step back undoes one change
+    list.replaceChildren(...changes.map(c => {
+      const before = { ...after, ...c.old_values };
+      const lines = 'deleted' in c.new_values ? [c.new_values.deleted ? 'Deleted' : 'Restored'] : c.old_values ? Object.keys(c.new_values).map(key => {
+        const [label, old] = show(key, before[key], before), [, now] = show(key, c.new_values[key], after);
+        return `${label}: ${old} → ${now}`;
+      }) : ['Added'];
+      after = before;
+      return el('li', {}, el('small', {}, `${dateTime(c.at)}, ${c.person}`), ...lines.map(text => el('div', {}, text)), c.reason && el('div', { className: 'quiet' }, `Reason: ${c.reason}`));
+    }));
+  }, e => { list.replaceChildren(el('li', { className: 'warn' }, e.message)); });
+  return list;
+}
+/** The same list, folded, for under a form. */
 export function historyOf(path, record, show) {
-  const list = el('div'), box = el('details', {}, el('summary', {}, 'Change history'), list);
-  box.addEventListener('toggle', async () => {
-    try {
-      const changes = await api('GET', path + '/history');
-      let after = record; // newest first, so each step back undoes one change
-      list.replaceChildren(...changes.map(c => {
-        const before = { ...after, ...c.old_values };
-        const lines = 'deleted' in c.new_values ? [c.new_values.deleted ? 'Deleted' : 'Restored'] : c.old_values ? Object.keys(c.new_values).map(key => {
-          const [label, old] = show(key, before[key], before), [, now] = show(key, c.new_values[key], after);
-          return `${label}: ${old} → ${now}`;
-        }) : ['Added'];
-        after = before;
-        return el('div', { className: 'change' }, el('small', {}, `${dateTime(c.at)}, ${c.person}`),
-          ...lines.map(line => el('div', {}, line)), c.reason && el('div', { className: 'mute' }, `Reason: ${c.reason}`));
-      }));
-    } catch (e) { list.textContent = e.message; }
-  }, { once: true });
-  return box;
+  const fold = el('details', {}, el('summary', {}, 'Change history'));
+  fold.addEventListener('toggle', () => fold.append(changesOf(path, record, show)), { once: true });
+  return fold;
 }
 
 export const time = (label, name, value) => textField(label, name, value, { type: 'datetime-local', max: localTime(Date.now() + 60_000) });
@@ -194,23 +279,13 @@ export function driverField(drivers, driverId, usual) {
 /** The "Paid by" choice, with the driver's name asked only when a driver paid. `usual` finds the driver to fill in. */
 export function paidByFields(drivers, value, driverId, usual) {
   const by = choiceField('Paid by', 'paidBy', Object.entries(PAID_BY), value), { field: driver, update: fill } = driverField(drivers, driverId, usual);
-  const update = () => { driver.hidden = by.querySelector(':checked')?.value !== 'driver'; fill(); };
+  const update = () => { driver.hidden = box(by, 'paidBy').value !== 'driver'; fill(); };
   by.addEventListener('input', update);
   update();
   return { fields: [by, driver], update };
 }
-/** Makes the folded groups inside `parent`, each showing its first rows and the rest on request. Groups that were open there stay open when the list is made again. */
-export function folder(parent) {
-  const open = new Set([...parent.querySelectorAll('details[open]')].map(d => d.dataset.key));
-  return (key, name, small, figure, rows, first = 10, none = 'Nothing here yet.') => {
-    const node = el('details', { className: 'group', open: open.has(key) }, el('summary', {}, el('span', {}, name, small instanceof Node ? small : small && el('small', {}, small)), el('span', { className: 'figure' }, figure)),
-      ...(rows.length ? firstFew(rows, first) : [el('p', { className: 'pad mute' }, none)]));
-    node.dataset.key = key;
-    return node;
-  };
-}
 /** Shows the first rows, and the rest on request. */
-export function firstFew(rows, first = 10) {
-  const rest = rows.slice(first), all = el('button', { className: 'row edit', onclick: () => all.replaceWith(...rest) }, `Show all ${rows.length}`);
+function firstFew(rows, first = 10) {
+  const rest = rows.slice(first), all = el('button', { type: 'button', className: 'ln more-rows', onclick: () => all.replaceWith(...rest) }, `Show all ${rows.length}`);
   return rest.length ? [...rows.slice(0, first), all] : rows;
 }

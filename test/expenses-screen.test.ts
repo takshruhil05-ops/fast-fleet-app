@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { OWNER } from './helpers.ts';
-import { screenTest } from './screens.ts';
+import { chooseDates, screenTest } from './screens.ts';
 
 async function openExpenses(page: Page, url: string) {
   const send = (path: string, data: object) => page.request.post(url + path, { data, headers: { 'x-fast-fleet': '1' } });
@@ -17,11 +17,12 @@ async function openExpenses(page: Page, url: string) {
   return { form: page.getByRole('dialog'), save: page.getByRole('dialog').getByRole('button', { name: 'Save' }) };
 }
 
-const tab = (page: Page, name: string) => page.getByRole('navigation', { name: 'Expenses' }).getByRole('link', { name }).click();
+const kind = (page: Page, name: string) => page.locator('.pick', { hasText: name });
 
 screenTest('a diary total is entered, and opens under its trip', async ({ page, url, look }) => {
   const { form, save } = await openExpenses(page, url);
   await look('expenses-empty');
+  await chooseDates(page, '2026-01-01', '2026-01-31');
   await page.getByRole('button', { name: 'Diary total' }).click();
   await form.locator('[name=tripId]').selectOption({ index: 2 });
   assert.equal(await form.locator('[name=spentOn]').inputValue(), '2026-01-07');
@@ -41,13 +42,13 @@ screenTest('a diary total is entered, and opens under its trip', async ({ page, 
   await save.click();
   await page.getByText('Expense saved: Parking.').waitFor();
 
-  await page.locator('summary', { hasText: 'Town A to Town B' }).click();
+  await kind(page, 'Trip').getByText('₹1,710').waitFor(); // the parking was today, outside these dates
   await look('expenses-trips');
-  await page.getByRole('button', { name: /Diary total.*paid by Driver A/ }).click();
+  await page.getByRole('button', { name: /Diary total.*Truck 1, Town A to Town B, 7 Jan/ }).click();
+  await form.getByText('Driver A').waitFor();
   await form.getByRole('button', { name: 'Edit diary total' }).click();
   await form.getByLabel('Total from the diary').fill('1716');
   await save.click();
-  // The groups stay open after a change.
   await page.getByRole('button', { name: /Diary total.*₹1,716/ }).waitFor();
 });
 
@@ -55,9 +56,9 @@ screenTest('a part-paid repair goes under its truck, and the rest is paid', asyn
   const { form, save } = await openExpenses(page, url);
   await page.getByRole('button', { name: 'Add expense' }).click();
   await look('expense-start');
-  assert.equal(await form.locator('[name=truckId]').isVisible(), false);
+  assert.equal(await form.getByLabel('Truck 1', { exact: true }).isVisible(), false);
   await form.getByLabel('Truck', { exact: true }).check();
-  await form.locator('[name=truckId]').selectOption('Truck 1');
+  await form.getByLabel('Truck 1', { exact: true }).check();
   await form.getByLabel('What was it for?').fill('Clutch repair');
   await form.getByLabel('Full amount').fill('18500');
   await form.getByLabel('Driver', { exact: true }).check();
@@ -70,14 +71,14 @@ screenTest('a part-paid repair goes under its truck, and the rest is paid', asyn
   await look('expense-new');
   if (size === 'phone') { await form.getByText('More details').click(); await form.getByLabel('Date').waitFor(); }
   await save.click();
-  await page.getByRole('heading', { name: 'Truck expenses ₹18,500' }).waitFor(); // the tab the expense went to
-  await page.locator('summary', { hasText: 'Truck 1' }).filter({ visible: true }).click();
+  await kind(page, 'Truck').getByText('₹18,500').click();
+  await page.getByRole('button', { name: /Clutch repair.*Truck 1.*₹10,000 left to pay.*₹18,500/ }).waitFor();
   await look('expenses-trucks');
 
-  await tab(page, 'Bills');
-  await page.getByRole('heading', { name: 'Bills left to pay ₹10,000' }).waitFor();
+  await page.getByRole('button', { name: /^Drivers and bills/ }).click();
+  await page.getByRole('heading', { name: 'Bills left to pay' }).waitFor();
   await look('expenses-bills');
-  await page.getByRole('button', { name: /Clutch repair.*Full bill ₹18,500/ }).click();
+  await page.getByRole('button', { name: /Clutch repair.*₹10,000 of ₹18,500 left/ }).click();
   await look('expense-details');
   await form.getByRole('button', { name: 'Pay the rest' }).click();
   assert.equal(await form.getByLabel('Amount paid').inputValue(), '10000');
@@ -88,7 +89,7 @@ screenTest('a part-paid repair goes under its truck, and the rest is paid', asyn
   await form.getByText('after this ₹0.').waitFor();
   await look('expense-pay');
   await save.click();
-  await page.getByText('No bills to pay.').waitFor();
+  await page.getByText('No bills left to pay.').waitFor();
 });
 
 screenTest('an other expense needs no truck or trip', async ({ page, url }) => {
@@ -100,6 +101,7 @@ screenTest('an other expense needs no truck or trip', async ({ page, url }) => {
   await form.getByLabel('Full amount').fill('900');
   await form.getByLabel('Business').check();
   await save.click();
+  await kind(page, 'Other').click();
   await page.getByRole('button', { name: /Stationery.*₹900/ }).waitFor();
 });
 
@@ -109,28 +111,29 @@ screenTest('a diary total moved to another truck\'s trip takes that trip\'s driv
   await send('/api/trips', { truckId: '2', from: 'Town X', to: 'Town Y', source: 'FR8', freight: '32000', startedAt: '2026-01-02T08:00' });
   await send('/api/unloading', { truckId: '2', endedAt: '2026-01-04T18:30' });
   await send('/api/expenses', { diary: true, tripId: '1', amount: '500' });
-  await page.reload();
-  await page.locator('summary', { hasText: 'Town A to Town B' }).click();
-  await page.getByRole('button', { name: /Diary total.*paid by Driver A/ }).click();
+  await page.goto(url + '/expenses?expense=1');
+  await form.getByText('Driver A').waitFor();
   await form.getByRole('button', { name: 'Edit diary total' }).click();
   await form.locator('[name=tripId]').selectOption({ label: 'Truck 2: Town X to Town Y, 2 Jan 2026' });
   await save.click();
-  await page.locator('summary', { hasText: 'Town X to Town Y' }).click();
-  await page.getByRole('button', { name: /Diary total.*4 Jan 2026, paid by Driver B/ }).waitFor();
+  await page.getByText('Diary total changed: Town X to Town Y.').waitFor();
+  await page.goto(url + '/expenses?expense=1');
+  await form.getByText(/Truck 2, Town X to Town Y, 4 Jan 2026/).waitFor();
+  await form.getByText('Driver B').waitFor();
 });
 
-screenTest('each part of Expenses has its own tab, and a reload keeps it open', async ({ page, url }) => {
-  const { form } = await openExpenses(page, url), title = (name: string | RegExp) => page.getByRole('heading', { name });
+screenTest('each part of Expenses has its own address, and a reload keeps it open', async ({ page, url }) => {
+  const { form } = await openExpenses(page, url), title = (name: string) => page.getByRole('heading', { name, exact: true });
   await title('Trip expenses').waitFor();
-  for (const [name, heading] of [['Truck', 'Truck expenses'], ['Other', 'Other expenses'], ['Bills', 'Bills left to pay'], ['FASTag', 'FASTag'], ['Drivers', 'Driver balances']] as const) {
-    await tab(page, name);
-    await title(heading).waitFor();
-    assert.equal(await page.locator('main .card:visible').count(), 1);
-  }
-  await page.getByRole('link', { name: 'Drivers 1 to check' }).waitFor(); // no salary is set yet
+  for (const name of ['Truck', 'Monthly', 'Other']) { await kind(page, name).click(); await title(`${name} expenses`).waitFor(); }
+  await page.getByRole('button', { name: /^FASTag/ }).click();
+  await title('Statement').waitFor();
+  await page.getByRole('button', { name: /^Drivers and bills 1 to check/ }).click(); // no salary is set yet
+  await title('Drivers').waitFor();
   await page.reload();
-  await title('Driver balances').waitFor();
-  await tab(page, 'Truck');
+  await title('Drivers').waitFor();
+  await page.goto(url + '/expenses#truck');
+  await title('Truck expenses').waitFor();
   await page.getByRole('button', { name: 'Add expense' }).click();
   assert.equal(await form.getByLabel('Truck', { exact: true }).isChecked(), true);
 });

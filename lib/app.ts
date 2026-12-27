@@ -20,7 +20,7 @@ import { history } from './records.ts';
 import type { Input } from './read.ts';
 import { reportFile } from './report.ts';
 import { limitsHistory, saveDriver, saveLimits, saveTruck, settings } from './settings.ts';
-import { addTrip, cancelTrip, changeTrip, closeTrip, saveLine, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
+import { addTrip, cancelTrip, changeTrip, closeTrip, saveLine, saveProof, saveReceipt, tripsPage, unload, writeOff } from './trips.ts';
 import { Tata } from './tata.ts';
 import { can, People, SESSION_DAYS, type Permission, type Person } from './people.ts';
 
@@ -29,19 +29,20 @@ const COOKIE = 'fast_fleet';
 type File = [name: string, type: string];
 const LOGIN_FILES: Record<string, File> = {
   '/login': ['login.html', 'text/html'], '/login.js': ['login.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
-  '/icon.svg': ['icon.svg', 'image/svg+xml']
+  '/icon.svg': ['icon.svg', 'image/svg+xml'], '/chevron.svg': ['chevron.svg', 'image/svg+xml'], '/geist.woff2': ['geist.woff2', 'font/woff2'], '/geist-signs.woff2': ['geist-signs.woff2', 'font/woff2']
 };
 const PAGE: File = ['index.html', 'text/html'];
-const PAGES: Record<string, File> = { '/': PAGE, '/trips': PAGE, '/fuel': PAGE, '/expenses': PAGE, '/settings': PAGE };
+const PAGES: Record<string, File> = { '/': PAGE, '/trips': PAGE, '/expenses': PAGE, '/settings': PAGE };
 const FILES: Record<string, File> = {
-  ...PAGES, '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
+  ...PAGES, '/truck.svg': ['truck.svg', 'image/svg+xml'], '/app.js': ['app.js', 'text/javascript'], '/page.js': ['page.js', 'text/javascript'], '/settings.js': ['settings.js', 'text/javascript'],
   '/paper-rules.js': ['../lib/paper-rules.js', 'text/javascript'], '/papers.js': ['papers.js', 'text/javascript'],
   '/backup.js': ['backup.js', 'text/javascript'], '/opening.js': ['opening.js', 'text/javascript'], '/old-money.js': ['old-money.js', 'text/javascript'],
   '/limit-rules.js': ['../lib/limit-rules.js', 'text/javascript'], '/review.js': ['review.js', 'text/javascript'],
   '/trip-money.js': ['../lib/trip-money.js', 'text/javascript'], '/trips.js': ['trips.js', 'text/javascript'],
   '/expense-rules.js': ['../lib/expense-rules.js', 'text/javascript'], '/expenses.js': ['expenses.js', 'text/javascript'],
   '/cost-rules.js': ['../lib/cost-rules.js', 'text/javascript'], '/home.js': ['home.js', 'text/javascript'], '/costs.js': ['costs.js', 'text/javascript'],
-  '/driver-rules.js': ['../lib/driver-rules.js', 'text/javascript'], '/drivers.js': ['drivers.js', 'text/javascript'], '/fuel.js': ['fuel.js', 'text/javascript'], '/fastag.js': ['fastag.js', 'text/javascript']
+  '/driver-rules.js': ['../lib/driver-rules.js', 'text/javascript'], '/drivers.js': ['drivers.js', 'text/javascript'], '/fuel.js': ['fuel.js', 'text/javascript'], '/fastag.js': ['fastag.js', 'text/javascript'],
+  ...Object.fromEntries(['add', 'bills', 'forms', 'period', 'trucks'].map((name): [string, File] => [`/${name}.js`, [`${name}.js`, 'text/javascript']]))
 };
 
 type Request = { person: Person; id: number; input: Input };
@@ -94,6 +95,7 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
     { method: 'GET', path: /^\/api\/trips$/, needs: 'trips', run: () => tripsPage(db) },
     { method: 'POST', path: /^\/api\/trips$/, needs: 'trips', run: ({ person, input }) => addTrip(db, person, input) },
     { method: 'PUT', path: /^\/api\/trips\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => changeTrip(db, person, id, input) },
+    { method: 'PUT', path: /^\/api\/trips\/(\d{1,9})\/proof$/, needs: 'trips', run: ({ person, id, input }) => saveProof(db, person, id, input) },
     { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/cancel$/, needs: 'trips', run: ({ person, id, input }) => cancelTrip(db, person, id, input) },
     { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/close$/, needs: 'trips', run: ({ person, id }) => closeTrip(db, person, id) },
     { method: 'POST', path: /^\/api\/trips\/(\d{1,9})\/write-off$/, needs: 'trips', run: ({ person, id, input }) => writeOff(db, person, id, input) },
@@ -106,7 +108,7 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
     { method: 'PUT', path: /^\/api\/lines\/(\d{1,9})$/, needs: 'trips', run: ({ person, id, input }) => saveLine(db, person, input, id) },
     ...([['trips', 'trip'], ['receipts', 'freight_receipt'], ['lines', 'trip_line'], ['idle', 'idle_period']] as const).map(([name, record]): Route => (
       { method: 'GET', path: new RegExp(`^/api/${name}/(\\d{1,9})/history$`), needs: 'trips', run: ({ id }) => history(db, record, id) })),
-    { method: 'GET', path: /^\/api\/expenses$/, needs: 'expenses', run: () => expensesPage(db) },
+    { method: 'GET', path: /^\/api\/expenses$/, needs: 'expenses', run: ({ input }) => expensesPage(db, input) },
     ...([['expenses', 'expense', saveExpense], ['payments', 'payment', savePayment], ['costs', 'monthly_cost', saveCost]] as const).flatMap(([name, record, store]): Route[] => [
       { method: 'POST', path: new RegExp(`^/api/${name}$`), needs: 'expenses', run: ({ person, input }) => store(db, person, input) },
       { method: 'PUT', path: new RegExp(`^/api/${name}/(\\d{1,9})$`), needs: 'expenses', run: ({ person, id, input }) => store(db, person, input, id) },
@@ -158,7 +160,7 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
   return http.createServer(async (req, res) => {
     const send = (status: number, body: string | Buffer, type: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, {
-        'Content-Type': type === EXCEL ? type : `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+        'Content-Type': type === EXCEL || type === 'font/woff2' ? type : `${type}; charset=utf-8`, 'Cache-Control': /^(font|image)\//.test(type) ? 'max-age=86400' : 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'", ...(hosted && { 'Strict-Transport-Security': 'max-age=31536000' }), ...headers
       });
       res.end(body);

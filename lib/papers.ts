@@ -87,8 +87,9 @@ function sayExpiry(name: string, expires_on: string) {
   if (days < 0) return `${name} expired on ${on}, ${-days} day${days === -1 ? '' : 's'} ago.`;
   return days ? `${name} expires on ${on}, ${days === 1 ? 'tomorrow' : `in ${days} days`}.` : `${name} expires today.`;
 }
+const sayMuch = (expires_on: string) => { const days = -daysSince(expires_on), n = Math.abs(days); return days ? `${n} day${n === 1 ? '' : 's'}${days < 0 ? ' ago' : ''}` : 'Today'; };
 /** The papers to renew, for Needs review. Only a new date or turning the paper off clears one. */
 export const paperItems = async (q: Queryable) => (await loadPapers(q)).filter(p => p.state).map(p => reviewItem({
-  kind: 'paper', key: [p.id], figures: [p.expires_on!], group: 5, truck_id: p.truck_id, from: p.expires_on!, when: '', text: sayExpiry(p.name, p.expires_on!),
+  kind: 'paper', name: `${p.name} ${p.state === 'expired' ? 'expired' : 'ends'}`, much: sayMuch(p.expires_on!), key: [p.id], figures: [p.expires_on!], group: 5, truck_id: p.truck_id, from: p.expires_on!, when: '', text: sayExpiry(p.name, p.expires_on!),
   fix: ['Renewed', `/settings?renew=${p.id}`], can_check: false, red: p.state !== 'soon', expired: p.state === 'expired'
 }));

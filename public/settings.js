@@ -1,57 +1,68 @@
-import { backupCard } from './backup.js';
+import { backupView } from './backup.js';
 import { LIMITS } from './limit-rules.js';
-import { openingCard } from './opening.js';
-import { api, dateTime, el, folder, historyOf, moneyField, openDetails, openForm, rupees, saver, shortDay, textField, tickField, typedOrZero, units, warn } from './page.js';
-import { papersCard } from './papers.js';
+import { openingForms } from './opening.js';
+import { api, changesOf, dateTime, dayName, el, historyOf, line, linkLine, moneyField, openDetails, openForm, pill, rows, rupees, saver, textField, tickField, typedOrZero, underForm, units, warn } from './page.js';
+import { paperForms } from './papers.js';
 
 const tank = (milli, fuel) => milli == null ? 'not set' : `${milli / 1000} ${units(fuel)}`;
 
 export async function settingsPage() {
-  const trucksBox = el('div'), driversBox = el('div'), tataBox = el('div'), binCard = el('section', { className: 'card' });
-  const { notice, done, store: send } = saver(refresh);
-  const papers = papersCard(send), opening = openingCard(send), backup = backupCard(send);
-  let trucks = [], drivers = [], limits, version;
+  const picks = el('section', { className: 'box kinds set' }), part = el('section', { className: 'box' }), { notice, store: send } = saver(refresh), papers = paperForms(send), opening = openingForms(send);
+  let trucks = [], drivers = [], limits, version, tata, bin, copies, open = 'trucks';
   const truckName = id => id == null ? 'no truck' : trucks.find(t => t.id === id)?.name ?? 'an unknown truck';
 
+  /** What can be set: its name, a word beside it, what is in it, and its buttons. The word is red when something needs the owner. */
+  const PARTS = {
+    trucks: { name: 'Trucks', note: () => trucks.length, list: () => rows(trucks.map(t => linkLine(t.name, `${t.registration}, ${t.fuel}, full tank ${tank(t.full_tank_milli, t.fuel)}${t.tata ? ', uses Tata' : ''}`, '', () => editTruck(t))), 'No trucks yet.'), does: () => [pill('Add truck', () => editTruck(), 'go')] },
+    drivers: { name: 'Drivers', note: () => drivers.length, list: () => rows(drivers.map(d => linkLine(d.name, d.truck_id == null ? 'No truck now' : `Drives ${truckName(d.truck_id)}`, '', () => editDriver(d))), 'No drivers yet.'), does: () => [pill('Add driver', () => editDriver(), 'go')] },
+    papers: { name: 'Truck papers', bad: () => papers.waiting() && `${papers.waiting()} due`, note: () => papers.due() ? `${papers.due()} due` : '', list: () => rows(papers.list(), 'Add your trucks first.'), does: () => [trucks.length > 0 && pill('Add paper', papers.add, 'go')] },
+    start: { name: 'Starting figures', bad: () => opening.waiting() && 'Not done', note: () => '', list: () => rows(opening.list(), 'No start date yet.'), does: () => [!opening.chosen() && pill('Choose start date', opening.editStart, 'go')] },
+    tata: { name: 'Tata', bad: () => tata.connected ? (tata.error || tata.silent) && 'Stopped' : 'Off', note: () => 'On', list: tataView, does: () => tata.fixed ? [] : [pill(tata.connected ? 'Change details' : 'Connect Tata', connectTata, tata.connected ? '' : 'go'), tata.connected && pill('Disconnect', disconnectTata)] },
+    limits: { name: 'Review limits', note: () => '', list: () => rows(Object.entries(LIMITS).map(([name, [label, unit]]) => linkLine(label, null, unit === '₹' ? `₹${limits[name]}` : `${limits[name]}${unit.startsWith('%') ? '' : ' '}${unit}`, () => editLimit(name)))), does: () => [pill('Change history', () => openDetails('Limits changed', changesOf('/api/limits', limits, limitChange)))] },
+    backup: { name: 'Backup', bad: () => (copies?.missing && 'Not set up') || (copies?.failed && 'Failed') || (copies?.test_due && 'Test is due'), note: () => copies ? 'OK' : '', list: () => backupView(copies, sendAndReload), does: () => [] },
+    bin: { name: 'Deleted records', note: () => bin.items.length, list: () => rows(bin.items.map(binRow), 'Nothing deleted.', 20), does: () => [] }
+  };
+  /** A backup that failed must still show what went wrong with it. */
+  async function sendAndReload(...entry) { try { await send(...entry); } catch (e) { copies = await api('GET', '/api/backups').catch(() => copies); draw(); throw e; } }
+
   async function refresh() {
-    let tata, bin, page, start, copies;
+    let page, start;
     [{ trucks, drivers, limits, limits_version: version }, tata, bin, page, start, copies] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/tata'), api('GET', '/api/bin'), api('GET', '/api/papers'), api('GET', '/api/opening'), api('GET', '/api/backups')]);
-    backup.refresh(copies);
-    papers.refresh(page);
-    opening.refresh(start);
-    binCard.replaceChildren(folder(binCard)('bin', 'Deleted records', null, String(bin.items.length), bin.items.map(i => binRow(i, bin.can_erase)), 10, 'Nothing deleted.'));
-    showTata(tata);
-    trucksBox.replaceChildren(...trucks.map(t => row(t.name,
-      `${t.registration}, ${t.fuel}, full tank ${tank(t.full_tank_milli, t.fuel)}${t.tata ? ', uses Tata' : ''}`,
-      `Driver: ${drivers.find(d => d.truck_id === t.id)?.name ?? 'none'}`, () => editTruck(t))));
-    if (!trucks.length) trucksBox.append(el('p', { className: 'pad mute' }, 'No trucks yet.'));
-    driversBox.replaceChildren(...drivers.map(d => row(d.name, d.truck_id == null ? 'No truck now' : `Drives ${truckName(d.truck_id)}`, null, () => editDriver(d))));
-    if (!drivers.length) driversBox.append(el('p', { className: 'pad mute' }, 'No drivers yet.'));
+    papers.load(page);
+    opening.load(start);
+    draw();
   }
-  function binRow(item, canErase) {
-    const { id, title, about, amount } = item, small = text => el('small', {}, text), figure = text => el('span', { className: 'figure' }, text);
-    const line = (onclick, ...lines) => el('button', { className: 'row', onclick }, el('span', {}, el('b', {}, title), ' ', ...lines.filter(Boolean).flatMap(text => [small(text), ' '])), figure(amount === null ? '' : rupees(Math.abs(amount))));
-    if (item.erased_at) return line(() => openDetails(title, el('p', { className: 'pad' }, `Erased ${dateTime(item.erased_at)}. ${item.erase_reason}`)), `Erased ${shortDay(item.erased_at)}`);
-    return line(() => openForm({
+  function readPlace() { const name = location.hash.slice(1); if (Object.hasOwn(PARTS, name)) open = name; }
+  function draw() {
+    if (open === 'backup' && !copies) open = 'trucks';
+    picks.replaceChildren(...Object.entries(PARTS).filter(([name]) => name !== 'backup' || copies).map(([name, { name: title, bad, note }]) => {
+      const wrong = bad?.(), pick = el('button', { type: 'button', className: 'pick', onclick: () => { history.replaceState(null, '', `#${name}`); open = name; draw(); } }, title, ' ', el('b', { className: wrong ? 'warn' : '' }, String(wrong || note())));
+      if (name === open) pick.setAttribute('aria-current', 'true');
+      return pick;
+    }));
+    const { name, list, does } = PARTS[open], buttons = does().filter(Boolean);
+    part.replaceChildren(el('h2', {}, name), list(), ...(buttons.length ? [el('div', { className: 'does' }, ...buttons)] : []));
+  }
+
+  function tataView() {
+    const failed = truck => tata.failures.find(f => f.truck === truck.name);
+    return el('div', {},
+      el('p', { className: 'quiet' }, tata.connected ? `Connected.${tata.last_answer ? ` Last answer ${dateTime(tata.last_answer)}.` : ''}` : 'Not connected.', tata.fixed ? ' Set on the server.' : ''), tata.error && el('p', { className: 'warn' }, tata.error),
+      tata.unknown.length > 0 && el('p', { className: 'warn' }, `On Tata but not in your trucks: ${tata.unknown.join(', ')}. Check the truck number.`),
+      rows(trucks.map(t => linkLine(t.name, failed(t) ? warn(`No Tata reading. ${failed(t).message}`) : null, t.tata ? 'On' : 'Off', () => editTruck(t))), 'Add your trucks first.'));
+  }
+  function binRow(item) {
+    const { id, title, about, amount } = item, figure = amount === null ? null : rupees(Math.abs(amount));
+    if (item.erased_at) return line(title, `Erased ${dayName(item.erased_at)}`, figure, () => openDetails(title, el('p', {}, `Erased ${dateTime(item.erased_at)}. ${item.erase_reason}`)));
+    return line(title, [about, `Deleted ${dateTime(item.deleted_at)} by ${item.person}`], figure ?? 'Restore', () => openForm({
       title: `Restore ${title}?`, action: 'Restore', leave: 'Not now',
-      fields: [about && el('p', {}, about), item.reason && el('p', { className: 'mute' }, `Deleted because: ${item.reason}`), item.more > 0 && el('p', {}, 'Also restores what was deleted with it.')],
-      extra: canErase && el('button', { type: 'button', className: 'danger', onclick: () => openForm({
+      fields: [about && el('p', {}, about), item.reason && el('p', {}, `Deleted because: ${item.reason}`), item.more > 0 && el('p', {}, 'Also restores what was deleted with it.')],
+      extra: bin.can_erase && underForm(pill('Erase for good', () => openForm({
         title: `Erase ${title}?`, action: 'Erase for good', actionClass: 'danger', leave: 'Keep it', fields: [textField('Reason', 'reason', '', { maxLength: 300 })],
         save: values => send('POST', `/api/bin/${id}/erase`, values, 'Erased for good.')
-      }) }, 'Erase for good'),
+      }), 'danger')),
       save: values => send('POST', `/api/bin/${id}/restore`, values, `Restored: ${title}.`)
-    }), about, `Deleted ${dateTime(item.deleted_at)} by ${item.person}`);
-  }
-  function showTata(t) {
-    const say = (text, bad) => bad ? el('div', {}, warn(text)) : el('div', {}, text);
-    tataBox.replaceChildren(el('div', { className: 'pad fields' },
-      say(t.connected ? `Connected.${t.last_answer ? ` Last answer ${dateTime(t.last_answer)}.` : ''}` : 'Not connected.'),
-      t.error && say(t.error, true),
-      ...t.failures.map(f => say(`${f.truck}: no Tata reading. ${f.message}`, true)),
-      t.unknown.length ? say(`On Tata but not in your trucks: ${t.unknown.join(', ')}. Check the truck number.`, true) : '',
-      t.connected && !trucks.some(truck => truck.tata) ? say('No truck uses Tata yet. Turn it on in Edit.') : '',
-      t.fixed ? el('p', { className: 'mute' }, 'Set on the server.')
-        : el('div', { className: 'acts' }, el('button', { className: t.connected ? '' : 'go', onclick: connectTata }, t.connected ? 'Change details' : 'Connect Tata'), t.connected && el('button', { onclick: disconnectTata }, 'Disconnect'))));
+    }));
   }
   const secret = (label, name, props) => textField(label, name, '', { maxLength: 500, autocapitalize: 'none', spellcheck: false, ...props });
   const connectTata = () => openForm({
@@ -65,9 +76,6 @@ export async function settingsPage() {
     fields: [el('p', {}, 'Readings stop, and missed ones are lost for good.')],
     save: () => send('POST', '/api/tata/disconnect', {}, 'Tata is disconnected.')
   });
-  const row = (name, line, more, onclick) => el('button', { className: 'row', onclick },
-    el('span', {}, el('b', {}, name), ' ', el('small', {}, line), ' ', more && el('small', {}, more)), el('span', { className: 'edit' }, 'Edit'));
-
   const store = (kind, record, values) => send(record ? 'PUT' : 'POST', `/api/${kind}s${record ? `/${record.id}` : ''}`, values, 'Saved.');
   const reason = record => record && textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 });
 
@@ -84,7 +92,7 @@ export async function settingsPage() {
         textField('Truck number', 'registration', truck?.registration, { autocapitalize: 'characters', maxLength: 20 }),
         el('fieldset', {}, el('legend', {}, 'Fuel'), el('div', { className: 'choices' }, fuel('CNG'), fuel('Diesel'))),
         tankBox, moneyField('Driver bhatta per trip', 'bhatta', typedOrZero(truck?.bhatta)), moneyField('Driver salary per month', 'salary', typedOrZero(truck?.salary)), tickField('Uses Tata', 'tata', truck?.tata ?? false),
-        el('p', { className: 'mute' }, 'Tata changes apply from the next trip.'), reason(truck)
+        el('p', {}, 'Tata changes apply from the next trip.'), reason(truck)
       ],
       extra: truck && historyOf(`/api/trucks/${truck.id}`, truck, (key, value, then) => ({
         name: ['Name', value], registration: ['Truck number', value], fuel: ['Fuel', value], full_tank_milli: ['Full tank', tank(value, then.fuel)], bhatta: ['Bhatta per trip', payWas(value)], salary: ['Salary per month', payWas(value)], tata_from: ['Uses Tata since', value ? dateTime(value) : 'never'], tata_until: ['Tata turned off', value ? dateTime(value) : 'no']
@@ -107,30 +115,21 @@ export async function settingsPage() {
     });
   }
 
-  function editLimits() {
+  const limitChange = (key, value) => [LIMITS[key][0], `${value} ${LIMITS[key][1]}`];
+  function editLimit(name) {
+    const [label, unit] = LIMITS[name];
     openForm({
-      title: 'Needs review limits',
-      fields: [...Object.entries(LIMITS).map(([name, [label, unit]]) => textField(`${label} (${unit})`, name, String(limits[name]), { inputMode: 'numeric', maxLength: 4 })), textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 })],
-      extra: historyOf('/api/limits', limits, (key, value) => [LIMITS[key][0], `${value} ${LIMITS[key][1]}`]),
-      save: values => send('PUT', '/api/limits', { ...values, version }, 'Limits saved.')
+      title: 'Review limit', fields: [textField(`${label} (${unit})`, name, String(limits[name]), { inputMode: 'numeric', maxLength: 4 }), textField('Reason for the change (optional)', 'reason', '', { maxLength: 300 })],
+      save: values => send('PUT', '/api/limits', { ...values, version }, 'Limit saved.')
     });
   }
 
-  await refresh();
+  readPlace();
   const link = new URLSearchParams(location.search);
-  if (link.size) history.replaceState(null, '', '/settings');
+  if (link.has('renew')) open = 'papers';
+  if (link.size) history.replaceState(null, '', `/settings#${open}`);
+  await refresh();
+  addEventListener('hashchange', () => { readPlace(); draw(); });
   papers.renewById(Number(link.get('renew')));
-  const signOut = el('button', { onclick: async () => { await api('POST', '/api/logout'); location.replace('/login'); } }, 'Sign out');
-  return [
-    notice, done,
-    el('section', { className: 'card' }, el('h2', {}, 'Trucks'), trucksBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editTruck() }, 'Add truck'))),
-    el('section', { className: 'card' }, el('h2', {}, 'Drivers'), driversBox, el('div', { className: 'pad' }, el('button', { className: 'go', onclick: () => editDriver() }, 'Add driver'))),
-    opening.card,
-    papers.card,
-    el('section', { className: 'card' }, el('h2', {}, 'Tata connection'), tataBox),
-    el('section', { className: 'card' }, el('h2', {}, 'Needs review'), el('div', { className: 'pad' }, el('button', { onclick: editLimits }, 'Change limits'))),
-    backup.card,
-    binCard,
-    el('div', {}, signOut)
-  ];
+  return [el('div', { className: 'top' }, el('h1', {}, 'Settings'), pill('Sign out', async () => { await api('POST', '/api/logout'); location.replace('/login'); })), notice, el('div', { className: 'split' }, picks, part)];
 }

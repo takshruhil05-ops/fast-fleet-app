@@ -19,7 +19,8 @@ screenTest('a closed trip is corrected with a reason, an expense and a trip are 
 
   const form = page.getByRole('dialog'), button = (name: string) => form.getByRole('button', { name, exact: true });
   await page.goto(url + '/trips?trip=1');
-  await button('Add extra or deduction').click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('button', { name: 'Extra or deduction' }).click();
   await form.getByLabel('Deduction').check();
   await form.getByLabel('Amount').fill('1000');
   await form.getByLabel('Reason').fill('Shortage');
@@ -40,7 +41,8 @@ screenTest('a closed trip is corrected with a reason, an expense and a trip are 
   await page.getByText('Diary total changed: Town A to Town B.').waitFor();
 
   await page.goto(url + '/trips?trip=1');
-  await button('Edit trip').click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('button', { name: 'Edit trip' }).click();
   await form.getByLabel('Reason for the change').waitFor();
   await button('Delete').click();
   await form.getByText('Also deletes its 1 expense, freight received, extras and deductions. You can restore it in Settings.').waitFor();
@@ -50,10 +52,9 @@ screenTest('a closed trip is corrected with a reason, an expense and a trip are 
   await form.getByLabel('Reason', { exact: true }).fill('Never ran');
   await button('Yes, save it').click();
   await page.getByText('Deleted: Town A to Town B.').waitFor();
-  await page.getByText('No trips yet.').waitFor();
+  await page.getByText('No trips', { exact: true }).waitFor();
 
-  await page.goto(url + '/settings');
-  await page.locator('summary', { hasText: 'Deleted records' }).click();
+  await page.goto(url + '/settings#bin');
   await look('deleted-records');
   await page.getByRole('button', { name: /Town A to Town B.*Truck 1.*Deleted .* by owner/ }).click();
   await form.getByText('Also restores what was deleted with it.').waitFor();
@@ -67,7 +68,7 @@ screenTest('a closed trip is corrected with a reason, an expense and a trip are 
   await send('/api/trips', { ...LOAD, from: 'Town D', to: 'Town E', startedAt: '2026-01-12T08:00' });
   await page.goto(url + '/trips');
   await page.getByRole('button', { name: 'New trip' }).click();
-  await form.getByLabel('Truck').selectOption({ index: 1 });
+  await form.getByLabel('Truck 1').check();
   await form.getByLabel('From').fill('Town B');
   await form.getByLabel('To', { exact: true }).fill('Town D');
   await form.getByLabel('Transporter').check();
@@ -84,5 +85,6 @@ screenTest('a closed trip is corrected with a reason, an expense and a trip are 
   await look('trips-forgotten');
   await button('Save').click();
   await page.getByText('Trip added: Town B to Town D.').waitFor();
-  await page.getByRole('button', { name: /Town B to Town D.*unloaded 10 Jan 2026/ }).waitFor();
+  await page.goto(url + '/trips?sift=missing');
+  await page.getByRole('button', { name: /Town B to Town D.*Truck 1, 7 to 10 Jan/ }).waitFor();
 });

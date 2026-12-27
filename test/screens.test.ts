@@ -13,21 +13,30 @@ screenTest('the owner creates a login, signs out and logs in again', async ({ pa
   await page.getByText('The two passwords are different.').waitFor();
   await page.getByLabel('Password again').fill(OWNER.password);
   await page.getByRole('button', { name: 'Create login' }).click();
-  await page.getByRole('heading', { name: 'Home' }).waitFor();
+  await page.getByRole('heading', { name: 'Profit' }).waitFor();
 
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('heading', { name: 'Log in' }).waitFor();
   await look('login');
+  assert.equal(await page.getByLabel('Name').inputValue(), ''); // nobody asked to be remembered
   await page.goBack();
   await page.getByRole('heading', { name: 'Log in' }).waitFor();
   await page.getByLabel('Name').fill(OWNER.username);
   await page.getByLabel('Password', { exact: true }).fill('wrong password');
   await page.getByRole('button', { name: 'Log in' }).click();
   await page.getByText('The name or password is wrong.').waitFor();
+  await page.getByLabel('Show password').check();
+  assert.equal(await page.getByLabel('Password', { exact: true }).getAttribute('type'), 'text');
+  await page.getByLabel('Remember me').check();
   await page.getByLabel('Password', { exact: true }).fill(OWNER.password);
   await page.getByRole('button', { name: 'Log in' }).click();
-  await page.getByRole('heading', { name: 'Home' }).waitFor();
+  await page.getByRole('heading', { name: 'Profit' }).waitFor();
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('heading', { name: 'Log in' }).waitFor();
+  assert.equal(await page.getByLabel('Name').inputValue(), OWNER.username);
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), '');
 });
 
 async function logIn(page: import('playwright').Page, url: string) {
@@ -35,25 +44,47 @@ async function logIn(page: import('playwright').Page, url: string) {
   await page.goto(url);
 }
 
-screenTest('four tabs sit at the bottom, and Home has nothing to add', async ({ page, url, look }) => {
+screenTest('the menu leads to every page, and only its Add button enters anything from Home', async ({ page, url, size, look }) => {
   await logIn(page, url);
-  const tabs = page.getByRole('navigation', { name: 'Main' }), height = page.viewportSize()!.height;
-  assert.deepEqual(await tabs.getByRole('link').allInnerTexts(), ['Home', 'Trips', 'Fuel', 'Expenses']);
-  for (const name of ['Trips', 'Fuel', 'Expenses', 'Home']) {
-    await tabs.getByRole('link', { name }).click();
-    await page.getByRole('heading', { name, level: 1 }).waitFor();
-    assert.equal(await tabs.locator('[aria-current=page]').innerText(), name);
-    const box = (await tabs.boundingBox())!;
-    assert.equal(Math.round(box.y + box.height), height, `${name}: tabs touch the bottom`);
-    await look(`tab-${name.toLowerCase()}`);
+  const menu = page.getByRole('navigation', { name: 'Main' }), height = page.viewportSize()!.height;
+  assert.deepEqual(await menu.getByRole('link').allInnerTexts(), ['Home', 'Trucks', 'Expenses', 'Settings']);
+  for (const [name, heading] of [['Trucks', 'Trucks'], ['Expenses', 'Expenses'], ['Settings', 'Settings'], ['Home', /so far/]] as const) {
+    await menu.getByRole('link', { name }).click();
+    await page.getByRole('heading', { name: heading, level: 1 }).waitFor();
+    assert.equal(await menu.locator('[aria-current=page]').innerText(), name);
+    if (size === 'phone') { const box = (await menu.boundingBox())!; assert.equal(Math.round(box.y + box.height), height, `${name}: the menu touches the bottom`); }
+    await look(`menu-${name.toLowerCase()}`);
   }
-  assert.equal(await page.getByRole('button', { name: /add|new|save|enter/i }).count(), 0);
+  assert.equal(await page.locator('main').getByRole('button', { name: /add|new|save|enter/i }).count(), 0);
+});
+
+screenTest('the Add window opens every entry from any page, goes back, and shows what was saved', async ({ page, url, look }) => {
+  await logIn(page, url);
+  await page.request.post(url + '/api/trucks', { data: { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG' }, headers: { 'x-fast-fleet': '1' } });
+  const form = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await look('add');
+  for (const [name, heading] of [['Refill', 'Add refill'], ['Freight received', 'Freight received'], ['Unloading complete', 'Unloading complete'], ['Expense', 'Add expense'], ['Money to driver', 'Money to driver'], ['New trip', 'New trip']] as const) {
+    await form.getByRole('button', { name }).click();
+    await form.getByRole('heading', { name: heading }).waitFor();
+    await form.getByRole('button', { name: 'Back' }).click();
+    await form.getByRole('heading', { name: 'Add', exact: true }).waitFor();
+  }
+  await form.getByRole('button', { name: 'New trip' }).click();
+  await form.getByLabel('Truck 1').check();
+  await form.getByLabel('From').fill('Town A');
+  await form.getByLabel('To', { exact: true }).fill('Town B');
+  await form.getByLabel('Transporter').check();
+  await form.getByLabel(/Full freight/).fill('20000');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await page.getByText('Trip started: Town A to Town B.').waitFor();
+  await page.getByRole('link', { name: /Truck 1.*Running/ }).waitFor(); // Home itself has the new trip
 });
 
 screenTest('trucks and drivers are added and edited in Settings', async ({ page, url, look }) => {
   await logIn(page, url);
   await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByText('No trucks yet').waitFor();
+  await page.getByText('No trucks yet.').waitFor();
   const form = page.getByRole('dialog'), save = form.getByRole('button', { name: 'Save' });
 
   await page.getByRole('button', { name: 'Add truck' }).click();
@@ -67,12 +98,14 @@ screenTest('trucks and drivers are added and edited in Settings', async ({ page,
   await save.click();
   await page.getByRole('button', { name: /Truck 1.*HR00T0001.*CNG.*75\.5 kg/ }).waitFor();
 
+  await page.getByRole('button', { name: /^Drivers/ }).click();
   await page.getByRole('button', { name: 'Add driver' }).click();
   await form.getByLabel('Name').fill('<b>Driver A</b>');
   await form.getByLabel('Drives').selectOption('Truck 1');
   await save.click();
   await page.getByRole('button', { name: /<b>Driver A<\/b>.*Drives Truck 1/ }).waitFor();
 
+  await page.getByRole('button', { name: /^Trucks/ }).click();
   await page.getByRole('button', { name: /HR00T0001/ }).click();
   await form.getByLabel(/Full tank/).fill('80');
   await form.getByLabel(/Reason/).fill('New cylinder');
@@ -88,7 +121,7 @@ screenTest('trucks and drivers are added and edited in Settings', async ({ page,
 
 screenTest('a saved entry is never reported as lost when only the list fails to reload', async ({ page, url }) => {
   await logIn(page, url);
-  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.goto(url + '/settings#drivers');
   await page.getByRole('button', { name: 'Add driver' }).click();
   await page.route('**/api/settings', route => route.fulfill({ status: 400, json: { error: 'Made-up failure.' } }));
   await page.getByRole('dialog').getByLabel('Name').fill('Driver A');
@@ -115,7 +148,7 @@ screenTest('the history keeps the unit a tank had at the time', async ({ page, u
 
 screenTest('a likely duplicate driver is asked about before it is added', async ({ page, url, look }) => {
   await logIn(page, url);
-  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.goto(url + '/settings#drivers');
   const form = page.getByRole('dialog'), drivers = page.getByRole('button', { name: /Driver A/ });
   const add = async () => {
     await page.getByRole('button', { name: 'Add driver' }).click();

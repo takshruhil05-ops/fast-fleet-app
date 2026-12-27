@@ -9,7 +9,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
   try {
     await send('POST', '/api/setup', OWNER);
     await send('POST', '/api/trucks', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', fullTank: '90' });
-    await page.goto(url + '/settings');
+    await page.goto(url + '/settings#tata');
     await page.getByText('Not connected.').waitFor();
     await page.getByRole('button', { name: 'Connect Tata' }).click();
     await form.getByLabel('API address').fill(fake.host);
@@ -21,11 +21,11 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await form.getByLabel('Client secret').fill(LOGIN.clientSecret);
     await form.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByText('Tata is connected.').waitFor();
-    await page.getByRole('button', { name: /Truck 1.*HR00T0001/ }).click();
+    await page.getByRole('button', { name: /Truck 1.*Off/ }).click();
     await form.getByLabel('Uses Tata').check();
     await look('truck-tata');
     await form.getByRole('button', { name: 'Save' }).click();
-    await page.getByRole('button', { name: /Truck 1.*uses Tata/ }).waitFor();
+    await page.getByRole('button', { name: /Truck 1.*On/ }).waitFor();
     await look('settings-tata');
 
     await send('PUT', '/api/trucks/1/fuel-start', { at: '2026-01-05T08:00', odometer: '1000', quantity: '72', price: '90', mileage: '8' });
@@ -34,12 +34,14 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     for (const v of [...parked('2026-01-05T08:00', 80, 1000), ...parked('2026-01-06T10:00', 30, 1400), ...parked('2026-01-06T10:20', 90, 1400), ...parked('2026-01-07T18:30', 40, 1800)])
       await tata.save([v], Date.parse(`${String(v.eventDateTime).slice(0, 19)}Z`) + 60_000);
 
-    await page.getByRole('link', { name: 'Fuel' }).click();
-    await page.getByRole('button', { name: /Truck 1.*40%.*36 kg/ }).waitFor();
+    await page.getByRole('link', { name: 'Trucks' }).click();
+    await page.getByRole('button', { name: /Truck 1.*40%/ }).waitFor();
+    await page.locator('.big-truck').getByText('36 kg', { exact: true }).waitFor();
     assert.equal(await page.getByText('Can go').count(), 0);
     await look('fuel-tata');
-    await page.locator('summary', { hasText: 'Fuel to check' }).click();
-    await page.getByRole('button', { name: /54 kg refill found/ }).click();
+    const all = async () => { await page.goto(url); await page.getByRole('button', { name: 'View all' }).click(); };
+    await all();
+    await form.getByRole('button', { name: /Refill without bill.*Truck 1.*54 kg/ }).click();
     await form.getByRole('link', { name: 'Enter the bill' }).click();
     assert.equal(await form.getByLabel('Odometer in km').inputValue(), '1400');
     assert.equal(await form.locator('[name=filledAt]').inputValue(), '2026-01-06T10:20');
@@ -51,27 +53,27 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await form.locator('[name=filledAt]').fill('2026-01-06T14:00');
     await form.getByRole('button', { name: 'Save' }).click();
     await form.getByText('Is this the same one?').waitFor();
+    assert.ok(await form.getByRole('button', { name: 'Yes, the same one' }).evaluate(b => b.getBoundingClientRect().bottom <= innerHeight), 'the answers are on the screen');
     await look('refill-same');
     await form.getByRole('button', { name: 'Yes, the same one' }).click();
     await page.getByText('Refill saved: 54 kg for Truck 1.').waitFor();
-    await page.locator('summary', { hasText: 'Fuel to check' }).waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: /Truck 1.*40%/ }).click();
+    await page.getByRole('button', { name: 'Fuel balance' }).click();
     await form.getByText('Left in the tank').waitFor();
     assert.equal(await form.getByText('live, estimated').count(), 0); // the real bill has set the scale
     await look('fuel-tata-balance');
     await form.getByRole('button', { name: 'Close' }).click();
 
-    await page.getByRole('link', { name: 'Trips' }).click();
-    await page.getByRole('button', { name: /Town A to Town B.*Truck 1/ }).first().click();
-    await form.getByText('90 kg for 800 km, by Tata\'s readings').waitFor();
-    await form.getByText('−₹8,250').waitFor();
-    await form.getByText('Change history').click();
+    await page.goto(url + '/trips?trip=1');
+    await page.locator('.am', { hasText: 'Fuel ₹8,250 90 kg' }).waitFor();
+    await page.getByText(/2 days, 800 km/).waitFor();
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('button', { name: 'History' }).click();
     await form.getByText('Fuel figure: estimated → settled').waitFor();
     await look('trip-tata');
     await form.getByRole('button', { name: 'Close' }).click();
-    await page.getByRole('link', { name: 'Home' }).click();
-    await page.getByText('Profit per truck').waitFor();
-    assert.equal(await page.getByText('No Tata readings').count(), 0);
+    await all();
+    assert.equal(await form.getByText(/refill found/).count(), 0);
+    assert.equal(await form.getByText('No Tata data').count(), 0);
 
     // Fuel that rises while driving is told in kg, with its possible cause.
     await send('POST', '/api/trips', { truckId: '1', from: 'Town B', to: 'Town C', source: 'FR8', freight: '32000', startedAt: '2026-01-08T07:00' });
@@ -79,15 +81,15 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
       const v = snapshot(`2026-01-08T${time}`, percent, km, { ignitionOn: true, speed: 50 });
       await tata.save([v], Date.parse(`${String(v.eventDateTime).slice(0, 19)}Z`) + 60_000);
     }
-    await page.getByRole('link', { name: 'Fuel' }).click();
-    await page.locator('summary', { hasText: 'Fuel to check' }).click();
-    await page.getByRole('button', { name: /Truck 1.*8 Jan.*Fuel rose 19 kg while driving\. Possible cause: closed cylinder opened\./ }).waitFor();
+    await all();
+    await form.getByRole('button', { name: /Fuel rose.*Truck 1.*19 kg.*8 Jan.*while driving\. Possible cause: closed cylinder opened\./ }).waitFor();
     await look('fuel-rose');
 
     // Below 20% the card says how far the truck can still go.
     for (const v of parked('2026-01-08T20:00', 15, 2100)) await tata.save([v], Date.parse(`${String(v.eventDateTime).slice(0, 19)}Z`) + 60_000);
-    await page.reload();
-    await page.getByRole('button', { name: /Truck 1.*15%.*Can go about \d+0 km/ }).waitFor();
+    await page.goto(url + '/trips');
+    await page.getByRole('button', { name: /Truck 1.*15%/ }).waitFor();
+    await page.getByText(/Can go about \d+0 km/).waitFor();
     await look('fuel-low');
   } finally { fake.close(); }
 });

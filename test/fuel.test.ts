@@ -184,3 +184,10 @@ test('a low odometer accepted at unloading is listed to check', async t => {
   await ok(owner.put('/api/trips/2', { ...LOAD, from: 'Town B', to: 'Town C', startedAt: '2026-01-07T18:30', endedAt: '2026-01-09T18:30', odometer: '1200', odometerOk: true }));
   assert.match(texts(await fuel(owner)), /Odometer 1,200 km is lower than 1,240 km/);
 });
+
+test('each truck shows its latest odometer', async t => {
+  const owner = await fleet(t), latest = async () => (await ok(owner.get('/api/fuel'))).trucks.map((k: any) => k.odometer_km);
+  assert.equal((await latest())[0], 1400);
+  await ok(owner.post('/api/refills', { truckId: '1', quantity: '10', pump: '900', odometer: '1450', filledAt: '2026-01-10T10:00' }));
+  assert.equal((await latest())[0], 1450);
+});

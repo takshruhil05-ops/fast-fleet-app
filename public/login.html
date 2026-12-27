@@ -10,14 +10,15 @@
 </head>
 <body class="login">
 <main>
-  <p class="brand">Fast Fleet</p>
-  <form class="card pad" hidden>
+  <p class="name">Fast <b>Fleet</b></p>
+  <form class="box" hidden>
     <h1></h1>
     <label>Name<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="60" required></label>
     <label>Password<input name="password" type="password" maxlength="200" required></label>
     <label id="again" hidden>Password again<input name="again" type="password" maxlength="200" autocomplete="new-password"></label>
+    <div class="ticks"><label class="tick"><input type="checkbox" name="show">Show password</label><label class="tick"><input type="checkbox" name="keep">Remember me</label></div>
     <p class="error" role="alert"></p>
-    <button class="go"></button>
+    <button class="pill go"></button>
   </form>
 </main>
 </body>

@@ -208,6 +208,12 @@ async function movePayments(tx: Queryable, save: Save, trip: { id: number; truck
   for (const { id } of refills) await save({ record: 'refill', id, values: { driver_id }, reason });
 }
 
+/** Only the delivery proof, without the rest of the trip. */
+export const saveProof = (db: Db, person: Person, id: number, input: Input) => transact(db, person, input, async (tx, save) => {
+  const { stage } = await oneTrip(tx, id);
+  if (stage === 'running' || stage === 'cancelled') throw new Bad('This trip has not ended with an unloading.');
+  return save({ record: 'trip', id, values: readProof(input), reason: readReason(input) });
+});
 const readBhatta = (input: Input) => readMoney(input.bhatta, 'the driver bhatta');
 function readProof(input: Input) {
   const proof_sent = readDay(input.proofSent, 'the delivery proof was sent'), proof_approved = readDay(input.proofApproved, 'the delivery proof was approved');

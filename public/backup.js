@@ -1,5 +1,5 @@
-// Backups: the card in Settings, and what Home says when one needs the owner.
-import { api, dateTime, el, shortDay, warn } from './page.js';
+// Backups: what Settings shows, and what Home says when one needs the owner.
+import { api, cards, dateTime, el, shortDay } from './page.js';
 
 /** What the owner should know at once, or null. `status` is null where the app keeps no backups. */
 export function backupTrouble(status) {
@@ -10,35 +10,22 @@ export function backupTrouble(status) {
   return status.last_test?.error ? 'Backup test failed' : 'Backup test is due';
 }
 
-export function backupCard(send) {
-  const content = el('div', { className: 'pad fields' }), card = el('section', { className: 'card', id: 'backup' }, el('h2', {}, 'Backup'), content);
-  const wrong = el('p', { className: 'error', role: 'alert' });
-  const button = (name, path, done, props) => {
-    const press = el('button', { ...props, onclick: async () => {
+/** What stands under Backup in Settings. `send` runs one of its two buttons and shows the page again. */
+export function backupView(status, send) {
+  if (status.missing) return el('p', { className: 'warn' }, 'Backup is not set up.');
+  const { last_copy, last_test: test, local, failed, error, test_due } = status, wrong = el('p', { className: 'error', role: 'alert' });
+  const button = (name, path, done, look = '') => {
+    const press = el('button', { type: 'button', className: `pill ${look}`, onclick: async () => {
       press.disabled = true;
-      try { await send('POST', path, {}, done); }
-      catch (e) {
-        await api('GET', '/api/backups').then(refresh, () => {});
-        if (!content.textContent.includes(e.message)) { wrong.textContent = e.message; content.append(wrong); }
-      }
+      wrong.textContent = '';
+      try { await send('POST', path, {}, done); } catch (e) { wrong.textContent = e.message; }
       press.disabled = false;
     } }, name);
     return press;
   };
-  function refresh(status) {
-    card.hidden = !status;
-    if (!status) return;
-    if (status.missing) return content.replaceChildren(warn('Not set up.'));
-    const { last_copy, last_test: test, local, failed, error, test_due } = status, line = (text, bad) => el('div', {}, bad ? warn(text) : text);
-    const copy = button('Back up now', '/api/backups/copy', 'Backed up.'), check = button('Test the backup', '/api/backups/test', '', { className: test_due && last_copy ? 'go' : '' });
-    content.replaceChildren(...[
-      line(last_copy ? `Last backup ${dateTime(last_copy)}.` : 'No backup yet.'),
-      failed && line(error ?? 'No backup for more than a day.', true),
-      local && line('Kept on this Mac only.', true),
-      test && line(test.error ? `Test on ${shortDay(test.at)}: ${test.error}` : `Tested ${shortDay(test.at)}. It works.`, test.error),
-      test_due && !test && line('Test is due.', true), test_due && test && !test.error && line('Test is due again.', true),
-      el('div', { className: 'acts' }, copy, last_copy && check)
-    ].filter(Boolean));
-  }
-  return { card, refresh };
+  const tested = !test ? test_due ? 'Test is due' : null : test.error ?? (test_due ? 'Test is due again' : 'It works');
+  const note = (text, bad) => text && el('small', { className: bad ? 'warn' : '' }, text);
+  return el('div', {},
+    cards([['Last backup', last_copy ? dateTime(last_copy) : 'None yet', note(failed ? error ?? 'No backup for more than a day.' : local && 'Kept on this Mac only.', true)], last_copy && ['Last test', test ? shortDay(test.at) : 'None yet', note(tested, test_due || test?.error)]], 'lead'),
+    el('div', { className: 'does' }, button('Back up now', '/api/backups/copy', 'Backed up.', failed || !last_copy ? 'go' : ''), last_copy && button('Test the backup', '/api/backups/test', 'Backup tested.', test_due && !failed ? 'go' : '')), wrong);
 }

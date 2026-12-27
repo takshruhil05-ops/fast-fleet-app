@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { OWNER, loggedIn, startApp } from './helpers.ts';
 
-const PAGES = ['/', '/trips', '/fuel', '/expenses', '/settings'];
+const PAGES = ['/', '/trips', '/expenses', '/settings'];
 
 test('without a login, pages lead to the login page and nothing else is given out', async t => {
   const visitor = (await startApp(t)).visitor();

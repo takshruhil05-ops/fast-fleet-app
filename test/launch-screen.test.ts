@@ -18,15 +18,14 @@ screenTest('a whole trip is typed in, from start to close, and gives 17,460 rupe
   const more = async () => { if (size === 'phone') await form.getByText('More details').click(); };
   const received = async (amount: string, on: string) => {
     await page.getByRole('button', { name: 'Freight received' }).click();
-    await form.getByLabel('Trip').selectOption({ index: 1 });
     await form.getByLabel('Amount received').fill(amount);
     await form.locator('[name=receivedOn]').fill(on);
     await save.click();
     await page.getByText('Freight received is saved.').waitFor();
   };
   await page.goto(`${url}/trips`);
-  await page.getByRole('button', { name: 'New trip' }).click();
-  await form.getByLabel('Truck').selectOption('Truck 1');
+  await page.getByRole('button', { name: 'New trip' }).first().click();
+  assert.equal(await form.getByLabel('Truck 1').isChecked(), true); // the truck on the screen
   await form.getByLabel('From').fill('Town A');
   await form.getByLabel('To', { exact: true }).fill('Town B');
   await form.getByLabel('FR8').check();
@@ -38,8 +37,7 @@ screenTest('a whole trip is typed in, from start to close, and gives 17,460 rupe
   await received('19200', '2026-01-05');
 
   // Filled on the way, at the price already in the tank.
-  await tab('Fuel');
-  await page.getByRole('button', { name: 'Add refill, Truck 1' }).click();
+  await page.getByRole('button', { name: 'Add refill' }).click();
   await form.getByLabel('Quantity in kg').fill('40');
   await form.getByLabel('Amount on the pump').fill('3710');
   await form.getByLabel('Odometer in km').fill('1400');
@@ -48,7 +46,6 @@ screenTest('a whole trip is typed in, from start to close, and gives 17,460 rupe
   await save.click();
   await form.waitFor({ state: 'hidden' });
 
-  await tab('Trips');
   await page.getByRole('button', { name: 'Unloading complete' }).click();
   await form.getByLabel('Unloaded on').fill('2026-01-07T18:30');
   await form.getByLabel(/Odometer/).fill('1640');
@@ -62,16 +59,19 @@ screenTest('a whole trip is typed in, from start to close, and gives 17,460 rupe
   await form.getByLabel('Total from the diary').fill('1900');
   await save.click();
   await page.getByText('Diary total saved: Town A to Town B.').waitFor();
-  await page.getByRole('navigation', { name: 'Expenses' }).getByRole('link', { name: 'FASTag' }).click();
-  await page.getByRole('button', { name: 'Upload FASTag statement' }).click();
-  await form.getByLabel('Statement file').setInputFiles({ name: 'week.csv', mimeType: 'text/csv', buffer: Buffer.from(CSV) });
+  await page.getByRole('button', { name: /^FASTag/ }).click();
+  await page.getByRole('button', { name: 'Upload statement' }).click();
+  await form.getByLabel(/Statement file/).setInputFiles({ name: 'week.csv', mimeType: 'text/csv', buffer: Buffer.from(CSV) });
   await save.click();
   await page.getByText(/Statement uploaded: 1 new toll/).waitFor();
 
-  await tab('Trips');
-  await page.getByRole('button', { name: /Town A to Town B.*Ready to close.*₹17,460/ }).click();
+  await tab('Trucks');
+  await page.getByRole('button', { name: 'All trips' }).click();
+  await page.getByRole('button', { name: /^Past trips/ }).click();
+  await page.getByRole('button', { name: /^Ready to close/ }).click();
+  await page.getByRole('button', { name: /Town A to Town B.*Truck 1.*₹17,460/ }).click();
   await look('launch-ready');
-  await form.getByRole('button', { name: 'Close this trip' }).click();
+  await page.getByRole('button', { name: 'Close trip' }).click();
   await form.getByRole('button', { name: 'Close this trip' }).click();
   await page.getByText('Closed: Town A to Town B.').waitFor();
 });

@@ -1,7 +1,7 @@
-const form = document.querySelector('form'), error = form.querySelector('.error'), button = form.querySelector('button');
+const form = document.querySelector('form'), error = form.querySelector('.error'), button = form.querySelector('button'), NAME = 'name';
 const UNREACHABLE = 'Fast Fleet could not be reached. Start it, then reload.';
 const { setup } = await fetch('/api/login').then(res => res.json()).catch(() => {
-  document.querySelector('.brand').after(Object.assign(document.createElement('p'), { className: 'error', textContent: UNREACHABLE }));
+  document.querySelector('.name').after(Object.assign(document.createElement('p'), { className: 'error', textContent: UNREACHABLE }));
   throw new Error(UNREACHABLE);
 });
 
@@ -11,7 +11,10 @@ form.password.autocomplete = setup ? 'new-password' : 'current-password';
 form.again.required = setup;
 document.getElementById('again').hidden = !setup;
 form.hidden = false;
-form.username.focus();
+form.username.value = localStorage.getItem(NAME) ?? '';
+form.keep.checked = Boolean(form.username.value);
+(form.username.value ? form.password : form.username).focus();
+form.show.addEventListener('change', () => { for (const box of [form.password, form.again]) box.type = form.show.checked ? 'text' : 'password'; });
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
@@ -23,7 +26,11 @@ form.addEventListener('submit', async event => {
       method: 'POST', headers: { 'x-fast-fleet': '1' },
       body: JSON.stringify({ username: form.username.value, password: form.password.value })
     });
-    if (res.ok) return location.replace('/');
+    if (res.ok) {
+      // Only the name is kept, never the password.
+      if (form.keep.checked) localStorage.setItem(NAME, form.username.value); else localStorage.removeItem(NAME);
+      return location.replace('/');
+    }
     error.textContent = (await res.json()).error;
   } catch { error.textContent = UNREACHABLE; }
   button.disabled = false;
