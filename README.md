@@ -14,6 +14,13 @@ Built for a five-truck transport business in India, where the freight for a trip
 
 *All trucks, places and amounts in the screenshots and tests are made up.*
 
+## Download
+
+Get the newest version from [Releases](https://github.com/takshruhil05-ops/fast-fleet-app/releases):
+
+- **Mac** (Apple chip): unzip `Fast-Fleet-Mac.zip` and drag Fast Fleet into Applications.
+- **Windows:** right-click `Fast-Fleet-Windows.zip`, choose **Extract All**, then open **Open Fast Fleet**.
+
 ## What it does
 
 - **Trip profit:** freight minus platform fee, fuel, tolls, driver pay and trip costs. A missing amount is named, never guessed, and the trip cannot be closed until it is entered.
@@ -31,6 +38,7 @@ Built for a five-truck transport business in India, where the freight for a trip
 | Database | PostgreSQL on a server, or PGlite (PostgreSQL inside Node) on one computer, with the same SQL |
 | Pages | Plain HTML, CSS and JavaScript, for phone and computer |
 | Mac app | A small Swift window that runs the server inside it |
+| Windows | A zip with its own Node, opened in the browser |
 | Tests | Node's test runner, with Playwright for the screens |
 
 Three runtime dependencies: `pg`, `@electric-sql/pglite` and `aws4fetch`.

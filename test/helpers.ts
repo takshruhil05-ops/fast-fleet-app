@@ -59,7 +59,7 @@ export class Visitor {
     const res = await fetch(this.url + path, {
       method, redirect: 'manual',
       headers: { 'x-fast-fleet': '1', ...(this.cookie && { cookie: this.cookie }), ...headers },
-      ...(body !== undefined && { body: JSON.stringify(body) })
+      ...(body !== undefined && { body: body instanceof Buffer ? new Uint8Array(body) : JSON.stringify(body) })
     });
     const set = res.headers.get('set-cookie');
     if (set) this.cookie = set.split(';')[0]!;

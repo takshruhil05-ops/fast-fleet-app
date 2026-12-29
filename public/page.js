@@ -28,10 +28,10 @@ export const truckPicture = () => el('img', { src: '/truck.svg', alt: '' });
 /** Gives an element figures that the styles draw with, such as how full a bar is. */
 export function drawn(node, values) { for (const key in values) node.style.setProperty(`--${key}`, values[key]); return node; }
 
-/** Sends a request and returns the answer. Throws an Error whose message can be shown to the person; a question to answer first comes as `asks`, with its `key` and two `answers`; `leaveKey` is the key for the first answer when that one saves too. */
+/** Sends a request, whose body is an entry or a file, and returns the answer. Throws an Error whose message can be shown to the person; a question to answer first comes as `asks`, with its `key` and two `answers`; `leaveKey` is the key for the first answer when that one saves too. */
 export async function api(method, path, body) {
   let res;
-  try { res = await fetch(path, { method, headers: { 'x-fast-fleet': '1' }, body: body && JSON.stringify(body) }); }
+  try { res = await fetch(path, { method, headers: { 'x-fast-fleet': '1' }, body: body instanceof Blob ? body : body && JSON.stringify(body) }); }
   catch { throw new Error(method === 'GET' ? 'Fast Fleet could not be reached. Start it, then reload.' : 'Fast Fleet could not be reached. Nothing was saved.'); }
   if (res.status === 401) { location.replace('/login'); return new Promise(() => {}); }
   const data = await res.json();

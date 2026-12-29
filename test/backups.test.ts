@@ -9,7 +9,7 @@ import { openPlace } from '../lib/db.ts';
 import { folderStore, s3Store } from '../lib/stores.ts';
 import { busy } from './busy.ts';
 import { fakeStorage } from './fake-storage.ts';
-import { addTruck, emptyDb, loggedIn, memoryStore, ok, OWNER, refused, startApp, Visitor } from './helpers.ts';
+import { addTruck, asked, emptyDb, loggedIn, memoryStore, ok, OWNER, refused, startApp, Visitor } from './helpers.ts';
 
 const HOUR = 3_600_000;
 test('a restored copy gives the same pages, and new records never reuse an old number', async t => {
@@ -37,6 +37,45 @@ test('a copy is never restored over records', async t => {
   await addTruck(db);
   await assert.rejects(restoreCopy(db, [...box.files.values()][0]!), /already has records/);
   await assert.rejects(restoreCopy(await openPlace(), [...box.files.values()][0]!.subarray(0, 500)), /damaged/);
+});
+
+test('loading a backup replaces everything, keeps the login used now, and first saves the records of now', async t => {
+  const { box, store } = memoryStore(), old = await busy(t, { store });
+  await ok(old.post('/api/backups/copy'));
+  const file = box.files.get('daily/2026-02-04.gz')!, pages = ['/api/home?from=2026-01-01&to=2026-01-31', '/api/trips', '/api/expenses', '/api/fuel', '/api/driver-balances', '/api/bin'];
+  const second = memoryStore(), { visitor } = await startApp(t, { store: second.store }), owner = visitor(), mine = { username: 'someone', password: 'another made-up pass' };
+  await ok(owner.post('/api/setup', mine));
+
+  // Into an app with only a login, as on a new computer: there is nothing to save first.
+  assert.equal(await asked(owner.post('/api/backups/load', file), /Backup of 4 Feb .*: 3 trucks, \d+ trips\. Replace/), 'loadOk');
+  assert.equal((await owner.get('/api/trips')).json.trucks.length, 0);
+  await ok(owner.post('/api/backups/load?loadOk=true', file));
+  for (const page of pages) assert.deepEqual((await owner.get(page)).json, (await old.get(page)).json, page);
+  assert.equal(second.box.files.size, 0);
+  await ok(visitor().post('/api/login', mine));
+  await refused(visitor().post('/api/login', OWNER), /wrong/);
+
+  // Over records: they can be loaded back.
+  const sent = await ok(owner.post('/api/driver-money', { driverId: '3', amount: '778', sentOn: '2026-01-21' })), changed = (await owner.get('/api/driver-balances')).json;
+  await ok(owner.post('/api/backups/load?loadOk=true', file));
+  assert.deepEqual((await owner.get('/api/driver-balances')).json, (await old.get('/api/driver-balances')).json);
+  const [name, saved] = [...second.box.files][0]!;
+  assert.match(name, /^before-load\/2026-02-04-\d{6}\.gz$/);
+  await ok(owner.post('/api/backups/load?loadOk=true', saved));
+  assert.deepEqual((await owner.get('/api/driver-balances')).json, changed);
+  assert.ok((await ok(owner.post('/api/driver-money', { driverId: '3', amount: '779', sentOn: '2026-01-22' }))).id > sent.id);
+});
+
+test('a backup that cannot be loaded or saved first changes nothing', async t => {
+  const { box, store } = memoryStore(), owner = await busy(t, { store });
+  await ok(owner.post('/api/backups/copy'));
+  const file = [...box.files.values()][0]!, was = (await owner.get('/api/trips')).json;
+  await refused(owner.post('/api/backups/load?loadOk=true', Buffer.from('not a backup')), /damaged/);
+  await refused(owner.post('/api/backups/load?loadOk=true', file.subarray(0, file.length - 200)), /damaged/);
+  box.broken = true;
+  await refused(owner.post('/api/backups/load?loadOk=true', file), /could not be loaded/);
+  assert.deepEqual((await owner.get('/api/trips')).json, was);
+  assert.equal((await new Visitor(owner.url).post('/api/backups/load?loadOk=true', file)).status, 401);
 });
 
 test('the test of a backup restores it apart from the app and compares one month\'s profit', async t => {
@@ -133,6 +172,9 @@ test('copies go to a folder or to storage on the internet, and come back the sam
     await store.put('daily/2026-01-01.gz', Buffer.from('made up'));
     await store.put('monthly/2026-01.gz', Buffer.from('more'));
     assert.deepEqual((await store.list()).sort(), ['daily/2026-01-01.gz', 'monthly/2026-01.gz']);
+    await store.put('before-load/2026-01-01-101500.gz', Buffer.from('x'));
+    assert.ok((await store.list()).includes('before-load/2026-01-01-101500.gz'));
+    await store.remove('before-load/2026-01-01-101500.gz');
     assert.equal((await store.get('daily/2026-01-01.gz')).toString(), 'made up');
     await store.remove('daily/2026-01-01.gz');
     assert.deepEqual(await store.list(), ['monthly/2026-01.gz']);

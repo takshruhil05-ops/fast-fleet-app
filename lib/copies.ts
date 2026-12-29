@@ -99,21 +99,54 @@ export async function restoreCopy(db: Db, copy: Buffer) {
   if (step > head.step) throw new Bad('This database is newer than the backup. Use an empty one.');
   await bringUpTo(db, head.step);
   await db.transaction(async tx => {
-    const order = await inOrder(tx), lines = new Map<string, [number, number][]>(), SPACE = 32, END = 10;
-    for (const table of order) if (await countOf(tx, table)) throw new Bad('This database already has records. Use an empty one.');
-    for (let at = bytes.indexOf(END) + 1; at < bytes.length;) {
-      const space = bytes.indexOf(SPACE, at), end = bytes.indexOf(END, at), table = bytes.subarray(at, space).toString();
-      if (!order.includes(table)) throw new Bad('This backup is damaged.');
-      lines.set(table, [...lines.get(table) ?? [], [space + 1, end]]);
-      at = end + 1;
-    }
-    for (const table of order) {
-      for (const [from, to] of lines.get(table) ?? [])
-        await tx.query(`INSERT INTO ${quoted(table)} OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_recordset(NULL::${quoted(table)}, $1::jsonb)`, [bytes.subarray(from, to).toString()]);
-      if (await countOf(tx, table) !== head.rows[table]) throw new Bad('This backup is damaged.');
-    }
-    for (const table of await numbered(tx)) if (head.last_ids[table]) await tx.query(`SELECT setval(pg_get_serial_sequence($1, 'id')::regclass, $2::int)`, [quoted(table), head.last_ids[table]]);
+    for (const table of await tables(tx)) if (await countOf(tx, table)) throw new Bad('This database already has records. Use an empty one.');
+    await fill(tx, bytes, head);
+    await setNumbers(tx, head);
   });
   await bringUpTo(db);
   return head.figure;
+}
+
+/** Puts the rows of a copy into empty tables. */
+async function fill(tx: Queryable, bytes: Buffer, head: Head) {
+  const order = await inOrder(tx), lines = new Map<string, [number, number][]>(), SPACE = 32, END = 10;
+  for (let at = bytes.indexOf(END) + 1; at < bytes.length;) {
+    const space = bytes.indexOf(SPACE, at), end = bytes.indexOf(END, at), table = bytes.subarray(at, space).toString();
+    if (!order.includes(table)) throw new Bad('This backup is damaged.');
+    lines.set(table, [...lines.get(table) ?? [], [space + 1, end]]);
+    at = end + 1;
+  }
+  for (const table of order) {
+    for (const [from, to] of lines.get(table) ?? [])
+      await tx.query(`INSERT INTO ${quoted(table)} OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_recordset(NULL::${quoted(table)}, $1::jsonb)`, [bytes.subarray(from, to).toString()]);
+    if (await countOf(tx, table) !== head.rows[table]) throw new Bad('This backup is damaged.');
+  }
+}
+/** Goes on from the numbers given out when the copy was made. Do it last: a transaction that fails does not undo it. */
+async function setNumbers(tx: Queryable, head: Head) {
+  for (const table of await numbered(tx)) if (head.last_ids[table]) await tx.query(`SELECT setval(pg_get_serial_sequence($1, 'id')::regclass, $2::int)`, [quoted(table), head.last_ids[table]]);
+}
+
+/** What the owner is told about a copy before it is loaded. */
+export async function aboutCopy(copy: Buffer) { const { head } = await unpack(copy); return { at: head.at, trucks: head.rows.truck!, trips: head.rows.trip ?? 0 }; }
+/** Grows with every saved change, so that one saved in between is noticed. */
+export const lastChange = async (q: Queryable) => (await q.query<{ n: number | null }>('SELECT max(id)::int AS n FROM change')).rows[0]!.n;
+
+/** Replaces every record with those of a copy made by this version, all of it or nothing. The person doing it keeps their own name, password and open logins, so an old password never locks them out. */
+export async function replaceRecords(db: Db, copy: Buffer, personId: number, changedUpTo: number | null) {
+  const { bytes, head } = await unpack(copy);
+  if (head.step !== LAST_STEP) throw new Error('Bring the copy up to date first.');
+  await db.transaction(async tx => {
+    await tx.exec(`LOCK TABLE change IN ACCESS EXCLUSIVE MODE`);
+    if (await lastChange(tx) !== changedUpTo) throw new Bad('Something else was saved just now. Try again.');
+    const { username, password } = (await tx.query<{ username: string; password: string }>('SELECT username, password FROM person WHERE id = $1', [personId])).rows[0]!;
+    const open = (await tx.query<{ token_hash: string; expires_at: string }>('SELECT token_hash, expires_at FROM session WHERE person_id = $1', [personId])).rows;
+    await tx.exec(`TRUNCATE ${[...await tables(tx), 'session'].map(quoted).join(', ')}`);
+    await fill(tx, bytes, head);
+    const owner = (await tx.query<{ id: number }>("SELECT id FROM person WHERE role = 'owner' ORDER BY username = $1 DESC, id LIMIT 1", [username])).rows[0];
+    if (!owner) throw new Bad('This backup is damaged.');
+    await tx.query('UPDATE person SET username = $2, password = $3 WHERE id = $1', [owner.id, username, password]);
+    for (const s of open) await tx.query('INSERT INTO session (token_hash, person_id, expires_at) VALUES ($1, $2, $3)', [s.token_hash, owner.id, s.expires_at]);
+    await setNumbers(tx, head);
+  });
 }

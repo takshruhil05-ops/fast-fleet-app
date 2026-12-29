@@ -20,6 +20,16 @@ screenTest('the owner makes a backup, tests it, and Home tells when one fails', 
   await card.getByRole('button', { name: 'Test the backup' }).click();
   await card.getByText('It works').waitFor();
   await look('settings-backup');
+  const form = page.getByRole('dialog');
+  await card.getByRole('button', { name: 'Load a backup' }).click();
+  await form.getByRole('button', { name: 'Load', exact: true }).click();
+  await form.getByText('Choose the backup file.').waitFor();
+  await form.getByLabel('Backup file').setInputFiles({ name: 'backup.gz', mimeType: 'application/gzip', buffer: [...files.values()][0]! });
+  await form.getByRole('button', { name: 'Load', exact: true }).click();
+  await form.getByText(/Backup of .*: 1 truck, 0 trips\./).waitFor();
+  await look('settings-backup-load');
+  await form.getByRole('button', { name: 'Replace' }).click();
+  await page.getByText('Backup loaded.').waitFor();
   await home();
   if (await page.getByRole('link', { name: 'Open Settings' }).count()) throw new Error('Home still asks for something.');
 

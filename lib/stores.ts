@@ -5,7 +5,7 @@ import { AwsClient } from 'aws4fetch';
 import { Bad } from './bad.ts';
 import type { Store } from './backups.ts';
 
-const IS_COPY = /^(daily\/\d{4}-\d\d-\d\d|monthly\/\d{4}-\d\d)\.gz$/;
+const IS_COPY = /^(daily\/\d{4}-\d\d-\d\d|monthly\/\d{4}-\d\d|before-load\/\d{4}-\d\d-\d\d-\d{6})\.gz$/;
 
 export const folderStore = (folder: string): Store => ({
   local: true,
@@ -16,7 +16,7 @@ export const folderStore = (folder: string): Store => ({
     await rename(`${path}.new`, path); // so that half a file never replaces a whole one
   },
   get: name => readFile(join(folder, name)),
-  list: async () => (await readdir(folder, { recursive: true }).catch(e => { if (e.code === 'ENOENT') return []; throw e; })).filter(name => IS_COPY.test(name)),
+  list: async () => (await readdir(folder, { recursive: true }).catch(e => { if (e.code === 'ENOENT') return []; throw e; })).map(name => name.replaceAll('\\', '/')).filter(name => IS_COPY.test(name)), // Windows writes daily\name
   remove: name => rm(join(folder, name))
 });
 

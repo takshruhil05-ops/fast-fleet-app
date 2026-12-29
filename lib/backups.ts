@@ -1,6 +1,6 @@
 // The nightly backup: when to make one, which to keep, testing that one can be restored, and what the owner is told.
-import { Bad } from './bad.ts';
-import { hasRecords, latestOf, makeCopy, profitOf, restoreCopy, type Figure } from './copies.ts';
+import { Ask, Bad } from './bad.ts';
+import { aboutCopy, hasRecords, lastChange, latestOf, makeCopy, profitOf, replaceRecords, restoreCopy, type Figure } from './copies.ts';
 import { openTestDb, type Db, type Place } from './db.ts';
 import { dayInIndia } from './expense-rules.js';
 
@@ -11,7 +11,7 @@ export type Store = {
 };
 type Run = { at: string; error: string | null; profit: number | null; profit_from: string | null; profit_to: string | null };
 
-const HOUR = 3_600_000, DAY = 24 * HOUR, KEEP = { daily: 30, monthly: 12 }, STARTS_AT = 2 * HOUR, LATE_AFTER = 36 * HOUR, TEST_EVERY = 182 * DAY;
+const HOUR = 3_600_000, DAY = 24 * HOUR, KEEP = { daily: 30, monthly: 12, 'before-load': 10 }, STARTS_AT = 2 * HOUR, LATE_AFTER = 36 * HOUR, TEST_EVERY = 182 * DAY;
 /** The night a moment belongs to: a new one begins at 2 in the morning in India. */
 const nightOf = (at: number) => dayInIndia(at - STARTS_AT);
 
@@ -71,12 +71,51 @@ export class Backups {
     return this.#run('copy', 'The backup could not be made.', async store => {
       const bytes = await makeCopy(this.#db), day = dayInIndia(Date.now()), names = [`daily/${day}.gz`, `monthly/${day.slice(0, 7)}.gz`] as const, there = await store.list();
       // The first one of a month is also that month's.
-      for (const name of there.includes(names[1]) ? [names[0]] : names) {
-        await store.put(name, bytes);
-        if (!bytes.equals(await store.get(name))) throw new Bad('The backup storage did not keep the backup.');
-      }
-      for (const kind of ['daily', 'monthly'] as const) for (const old of (await store.list()).filter(n => n.startsWith(`${kind}/`)).sort().slice(0, -KEEP[kind])) await store.remove(old);
+      for (const name of there.includes(names[1]) ? [names[0]] : names) await this.#keep(store, name, bytes);
+      await this.#removeOld(store, ['daily', 'monthly']);
     });
+  }
+  async #keep(store: Store, name: string, bytes: Buffer) {
+    await store.put(name, bytes);
+    if (!bytes.equals(await store.get(name))) throw new Bad('The backup storage did not keep the backup.');
+  }
+  async #removeOld(store: Store, kinds: (keyof typeof KEEP)[]) {
+    for (const kind of kinds) for (const old of (await store.list()).filter(n => n.startsWith(`${kind}/`)).sort().slice(0, -KEEP[kind])) await store.remove(old);
+  }
+
+  /** Replaces the records with those in a backup file. The file is first restored and checked apart from the app, and the records of now are kept under `before-load`. */
+  load(file: Buffer, personId: number, agreed: boolean) {
+    const store = this.#store;
+    if (!store) throw new Bad('Backup is not set up.');
+    const done = this.#turn.then(async () => {
+      try {
+        const { at, trucks, trips } = await aboutCopy(file), count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+        const made = new Date(at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+        if (!agreed) throw new Ask(`Backup of ${made}: ${count(trucks, 'truck')}, ${count(trips, 'trip')}. Replace everything in the app with it?`, 'loadOk', ['Not now', 'Replace']);
+        // Made again from the checked one, so that a backup of an older version has today's tables.
+        const apart = await openTestDb(this.#db, this.#place);
+        let copy: Buffer;
+        try {
+          const figure = await restoreCopy(apart, file);
+          if (await profitOf(apart, figure) !== figure.profit) throw new Bad('The profit in the backup is different. Nothing was changed.');
+          copy = await makeCopy(apart);
+        } finally { await apart.close(); }
+        const changedUpTo = await lastChange(this.#db);
+        if (await hasRecords(this.#db)) {
+          const now = new Date(Date.now() + 5.5 * HOUR).toISOString().slice(0, 19).replace('T', '-').replaceAll(':', '');
+          await this.#keep(store, `before-load/${now}.gz`, await makeCopy(this.#db));
+          await this.#removeOld(store, ['before-load']);
+        }
+        await replaceRecords(this.#db, copy, personId, changedUpTo);
+        return { ok: true };
+      } catch (e) {
+        if (e instanceof Bad || e instanceof Ask) throw e;
+        console.error(e);
+        throw new Bad('The backup could not be loaded. Nothing was changed.');
+      }
+    });
+    this.#turn = done.catch(() => {});
+    return done;
   }
 
   /** Restores the latest backup into a database of its own and compares one month's profit with what the app had. */

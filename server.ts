@@ -7,6 +7,7 @@ import { keychain } from './lib/keychain.ts';
 import { backupStore, hosted, recordsPlace } from './lib/places.ts';
 import { secretsFrom } from './lib/tata-client.ts';
 import { Tata } from './lib/tata.ts';
+import { windowsVault } from './lib/windows-vault.ts';
 
 const port = Number(process.env.PORT) || 4320;
 const place = recordsPlace(), testCopy = process.env.FAST_FLEET_TEST_COPY === '1';
@@ -29,7 +30,7 @@ await once(holder, 'listening');
 
 const db = await openDb(place);
 const fixed = secretsFrom(process.env);
-const tata = new Tata({ db, testCopy, ...(testCopy ? {} : fixed.length ? { fixed } : process.platform === 'darwin' && { vault: keychain() }) });
+const tata = new Tata({ db, testCopy, ...(testCopy ? {} : fixed.length ? { fixed } : process.platform === 'darwin' ? { vault: keychain() } : process.platform === 'win32' && place.folder ? { vault: windowsVault(`${place.folder}-tata.key`) } : {}) });
 const backups = new Backups({ db, place, store: backupStore() });
 const app = createApp({ db, hosted, testCopy, backups, allowSetup: !hosted && process.env.FAST_FLEET_SETUP === '1', allowErase: process.env.FAST_FLEET_ERASE === '1', tata });
 holder.removeAllListeners('request').on('request', (req, res) => app.emit('request', req, res));

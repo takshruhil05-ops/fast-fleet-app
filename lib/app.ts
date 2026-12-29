@@ -49,14 +49,18 @@ type Request = { person: Person; id: number; input: Input };
 const EXCEL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 /** Something to save on the person's device rather than an answer for the page. */
 class Download { name: string; type: string; bytes: Buffer; constructor(name: string, type: string, bytes: Buffer) { this.name = name; this.type = type; this.bytes = bytes; } }
-type Route = { method: string; path: RegExp; needs: Permission; maxBytes?: number; run: (r: Request) => Promise<unknown> };
+type Route = { method: string; path: RegExp; needs: Permission; maxBytes?: number; /** The request is a file, not an entry: `input.file` is its bytes, and the rest comes from the address. */ file?: boolean; run: (r: Request) => Promise<unknown> };
 
-async function readInput(req: IncomingMessage, maxBytes = 100_000): Promise<Input> {
+async function readBytes(req: IncomingMessage, maxBytes = 100_000) {
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of req) { if ((size += part.length) > maxBytes) throw new Bad('That entry is too large.'); parts.push(part); }
+  return Buffer.concat(parts);
+}
+async function readInput(req: IncomingMessage, maxBytes?: number): Promise<Input> {
+  const bytes = await readBytes(req, maxBytes);
   let input: unknown;
-  try { input = JSON.parse(Buffer.concat(parts).toString() || '{}'); } catch { /* answered below */ }
+  try { input = JSON.parse(bytes.toString() || '{}'); } catch { /* answered below */ }
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Bad('The entry could not be read.');
   return input as Input;
 }
@@ -154,7 +158,8 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
     { method: 'POST', path: /^\/api\/tata\/disconnect$/, needs: 'settings', run: ({ input }) => tata.disconnect(input) },
     { method: 'GET', path: /^\/api\/backups$/, needs: 'settings', run: async () => backups ? backups.status() : null },
     { method: 'POST', path: /^\/api\/backups\/copy$/, needs: 'settings', run: () => needBackups().copy() },
-    { method: 'POST', path: /^\/api\/backups\/test$/, needs: 'settings', run: () => needBackups().test() }
+    { method: 'POST', path: /^\/api\/backups\/test$/, needs: 'settings', run: () => needBackups().test() },
+    { method: 'POST', path: /^\/api\/backups\/load$/, needs: 'settings', maxBytes: 200_000_000, file: true, run: ({ person, input }) => needBackups().load(input.file as Buffer, person.id, input.loadOk === 'true') }
   ];
 
   return http.createServer(async (req, res) => {
@@ -204,7 +209,7 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
         const hit = route.method === method && path.match(route.path);
         if (!hit) continue;
         if (!can(person, route.needs)) return json(403, { error: 'Your login does not allow this.' });
-        const answer = await route.run({ person, id: Number(hit[1]), input: method === 'GET' ? Object.fromEntries(searchParams) : await readInput(req, route.maxBytes) });
+        const answer = await route.run({ person, id: Number(hit[1]), input: method === 'GET' ? Object.fromEntries(searchParams) : route.file ? { ...Object.fromEntries(searchParams), file: await readBytes(req, route.maxBytes) } : await readInput(req, route.maxBytes) });
         return answer instanceof Download ? send(200, answer.bytes, answer.type, { 'Content-Disposition': `attachment; filename="${answer.name}"` }) : json(200, answer);
       }
       json(404, { error: 'Not found.' });
