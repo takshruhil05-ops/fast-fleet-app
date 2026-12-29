@@ -7,9 +7,13 @@ export const LOGIN = { clientId: 'made-up-id', clientSecret: 'made-up secret' };
 type Vehicle = Record<string, unknown>;
 
 export async function fakeTata(t?: { after: (run: () => void) => void }) {
-  const tokens = new Set<string>();
+  const tokens = new Map<string, string>(); // each with the client ID it was given to
   const fake = {
     vehicles: [] as Vehicle[], failures: [] as Vehicle[], calls: [] as string[], pageSize: 100,
+    /** The trucks on further API keys, by client ID. The secret is the same. */
+    others: {} as Record<string, Vehicle[]>,
+    /** Refuses every request of this client ID. */
+    down: '',
     /** Answers the next reading with this code instead. */
     next: 0,
     /** `expires_in` of each login. */
@@ -25,19 +29,21 @@ export async function fakeTata(t?: { after: (run: () => void) => void }) {
     const send = (code: number, answer: object) => { fake.calls.push(`${url.pathname.endsWith('/token') ? 'login' : 'read'} ${code}`); res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(answer)); };
     if (req.method === 'POST' && url.pathname === '/auth/realms/external/protocol/openid-connect/token') {
       const sent = new URLSearchParams(body);
-      if (sent.get('grant_type') !== 'client_credentials' || sent.get('client_id') !== LOGIN.clientId || sent.get('client_secret') !== LOGIN.clientSecret)
+      if (sent.get('grant_type') !== 'client_credentials' || ![LOGIN.clientId, ...Object.keys(fake.others)].includes(sent.get('client_id') ?? '') || sent.get('client_secret') !== LOGIN.clientSecret)
         return send(401, { error: 'unauthorized_client', error_description: `Invalid secret ${sent.get('client_secret')}` });
       const token = `made-up-${tokens.size + fake.calls.length}`;
-      tokens.add(token);
+      tokens.set(token, sent.get('client_id')!);
       return send(200, { access_token: token, expires_in: fake.lifetime, token_type: 'Bearer', scope: '' });
     }
     if (req.method !== 'GET' || url.pathname !== '/api/vehicle-snapshots') return send(404, {});
-    if (!tokens.has((req.headers.authorization ?? '').replace('Bearer ', ''))) return send(401, {});
+    const client = tokens.get((req.headers.authorization ?? '').replace('Bearer ', '')), vehicles = fake.others[client ?? ''] ?? fake.vehicles;
+    if (!client) return send(401, {});
+    if (client === fake.down) return send(500, {});
     if (fake.next) { const code = fake.next; fake.next = 0; return send(code, { errors: [] }); }
     const page = Number(url.searchParams.get('pageNumber')), size = fake.pageSize;
     send(fake.failures.length ? 207 : 200, {
-      vehicles: fake.vehicles.slice(page * size, (page + 1) * size), failures: fake.failures,
-      pageable: { pageNumber: page, pageSize: size, totalPages: Math.ceil(fake.vehicles.length / size) || 1, totalElements: fake.vehicles.length }
+      vehicles: vehicles.slice(page * size, (page + 1) * size), failures: fake.failures,
+      pageable: { pageNumber: page, pageSize: size, totalPages: Math.ceil(vehicles.length / size) || 1, totalElements: vehicles.length }
     });
   });
   server.listen(0, '127.0.0.1');

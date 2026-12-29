@@ -456,7 +456,10 @@ const STEPS = [
      error text, -- empty when it went well
      profit integer, profit_from date, profit_to date -- what a test compared
    );`,
-  `ALTER TABLE opening ADD COLUMN matched_month date; -- the first full month, once the owner found that it matches the old way of working`
+  `ALTER TABLE opening ADD COLUMN matched_month date; -- the first full month, once the owner found that it matches the old way of working`,
+  `-- Which API key of Tata a reading or request belongs to, as a code that gives nothing away. Empty from before there could be several.
+   ALTER TABLE tata_reading ADD COLUMN source text;
+   ALTER TABLE tata_call ADD COLUMN source text;`
 ];
 
 // Times and dates are read as text, so a saved value can be compared with a typed one.

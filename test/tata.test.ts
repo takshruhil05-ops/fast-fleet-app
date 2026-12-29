@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { asked, ok, OWNER, refused, startApp, type Visitor } from './helpers.ts';
 import { fakeTata, LOGIN, parked, snapshot } from './fake-tata.ts';
 import type { Secrets } from '../lib/tata.ts';
+import { secretsFrom } from '../lib/tata-client.ts';
+import { keyId } from '../lib/tata-key.ts';
 
 const TRUCK = { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', fullTank: '90', tata: 'on' };
 const START = { at: '2026-01-05T08:00', odometer: '1000', quantity: '72', price: '90', mileage: '8' };
@@ -86,22 +88,22 @@ test('after too many requests the app waits longer each time, and says so', asyn
   const { tata, app, owner, connect } = await fleet(t);
   await ok(connect());
   const waits: number[] = [];
-  for (let i = 0; i < 2; i++) { tata.next = 429; await assert.rejects(app.tata.read(), /Too many/); waits.push((await status(owner)).waitMinutes); }
+  for (let i = 0; i < 2; i++) { tata.next = 429; await assert.rejects(app.tata.read(), /Too many/); waits.push((await status(owner)).keys[0].waitMinutes); }
   assert.deepEqual(waits, [15, 30]);
   const now = await status(owner);
   assert.equal(now.connected, true);
   assert.match(now.error, /Too many/);
   await app.tata.read();
-  assert.deepEqual([(await status(owner)).error, (await status(owner)).waitMinutes], [null, 5]);
+  assert.deepEqual([(await status(owner)).error, (await status(owner)).keys[0].waitMinutes], [null, 5]);
 });
 
 test('Tata is read every 2 minutes while a truck is on a trip, and every 5 otherwise', async t => {
   const { app, owner, connect } = await fleet(t);
   await ok(connect());
-  assert.equal((await status(owner)).waitMinutes, 5);
+  assert.equal((await status(owner)).keys[0].waitMinutes, 5);
   await ok(owner.post('/api/trips', LOAD));
   await app.tata.read();
-  assert.equal((await status(owner)).waitMinutes, 2);
+  assert.equal((await status(owner)).keys[0].waitMinutes, 2);
 });
 
 test('the app stops itself before Tata\'s hourly limit, also after a restart', async t => {
@@ -127,19 +129,19 @@ test('the real Tata is not contacted while the older fuel app is running, but a 
 });
 
 test('saved details connect again after a restart, and disconnecting forgets them', async t => {
-  let kept: Secrets | null = null;
-  const vault = { load: async () => kept, save: async (s: Secrets) => { kept = s; }, forget: async () => { kept = null; } };
+  let kept: Secrets[] = [];
+  const vault = { load: async () => kept, save: async (all: Secrets[]) => { kept = all; } };
   const tata = await fakeTata(t), first = await startApp(t, { tata: { vault } }), owner = first.visitor();
   await owner.post('/api/setup', OWNER);
   await owner.post('/api/tata/connect', { host: tata.host, ...LOGIN, clientSecret: 'wrong' });
-  assert.equal(kept, null);
+  assert.deepEqual(kept, []);
   await ok(owner.post('/api/tata/connect', { host: `${tata.host}/`, ...LOGIN }));
-  assert.deepEqual(kept, { host: tata.host, ...LOGIN });
+  assert.deepEqual(kept, [{ host: tata.host, ...LOGIN }]);
   const second = await startApp(t, { tata: { vault } });
   await second.tata.start();
   assert.equal((await second.tata.status()).connected, true);
-  await ok(owner.post('/api/tata/disconnect'));
-  assert.equal(kept, null);
+  await ok(owner.post('/api/tata/disconnect', { id: (await status(owner)).keys[0].id }));
+  assert.deepEqual(kept, []);
   assert.equal((await status(owner)).connected, false);
 });
 
@@ -318,11 +320,11 @@ test('readings add nothing to the history of a running trip, also once a bill is
 });
 
 test('disconnecting while a connection is being made still forgets the details', async t => {
-  let kept: Secrets | null = null;
-  const vault = { load: async () => kept, save: async (s: Secrets) => { kept = s; }, forget: async () => { kept = null; } };
+  let kept: Secrets[] = [];
+  const vault = { load: async () => kept, save: async (all: Secrets[]) => { kept = all; } };
   const tata = await fakeTata(t), app = await startApp(t, { tata: { vault } });
-  await Promise.all([app.tata.connect({ host: tata.host, ...LOGIN }), app.tata.disconnect()]);
-  assert.equal(kept, null);
+  await Promise.all([app.tata.connect({ host: tata.host, ...LOGIN }), app.tata.disconnect({ id: keyId(LOGIN.clientId) })]);
+  assert.deepEqual(kept, []);
   assert.equal((await app.tata.status()).connected, false);
 });
 
@@ -335,7 +337,7 @@ test('a login lifetime given in minutes is not taken for seconds', async t => {
 });
 
 test('details set on the server must use https', async t => {
-  const app = await startApp(t, { tata: { fixed: { host: 'http://tata.invalid', clientId: 'made-up', clientSecret: 'made-up' } } });
+  const app = await startApp(t, { tata: { fixed: [{ host: 'http://tata.invalid', clientId: 'made-up', clientSecret: 'made-up' }] } });
   await app.tata.start();
   const now = await app.tata.status();
   assert.equal(now.connected, false);
@@ -349,4 +351,112 @@ test('a refill typed in ahead of Tata\'s last reading does not make a running tr
   await send(...parked('2026-01-05T08:00', 80, 1000), ...parked('2026-01-06T10:00', 30, 1400));
   await ok(owner.post('/api/refills', { ...BILL, filledAt: '2026-01-07T10:00', odometer: '1720' }));
   assert.deepEqual((await ok(owner.get('/api/home?from=2026-01-01&to=2026-01-31'))).trucks[0].lines, []);
+});
+
+const SECOND = { ...LOGIN, clientId: 'made-up-id-2' }, truck2 = { registrationNumber: 'HR00T0002' };
+/** Truck 1 on one key; trucks 2 and 3 on another. */
+async function twoKeys(t: TestContext) {
+  const f = await fleet(t);
+  for (const n of [2, 3]) await ok(f.owner.post('/api/trucks', { ...TRUCK, name: `Truck ${n}`, registration: `HR00T000${n}` }));
+  f.tata.vehicles = [snapshot('2026-01-05T08:00', 80, 1000)];
+  f.tata.others[SECOND.clientId] = [snapshot('2026-01-05T08:00', 60, 5000, truck2), snapshot('2026-01-05T08:00', 50, 7000, { registrationNumber: 'HR00T0003' })];
+  await ok(f.connect());
+  await ok(f.owner.post('/api/tata/connect', { ...SECOND, host: '' })); // the address of the first key
+  return f;
+}
+const onKeys = async (owner: Visitor) => (await status(owner)).keys.map((k: any) => k.trucks.map((x: any) => x.name));
+
+test('several API keys are read together, and each shows the trucks on it', async t => {
+  const { owner, tata, app } = await twoKeys(t);
+  assert.deepEqual(await onKeys(owner), [['Truck 1'], ['Truck 2', 'Truck 3']]);
+  assert.deepEqual((await fuel(owner)).trucks.map((x: any) => x.tata.percent), [80, 60, 50]);
+  tata.calls = [];
+  await app.tata.read();
+  assert.deepEqual(tata.calls, ['read 200', 'read 200']);
+  assert.doesNotMatch((await owner.get('/api/tata')).text, /made-up/);
+});
+
+test('a truck that moves to another key is shown there', async t => {
+  const { owner, tata, app } = await twoKeys(t);
+  tata.others[SECOND.clientId]!.shift();
+  tata.vehicles.push(snapshot('2026-01-05T09:00', 59, 5000, truck2));
+  await app.tata.read();
+  assert.deepEqual(await onKeys(owner), [['Truck 1', 'Truck 2'], ['Truck 3']]);
+});
+
+test('when one key fails, the others go on', async t => {
+  const { owner, tata, app } = await twoKeys(t);
+  tata.down = SECOND.clientId;
+  tata.vehicles = [snapshot('2026-01-05T09:00', 70, 1100)];
+  await assert.rejects(app.tata.read(), /no readings/);
+  const { keys } = await status(owner);
+  assert.equal(keys[0].error, null);
+  assert.match(keys[1].error, /no readings/);
+  assert.equal((await fuel(owner)).trucks[0].tata.percent, 70);
+});
+
+test('each key has its own hourly limit', async t => {
+  const { owner, tata, app } = await twoKeys(t);
+  await app.db.query("INSERT INTO tata_call (status, source) SELECT 200, $1 FROM generate_series(1, 50)", [keyId(LOGIN.clientId)]);
+  tata.calls = [];
+  await assert.rejects(app.tata.read(), /hourly limit/);
+  assert.deepEqual(tata.calls, ['read 200']);
+  assert.deepEqual((await status(owner)).keys.map((k: any) => k.error === null), [false, true]);
+});
+
+test('a key can be changed or removed without touching the others, and a refused change keeps the old one', async t => {
+  let kept: Secrets[] = [];
+  const vault = { load: async () => kept, save: async (all: Secrets[]) => { kept = all; } };
+  const tata = await fakeTata(t), app = await startApp(t, { tata: { vault } }), owner = app.visitor(), ids = () => kept.map(s => s.clientId);
+  await owner.post('/api/setup', OWNER);
+  for (const id of ['made-up-id-2', 'made-up-id-3']) tata.others[id] = [];
+  await ok(owner.post('/api/tata/connect', { host: tata.host, ...LOGIN }));
+  await ok(owner.post('/api/tata/connect', SECOND));
+  const [first] = (await status(owner)).keys;
+  await refused(owner.post('/api/tata/connect', { ...LOGIN, clientSecret: 'wrong', id: first.id }), /refused the login/);
+  assert.deepEqual(kept, [{ host: tata.host, ...LOGIN }, { host: tata.host, ...SECOND }]);
+  assert.equal((await status(owner)).error, null);
+  await ok(owner.post('/api/tata/connect', { ...LOGIN, clientId: 'made-up-id-3', id: first.id }));
+  assert.deepEqual(ids(), ['made-up-id-3', 'made-up-id-2']);
+  await ok(owner.post('/api/tata/connect', SECOND)); // the same key again does not make a second one
+  assert.deepEqual(ids(), ['made-up-id-3', 'made-up-id-2']);
+  await ok(owner.post('/api/tata/disconnect', { id: (await status(owner)).keys[0].id }));
+  assert.deepEqual(ids(), ['made-up-id-2']);
+  await refused(owner.post('/api/tata/disconnect', {}), /no longer here/);
+  const again = await startApp(t, { tata: { vault } });
+  await again.tata.start();
+  assert.deepEqual((await again.tata.status()).keys.map(k => k.id), [keyId('made-up-id-2')]);
+});
+
+test('keys that could not be read at the start are not lost when one is added', async t => {
+  let locked = true, kept: Secrets[] = [];
+  const vault = { load: async () => { if (locked) throw new Error('locked'); return kept; }, save: async (all: Secrets[]) => { kept = all; } };
+  const tata = await fakeTata(t), app = await startApp(t, { tata: { vault } });
+  tata.others[SECOND.clientId] = [];
+  kept = [{ host: tata.host, ...LOGIN }];
+  await app.tata.start();
+  assert.match((await app.tata.status()).error!, /locked/);
+  locked = false;
+  await app.tata.connect({ host: tata.host, ...SECOND });
+  assert.deepEqual(kept.map(s => s.clientId), [LOGIN.clientId, SECOND.clientId]);
+});
+
+test('a truck is not called silent because of answers to another key', async t => {
+  const { owner, app } = await twoKeys(t), on = { ignitionOn: true, speed: 50 }, [one, two] = [keyId(LOGIN.clientId), keyId(SECOND.clientId)];
+  const at = (time: string) => new Date(`2026-01-06T${time}:00+05:30`), silent = async () => (await fuel(owner)).review.filter((i: any) => i.kind.startsWith('silen')).map((i: any) => i.kind);
+  await ok(owner.post('/api/trips', { ...LOAD, truckId: '2' }));
+  await app.db.query('DELETE FROM tata_call');
+  const send = (time: string, km: number) => app.tata.save([snapshot(`2026-01-06T${time}`, 60, km, { ...truck2, ...on })], at(time).getTime() + 60_000, two);
+  await send('10:00', 5000); await send('11:00', 5040);
+  const answers = async (source: string) => { for (const time of ['10:10', '10:20', '10:30', '10:40', '10:50', '14:00']) await app.db.query('INSERT INTO tata_call (at, status, source) VALUES ($1, 200, $2)', [at(time).toISOString(), source]); };
+  await answers(one);
+  assert.deepEqual(await silent(), []);
+  await answers(two);
+  assert.deepEqual((await silent()).sort(), ['silence', 'silent']);
+});
+
+test('a server can be given several keys', () => {
+  const env = { TATA_HOST: 'a', TATA_CLIENT_ID: 'one', TATA_CLIENT_SECRET: 's', TATA_CLIENT_ID_2: 'two', TATA_CLIENT_SECRET_2: 's', TATA_HOST_3: 'b', TATA_CLIENT_ID_3: 'three', TATA_CLIENT_SECRET_3: 's' };
+  assert.deepEqual(secretsFrom(env).map(s => [s.host, s.clientId]), [['a', 'one'], ['a', 'two'], ['b', 'three']]);
+  assert.deepEqual(secretsFrom({}), []);
 });

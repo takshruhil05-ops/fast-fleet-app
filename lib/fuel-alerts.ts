@@ -146,7 +146,7 @@ export function silences(sent: (Reading & Partial<Timed>)[], { silentKm, silentM
   const rows = sent.filter(r => r.odometer_km !== null);
   return rows.slice(1).flatMap((b, i) => {
     const a = rows[i]!, from = a.ignition === false && !a.speed ? Math.max(a.at, Math.min(a.seen, b.at)) : a.at, km = b.odometer_km! - a.odometer_km!;
-    return b.at - from >= silentMinutes * MIN && km > silentKm ? [{ from, to: b.at, until: b.received, km }] : [];
+    return b.at - from >= silentMinutes * MIN && km > silentKm ? [{ began: a.at, from, to: b.at, until: b.received, km }] : [];
   });
 }
 

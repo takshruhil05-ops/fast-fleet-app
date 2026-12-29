@@ -25,6 +25,16 @@ export function readSecrets(input: Sent): Secrets {
   return { host: url.origin + url.pathname.split('/auth/realms/')[0]!.split(SNAPSHOTS)[0]!.replace(/\/+$/, ''), clientId, clientSecret };
 }
 
+/** The details set on a server: `TATA_HOST`, `TATA_CLIENT_ID` and `TATA_CLIENT_SECRET`, then the same with `_2`, `_3` and so on. A further key without an address uses the first one. */
+export function secretsFrom(env: Record<string, string | undefined>): Secrets[] {
+  const found: Secrets[] = [];
+  for (let n = 1; ; n++) {
+    const end = n === 1 ? '' : `_${n}`, host = env[`TATA_HOST${end}`] || env.TATA_HOST, clientId = env[`TATA_CLIENT_ID${end}`], clientSecret = env[`TATA_CLIENT_SECRET${end}`];
+    if (!host || !clientId || !clientSecret) return found;
+    found.push({ host, clientId, clientSecret });
+  }
+}
+
 /** Why no answer came at all. Never repeats the address. */
 function noAnswer(e: Error & { cause?: { code?: string; message?: string } }) {
   if (e.name === 'TimeoutError') return 'Tata did not answer. Check the internet.';

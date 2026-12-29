@@ -27,7 +27,7 @@ For whoever sets it up. **Buy nothing until the owner has approved the prices**,
 | `DATABASE_URL`, `DATABASE_CA` | `${db.DATABASE_URL}`, `${db.CA_CERT}`. The connection is refused if the certificate does not fit |
 | `BACKUP_URL` | `https://<bucket>.s3.ap-south-1.amazonaws.com` |
 | `BACKUP_REGION`, `BACKUP_KEY_ID`, `BACKUP_KEY_SECRET` | `ap-south-1` and the app user's key |
-| `TATA_HOST`, `TATA_CLIENT_ID`, `TATA_CLIENT_SECRET` | Only at the switch below |
+| `TATA_HOST`, `TATA_CLIENT_ID`, `TATA_CLIENT_SECRET` | Only at the switch below. More API keys: `TATA_CLIENT_ID_2`, `TATA_CLIENT_SECRET_2`, then `_3` and so on; `TATA_HOST_2` only if its address differs |
 
 Never set `FAST_FLEET_SETUP` there. The owner's login comes with the records.
 
@@ -39,7 +39,7 @@ The server makes no backup until it has records, so its empty database cannot re
 1. On the Mac, press **Back up now** in Settings, then close Fast Fleet.
 2. Stop the app on the server. Restore the backup into its empty database: `DATABASE_URL=… DATABASE_CA="$(cat ca.crt)" node restore.ts ~/Library/Application\ Support/Fast\ Fleet/db-backups/daily/<day>.gz`. It prints one month's profit, before and after.
 3. Stop the fuel app. Carry its readings over: `DATABASE_URL=… DATABASE_CA="$(cat ca.crt)" node carry-readings.ts`. It says so if the numbers do not add up. It only reads the fuel app's data, and can be run again.
-4. Set the three `TATA_` settings and start the app. Settings must show a new Tata answer within 5 minutes. If Tata refuses the server, start the fuel app again at once, and add a dedicated egress IP before the next try.
+4. Set the `TATA_` settings of every key and start the app. Settings must show a new Tata answer within 5 minutes. If Tata refuses the server, start the fuel app again at once, and add a dedicated egress IP before the next try.
 5. Check the login limit: eleven wrong passwords, each with a different made-up `do-connecting-ip` header, must still end in "Too many wrong passwords".
 6. Press **Back up now** and **Test the backup** on the server.
 

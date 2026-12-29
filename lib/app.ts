@@ -151,7 +151,7 @@ export function createApp({ db, allowSetup = false, allowErase = false, hosted =
     { method: 'POST', path: /^\/api\/bin\/(\d{1,9})\/erase$/, needs: 'settings', run: ({ person, id, input }) => eraseRecord(db, person, id, input, allowErase) },
     { method: 'GET', path: /^\/api\/tata$/, needs: 'fuel', run: () => tata.status() },
     { method: 'POST', path: /^\/api\/tata\/connect$/, needs: 'settings', run: ({ input }) => tata.connect(input) },
-    { method: 'POST', path: /^\/api\/tata\/disconnect$/, needs: 'settings', run: () => tata.disconnect() },
+    { method: 'POST', path: /^\/api\/tata\/disconnect$/, needs: 'settings', run: ({ input }) => tata.disconnect(input) },
     { method: 'GET', path: /^\/api\/backups$/, needs: 'settings', run: async () => backups ? backups.status() : null },
     { method: 'POST', path: /^\/api\/backups\/copy$/, needs: 'settings', run: () => needBackups().copy() },
     { method: 'POST', path: /^\/api\/backups\/test$/, needs: 'settings', run: () => needBackups().test() }

@@ -5,6 +5,7 @@ import { Backups } from './lib/backups.ts';
 import { openDb } from './lib/db.ts';
 import { keychain } from './lib/keychain.ts';
 import { backupStore, hosted, recordsPlace } from './lib/places.ts';
+import { secretsFrom } from './lib/tata-client.ts';
 import { Tata } from './lib/tata.ts';
 
 const port = Number(process.env.PORT) || 4320;
@@ -27,8 +28,8 @@ holder.listen(port, hosted ? '0.0.0.0' : '127.0.0.1');
 await once(holder, 'listening');
 
 const db = await openDb(place);
-const { TATA_HOST: host, TATA_CLIENT_ID: clientId, TATA_CLIENT_SECRET: clientSecret } = process.env;
-const tata = new Tata({ db, testCopy, ...(testCopy ? {} : host && clientId && clientSecret ? { fixed: { host, clientId, clientSecret } } : process.platform === 'darwin' && { vault: keychain() }) });
+const fixed = secretsFrom(process.env);
+const tata = new Tata({ db, testCopy, ...(testCopy ? {} : fixed.length ? { fixed } : process.platform === 'darwin' && { vault: keychain() }) });
 const backups = new Backups({ db, place, store: backupStore() });
 const app = createApp({ db, hosted, testCopy, backups, allowSetup: !hosted && process.env.FAST_FLEET_SETUP === '1', allowErase: process.env.FAST_FLEET_ERASE === '1', tata });
 holder.removeAllListeners('request').on('request', (req, res) => app.emit('request', req, res));

@@ -17,7 +17,7 @@ export async function settingsPage() {
     drivers: { name: 'Drivers', note: () => drivers.length, list: () => rows(drivers.map(d => linkLine(d.name, d.truck_id == null ? 'No truck now' : `Drives ${truckName(d.truck_id)}`, '', () => editDriver(d))), 'No drivers yet.'), does: () => [pill('Add driver', () => editDriver(), 'go')] },
     papers: { name: 'Truck papers', bad: () => papers.waiting() && `${papers.waiting()} due`, note: () => papers.due() ? `${papers.due()} due` : '', list: () => rows(papers.list(), 'Add your trucks first.'), does: () => [trucks.length > 0 && pill('Add paper', papers.add, 'go')] },
     start: { name: 'Starting figures', bad: () => opening.waiting() && 'Not done', note: () => '', list: () => rows(opening.list(), 'No start date yet.'), does: () => [!opening.chosen() && pill('Choose start date', opening.editStart, 'go')] },
-    tata: { name: 'Tata', bad: () => tata.connected ? (tata.error || tata.silent) && 'Stopped' : 'Off', note: () => 'On', list: tataView, does: () => tata.fixed ? [] : [pill(tata.connected ? 'Change details' : 'Connect Tata', connectTata, tata.connected ? '' : 'go'), tata.connected && pill('Disconnect', disconnectTata)] },
+    tata: { name: 'Tata', bad: () => tata.connected ? (tata.error || tata.silent) && 'Stopped' : 'Off', note: () => 'On', list: tataView, does: () => tata.fixed ? [] : [pill('Add API key', () => editKey(), tata.connected ? '' : 'go')] },
     limits: { name: 'Review limits', note: () => '', list: () => rows(Object.entries(LIMITS).map(([name, [label, unit]]) => linkLine(label, null, unit === '₹' ? `₹${limits[name]}` : `${limits[name]}${unit.startsWith('%') ? '' : ' '}${unit}`, () => editLimit(name)))), does: () => [pill('Change history', () => openDetails('Limits changed', changesOf('/api/limits', limits, limitChange)))] },
     backup: { name: 'Backup', bad: () => (copies?.missing && 'Not set up') || (copies?.failed && 'Failed') || (copies?.test_due && 'Test is due'), note: () => copies ? 'OK' : '', list: () => backupView(copies, sendAndReload), does: () => [] },
     bin: { name: 'Deleted records', note: () => bin.items.length, list: () => rows(bin.items.map(binRow), 'Nothing deleted.', 20), does: () => [] }
@@ -44,12 +44,19 @@ export async function settingsPage() {
     part.replaceChildren(el('h2', {}, name), list(), ...(buttons.length ? [el('div', { className: 'does' }, ...buttons)] : []));
   }
 
+  const plate = text => text.toUpperCase().replace(/[^A-Z0-9]/g, ''), keyName = key => `API key ${tata.keys.indexOf(key) + 1}`;
+  const trucksOn = key => key.trucks.map(t => t.name).join(', ') || 'No trucks yet';
   function tataView() {
-    const failed = truck => tata.failures.find(f => f.truck === truck.name);
+    const failed = truck => tata.failures.find(f => plate(f.truck) === truck.registration), answered = tata.connected && tata.keys.every(k => k.last_answer);
+    const keyRow = key => (tata.fixed ? line : linkLine)(keyName(key), [trucksOn(key), key.error ? warn(key.error) : key.last_answer && `Last answer ${dateTime(key.last_answer)}`], key.error || key.silent ? 'Stopped' : 'On', tata.fixed ? undefined : () => editKey(key));
+    const truckRow = truck => {
+      const key = tata.keys.find(k => k.trucks.some(t => t.registration === truck.registration));
+      return linkLine(truck.name, failed(truck) ? warn(`No Tata reading. ${failed(truck).message}`) : key ? keyName(key) : truck.tata && answered ? warn('Not on any API key.') : null, truck.tata ? 'On' : 'Off', () => editTruck(truck));
+    };
     return el('div', {},
-      el('p', { className: 'quiet' }, tata.connected ? `Connected.${tata.last_answer ? ` Last answer ${dateTime(tata.last_answer)}.` : ''}` : 'Not connected.', tata.fixed ? ' Set on the server.' : ''), tata.error && el('p', { className: 'warn' }, tata.error),
+      tata.error && !tata.keys.some(k => k.error === tata.error) && el('p', { className: 'warn' }, tata.error),
       tata.unknown.length > 0 && el('p', { className: 'warn' }, `On Tata but not in your trucks: ${tata.unknown.join(', ')}. Check the truck number.`),
-      rows(trucks.map(t => linkLine(t.name, failed(t) ? warn(`No Tata reading. ${failed(t).message}`) : null, t.tata ? 'On' : 'Off', () => editTruck(t))), 'Add your trucks first.'));
+      rows(tata.keys.map(keyRow), 'Not connected.'), el('h3', {}, 'Trucks'), rows(trucks.map(truckRow), 'Add your trucks first.'));
   }
   function binRow(item) {
     const { id, title, about, amount } = item, figure = amount === null ? null : rupees(Math.abs(amount));
@@ -65,16 +72,18 @@ export async function settingsPage() {
     }));
   }
   const secret = (label, name, props) => textField(label, name, '', { maxLength: 500, autocapitalize: 'none', spellcheck: false, ...props });
-  const connectTata = () => openForm({
-    title: 'Connect Tata', action: 'Connect', leave: 'Not now',
+  /** One key covers every truck that Tata has on it, so there is no truck to choose. */
+  const editKey = key => openForm({
+    title: key ? `Change ${keyName(key)}` : 'Add API key', action: key ? 'Save' : 'Connect', leave: 'Not now',
     fields: [
-      secret('API address', 'host', { inputMode: 'url' }), secret('Client ID', 'clientId'), secret('Client secret', 'clientSecret', { type: 'password' })],
-    save: values => send('POST', '/api/tata/connect', values, 'Tata is connected.')
+      secret(tata.connected ? 'API address (blank if the same)' : 'API address', 'host', { inputMode: 'url' }), secret('Client ID', 'clientId'), secret('Client secret', 'clientSecret', { type: 'password' })],
+    extra: key && underForm(pill('Remove', () => removeKey(key), 'danger')),
+    save: values => send('POST', '/api/tata/connect', { ...values, id: key?.id }, key ? 'API key saved.' : 'API key added.')
   });
-  const disconnectTata = () => openForm({
-    title: 'Disconnect Tata', action: 'Disconnect', leave: 'Not now',
-    fields: [el('p', {}, 'Readings stop, and missed ones are lost for good.')],
-    save: () => send('POST', '/api/tata/disconnect', {}, 'Tata is disconnected.')
+  const removeKey = key => openForm({
+    title: `Remove ${keyName(key)}?`, action: 'Remove', actionClass: 'danger', leave: 'Keep it',
+    fields: [el('p', {}, `${trucksOn(key)}. Readings stop, and missed ones are lost for good.`)],
+    save: () => send('POST', '/api/tata/disconnect', { id: key.id }, 'API key removed.')
   });
   const store = (kind, record, values) => send(record ? 'PUT' : 'POST', `/api/${kind}s${record ? `/${record.id}` : ''}`, values, 'Saved.');
   const reason = record => record && reasonField();

@@ -11,7 +11,7 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await send('POST', '/api/trucks', { name: 'Truck 1', registration: 'HR00T0001', fuel: 'CNG', fullTank: '90' });
     await page.goto(url + '/settings#tata');
     await page.getByText('Not connected.').waitFor();
-    await page.getByRole('button', { name: 'Connect Tata' }).click();
+    await page.getByRole('button', { name: 'Add API key' }).click();
     await form.getByLabel('API address').fill(fake.host);
     await form.getByLabel('Client ID').fill(LOGIN.clientId);
     await form.getByLabel('Client secret').fill('wrong');
@@ -20,13 +20,40 @@ screenTest('Tata is connected, fills in a trip, and the real bill replaces the r
     await look('tata-connect');
     await form.getByLabel('Client secret').fill(LOGIN.clientSecret);
     await form.getByRole('button', { name: 'Connect', exact: true }).click();
-    await page.getByText('Tata is connected.').waitFor();
+    await page.getByText('API key added.').waitFor();
     await page.getByRole('button', { name: /Truck 1.*Off/ }).click();
     await form.getByLabel('Uses Tata').check();
     await look('truck-tata');
     await form.getByRole('button', { name: 'Save' }).click();
     await page.getByRole('button', { name: /Truck 1.*On/ }).waitFor();
+    // A second key, for two more trucks. Its address is the first one's.
+    for (const n of [2, 3]) await send('POST', '/api/trucks', { name: `Truck ${n}`, registration: `HR00T000${n}`, fuel: 'CNG', fullTank: '90', tata: 'on' });
+    const today = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 16);
+    fake.vehicles = [snapshot('2026-01-05T07:00', 80, 1000)];
+    fake.others['made-up-id-2'] = [2, 3].map(n => snapshot(today, 60, 5000, { registrationNumber: `HR00T000${n}` }));
+    await page.getByRole('button', { name: 'Add API key' }).click();
+    await form.getByLabel('Client ID').fill('made-up-id-2');
+    await form.getByLabel('Client secret').fill(LOGIN.clientSecret);
+    await form.getByRole('button', { name: 'Connect', exact: true }).click();
+    await page.getByRole('button', { name: /API key 2.*Truck 2, Truck 3.*On/ }).waitFor();
+    await page.getByRole('button', { name: /^Truck 3.*API key 2.*On/ }).waitFor();
     await look('settings-tata');
+    // One key that stopped is named on Home by its trucks.
+    await page.route('**/api/tata', async route => { const res = await route.fetch(), json = await res.json(); Object.assign(json.keys[1], { silent: true, error: 'Tata did not answer. Check the internet.' }); await route.fulfill({ response: res, json: { ...json, silent: true } }); });
+    await page.goto(url);
+    await page.getByRole('alert').filter({ hasText: /No data for Truck 2, Truck 3 since .*Tata did not answer/ }).waitFor();
+    await look('home-key-stopped');
+    await page.unroute('**/api/tata');
+    await page.goto(url + '/settings#tata');
+    await page.getByRole('button', { name: /API key 2.*Truck 2, Truck 3/ }).click();
+    await look('tata-key');
+    await form.getByRole('button', { name: 'Remove' }).click();
+    await form.getByText('Truck 2, Truck 3. Readings stop').waitFor();
+    await look('tata-key-remove');
+    await form.getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.getByText('API key removed.').waitFor();
+    await page.getByText('Not on any API key.').first().waitFor();
+    for (const n of [2, 3]) await send('PUT', `/api/trucks/${n}`, { name: `Truck ${n}`, registration: `HR00T000${n}`, fuel: 'CNG', fullTank: '90' });
 
     await send('PUT', '/api/trucks/1/fuel-start', { at: '2026-01-05T08:00', odometer: '1000', quantity: '72', price: '90', mileage: '8' });
     await send('POST', '/api/trips', { truckId: '1', from: 'Town A', to: 'Town B', source: 'FR8', freight: '32000', startedAt: '2026-01-05T08:00' });

@@ -62,6 +62,13 @@ export async function homePage() {
 
   const alarm = (text, more, section) => el('div', { role: 'alert' }, el('span', { className: 'warn' }, text, more && el('small', {}, more)), el('a', { className: 'pill go', href: `/settings#${section}` }, 'Open Settings'));
 
+  /** One alarm when no key gives data, else one for each key that stopped, naming its trucks. */
+  function stoppedKeys(tata) {
+    const say = (what, { last_answer: last, error }) => alarm(`${what}${last ? ` since ${dateTime(last)}` : ''}`, error, 'tata'), stopped = tata.keys.filter(k => k.silent);
+    if (stopped.length === tata.keys.length) return stopped.length ? [say('No truck data', tata)] : [];
+    return stopped.map(k => say(`No data for ${k.trucks.map(t => t.name).join(', ') || `API key ${tata.keys.indexOf(k) + 1}`}`, k));
+  }
+
   const reasons = (title, steps) => steps.length ? [el('h3', {}, title), cards(steps.map(s => [s.name, `${s.amount < 0 ? '−' : '+'}${whole(Math.abs(s.amount))}`]), 'own')] : [];
   /** The steps from the profit to the money added to the bank. */
   async function showCash() {
@@ -79,7 +86,7 @@ export async function homePage() {
     top.replaceChildren(heading, reports);
     const [page, tata, backup] = await Promise.all([api('GET', `/api/home?${dates}&compare=${key ?? ''}`), api('GET', '/api/tata'), api('GET', '/api/backups')]), wrong = backupTrouble(backup), now = to === today() ? '' : ' today';
     content.replaceChildren(
-      el('div', { className: 'gaps' }, ...[tata.silent && alarm(tata.last_answer ? `No truck data since ${dateTime(tata.last_answer)}` : 'No truck data', tata.error, 'tata'), wrong && alarm(wrong, '', 'backup')].filter(Boolean)),
+      el('div', { className: 'gaps' }, ...[...stoppedKeys(tata), wrong && alarm(wrong, '', 'backup')].filter(Boolean)),
       el('div', { className: 'hero' }, profitBox(page), chart(page)),
       el('div', { className: 'home' }, truckCards(page), el('div', { className: 'look' }, reviewList(page.review, page.checked, now, store),
         el('a', { className: 'due', href: '/trips?sift=due' }, `Still due${now}`, ' ', el('b', {}, whole(page.due)), el('small', { className: page.overdue ? 'warn' : '' }, page.overdue ? `${whole(page.overdue)} overdue` : 'Nothing overdue')))));
