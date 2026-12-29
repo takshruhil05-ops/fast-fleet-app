@@ -20,7 +20,7 @@ if (place.folder && port !== 4320 && !process.env.FAST_FLEET_DATA) {
   process.exit(1);
 }
 // Takes the port before opening the database, because two copies using one database folder would damage it.
-const holder = http.createServer((_req, res) => res.writeHead(503, { 'Retry-After': '1' }).end('Starting. Try again in a moment.'));
+const holder = http.createServer((_req, res) => res.writeHead(503, { 'Retry-After': '1', Refresh: '1' }).end('Starting...'));
 holder.on('error', (e: NodeJS.ErrnoException) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${port} is in use. Fast Fleet may already be running: ${url}` : e.message);
   process.exit(1);

@@ -13,13 +13,14 @@ To try the Tata screens and Needs review with made-up trucks, double-click `try-
 
 To check trips by hand without touching the real records, double-click `test-copy.command`. It opens http://127.0.0.1:4321, marked "Test copy", keeps its records in `data/test-copy`, and never asks Tata.
 
-For Windows, `windows/build.command` makes a zip with its own Node and no records in it. There the records are in `%LOCALAPPDATA%\Fast Fleet\db`, and the Tata keys beside them in a file that Windows encrypts (`lib/windows-vault.ts`).
+For Windows, `windows/build.command` makes a zip with **Fast Fleet.exe**, its own Node and no records in it. There the records are in `%LOCALAPPDATA%\Fast Fleet\db`, and the Tata keys beside them in a file that Windows encrypts (`lib/windows-vault.ts`). Closing the window asks whether to go on reading fuel; opening Fast Fleet again shows the window.
 
 ## Data
 The Mac app keeps its records in `~/Library/Application Support/Fast Fleet/db`, and a backup each night in `db-backups` beside it (**File > Show Backups**). Started with `npm start`, the app uses `data/` here instead, which never goes into git and holds only old trial records. The backup is on this same Mac, so do not rely on it for real records until the app is on the server. There is no "forgot password" screen yet.
 
 ## For builders
 - The Mac app: `mac/main.swift` shows the pages in a window and runs `server.ts` with a Node of its own, both inside the bundle. The server stops when that app is gone (`FAST_FLEET_WINDOW=1`), and is started again if it stops by itself. What the server says goes to `~/Library/Logs/Fast Fleet.log`. It is signed for this Mac only.
+- The Windows app: `windows/app/` (Go, no packages) runs `server.ts` out of sight, as the Mac app does, and shows it in an Edge window without tabs, or Chrome if there is no Edge. That window has its own profile in `%LOCALAPPDATA%\Fast Fleet\window`. What the server says goes to `log.txt` beside it, and the end of it is shown if the app cannot start.
 - To try a build without touching the real records, put it elsewhere (`mac/build.command <folder>`) and start `Contents/MacOS/Fast Fleet` with `FAST_FLEET_TEST_COPY=1`, `PORT` and `FAST_FLEET_DATA`.
 - `npm test` checks types and runs every test. A new machine first needs `npm ci` and `npx playwright install chromium --only-shell`.
 - Turn on the commit check in a new copy: `git config core.hooksPath .githooks`. It blocks private data, then runs `npm test`. Made-up truck numbers use district 00, such as `HR00T0001`.

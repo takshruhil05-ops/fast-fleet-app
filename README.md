@@ -19,7 +19,7 @@ Built for a five-truck transport business in India, where the freight for a trip
 Get the newest version from [Releases](https://github.com/takshruhil05-ops/fast-fleet-app/releases):
 
 - **Mac** (Apple chip): unzip `Fast-Fleet-Mac.zip` and drag Fast Fleet into Applications.
-- **Windows:** right-click `Fast-Fleet-Windows.zip`, choose **Extract All**, then open **Open Fast Fleet**.
+- **Windows:** right-click `Fast-Fleet-Windows.zip`, choose **Extract All**, then open **Fast Fleet** in the new folder.
 
 ## What it does
 
@@ -38,7 +38,7 @@ Get the newest version from [Releases](https://github.com/takshruhil05-ops/fast-
 | Database | PostgreSQL on a server, or PGlite (PostgreSQL inside Node) on one computer, with the same SQL |
 | Pages | Plain HTML, CSS and JavaScript, for phone and computer |
 | Mac app | A small Swift window that runs the server inside it |
-| Windows | A zip with its own Node, opened in the browser |
+| Windows app | A small Go program that runs the server inside it and shows it in an Edge window |
 | Tests | Node's test runner, with Playwright for the screens |
 
 Three runtime dependencies: `pg`, `@electric-sql/pglite` and `aws4fetch`.
